@@ -1,0 +1,46 @@
+{
+    "workbench.colorTheme": "Visual Studio Light",
+    "workbench.colorCustomizations": {
+        // dark:   #444444
+        // middark: #666666
+        // midlight: #aaaaaa
+        // light:  #eeeeee
+
+        // color:  #4444bb
+        // light:  #7777ff
+        // pop:    #4444ff
+
+        "titleBar.activeForeground": "#7777ff",
+        "titleBar.activeBackground": "#444444",
+        "titleBar.inactiveBackground": "#666666",
+        "titleBar.border": "#4444bb",	
+        
+        "activityBar.background": "#4444bb",
+        "activityBar.activeBackground": "#4444ff",
+
+        "sideBarTitle.background": "#444444",
+        "sideBarTitle.foreground": "#eeeeee",
+        "sideBarTitle.border": "#4444bb",
+        
+        "sideBar.foreground": "#444444",
+        "sideBar.background": "#eeeeee",
+        "sideBar.border": "#4444bb",
+        
+        "sideBarSectionHeader.border": "#4444ff",
+        
+        "icon.foreground": "#4444bb",
+        
+        "menu.foreground": "#4444bb",
+        "menu.background": "#eeeeee",
+        
+        "tab.activeForeground": "#4444bb",
+        "tab.border": "#4444ff",
+        
+        "editorGroupHeader.tabsBorder": "#4444bb",
+        
+        "panel.border": "#4444bb",
+        "panel.background": "#eeeeee",
+
+        "activityBar.foreground": "#eeeeee",     
+    },
+}
