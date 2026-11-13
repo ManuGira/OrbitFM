@@ -1,354 +1,198 @@
-# Project Instructions — Rust FM Synthesizer
+# OrbitFM Project Instructions
 
-## 1. Project overview
+## 1. Product direction
 
-We are building a professional, polyphonic FM synthesizer plugin using Rust and the Truce audio plugin framework.
+OrbitFM is a polyphonic FM synthesizer plugin built with Rust and Truce. The
+completed MVP is a monophonic sine instrument with MIDI note handling, smoothed
+master volume, and an egui editor. The feature requirements in
+`FEATURE_REQUESTS.md` and the incremental priorities in `ROADMAP.md` are the
+current product direction; do not rely on the older feature order.
 
-The long-term vision is a modern FM synthesizer with a flexible modulation system inspired by the workflow of synthesizers such as Vital.
+The initial instrument has four operators. Keep the design extensible to six
+or eight operators without building unrequested systems prematurely. Treat the
+roadmap as a living backlog and implement one small, demonstrable increment at
+a time.
 
-The project must be designed for long-term maintainability, audio reliability, performance and extensibility.
+Do not treat features absent from the current requirements as committed scope.
+Examples include filters, preset management, arbitrary MIDI controllers, and
+operator ratio/fixed-frequency modes. Ask before adding major features or
+changing established signal semantics.
 
-This is intended to become a potentially commercial-quality instrument, not a prototype or educational demo.
+## 2. Technology and framework
 
-## 2. Technology stack
+- Language and build system: Rust and Cargo.
+- Audio plugin framework: Truce, using the version and APIs present in the
+  project dependencies.
+- Plugin formats: VST3 and CLAP; retain standalone support used for local
+  testing.
+- GUI: egui through the Truce-supported integration already in the project.
+- Tests: Rust unit and integration tests, including Truce validation tools
+  where appropriate.
 
-- Language: Rust
-- Audio plugin framework: Truce
-- Plugin formats: VST3 and CLAP
-- GUI: egui, provided it is supported by the installed Truce version
-- Build system: Cargo
-- Testing: Rust unit tests and integration tests
+Use the official Truce documentation and inspect the installed version's
+examples before changing framework integration:
 
-Use the official documentation:
 - https://truce.audio/docs/
 - https://truce.audio/docs/guide/install/
 - https://truce.audio/docs/guide/first-plugin/
-- https://truce.audio/docs/
 
-Important:
-- Always use the current Truce API.
-- Inspect the generated scaffold before modifying it.
-- Never invent framework APIs or use outdated examples.
-- Prefer official documentation and examples from the installed version.
-- Do not replace Truce with another framework without explicit approval.
-
-## 3. Architecture principles
-
-Keep the project modular.
-
-Separate the following responsibilities:
-
-- Plugin integration
-- Audio engine
-- DSP components
-- Voice management
-- Modulation engine
-- Parameter management
-- GUI
-- Preset management
-
-The DSP engine must not depend on the GUI.
-
-The GUI must not directly modify internal DSP structures.
-
-Use explicit interfaces between components.
-
-Prefer small, focused modules over large files.
-
-Avoid unnecessary abstractions, but design the modulation system and DSP architecture for future extensibility.
-
-## 4. Audio engine and real-time safety
-
-Audio stability is a critical requirement.
-
-Strict rules for the audio processing thread:
-
-- No heap allocations during audio processing.
-- No blocking mutexes or locks.
-- No file operations.
-- No logging or console output.
-- No network operations.
-- No unpredictable blocking operations.
-- Avoid unnecessary dynamic dispatch.
-- Avoid unnecessary calculations inside per-sample loops.
-
-Preallocate buffers and reusable structures where necessary.
-
-Use atomic parameters or appropriate lock-free communication between the GUI and audio engine.
-
-Avoid sharing mutable DSP state directly with the GUI.
-
-Handle:
-- Sample rate changes.
-- Variable buffer sizes.
-- Mono and stereo configurations.
-- Note-on and note-off events.
-- Voice stealing.
-- Plugin bypass.
-- Reset and transport changes where relevant.
-
-The audio callback must remain predictable under heavy polyphonic workloads.
-
-## 5. DSP architecture
-
-The synthesizer will use FM synthesis.
-
-The initial implementation should support four operators, but the architecture must allow expansion to six or eight operators without redesigning the entire engine.
-
-Each operator should eventually support:
-
-- Frequency ratio.
-- Fixed frequency mode.
-- Output level.
-- Phase.
-- Waveform selection.
-- Feedback.
-- Amplitude envelope.
-- Pitch envelope.
-- Modulation inputs.
-
-The operator architecture must support flexible routing.
-
-Do not hardcode a single FM algorithm into the oscillator implementation.
-
-Keep operator generation, modulation routing and output mixing separate.
-
-Use deterministic and testable DSP components.
-
-## 6. Envelope system
-
-Build a reusable multi-segment envelope generator.
-
-It should eventually support:
-
-- Attack
-- Decay
-- Sustain
-- Release
-- Multiple editable breakpoints
-- Adjustable segment curves
-- Optional looping
-- Retrigger behavior
-- Tempo synchronization where appropriate
-
-Envelopes must be usable as independent modulation sources.
-
-Do not create separate envelope implementations for volume, pitch and other destinations.
-
-The same envelope engine should be reusable everywhere.
-
-## 7. Modulation architecture
-
-This is one of the most important parts of the entire project.
-
-Build a generic modulation system inspired by Vital.
-
-Modulation sources may include:
-
-- Envelopes
-- LFOs
-- Velocity
-- Modulation wheel
-- Key tracking
-- Other MIDI controllers
-- Future custom modulation sources
-
-Modulation destinations may include any registered synthesizer parameter.
-
-Examples:
-
-- Operator level
-- Operator pitch
-- Frequency ratio
-- FM amount
-- Feedback
-- Filter cutoff
-- Filter resonance
-- Master volume
-
-Every modulation connection should contain:
-
-- Source ID
-- Destination parameter ID
-- Modulation amount
-- Polarity or modulation mode
-- Optional response curve
-
-The modulation engine must not contain hardcoded references to specific GUI controls.
-
-New parameters should be able to become modulation destinations without requiring changes to the envelope or LFO implementations.
-
-### Parameter model
-
-Always distinguish between:
-
-1. Base value: the value set by the user.
-2. Modulated value: base value combined with modulation sources.
-3. Final DSP value: the result after scaling, clamping and parameter-specific transformations.
-
-Never overwrite the base value with a modulation result.
-
-Modulation must not destroy host automation or parameter synchronization.
-
-## 8. LFO architecture
-
-Create reusable LFO components.
-
-Planned capabilities:
-
-- Sine
-- Triangle
-- Saw
-- Square
-- Custom waveforms
-- Free-running mode
-- Tempo synchronization
-- Phase control
-- Offset
-- Unipolar and bipolar modes
-- Retrigger and free-running behavior
-
-Keep the LFO implementation independent from its destinations.
-
-## 9. GUI principles
-
-The GUI should be inspired by the usability and modulation workflow of Vital.
-
-Do not copy Vital's artwork, branding or proprietary assets.
-
-The visual design should be original.
-
-Important interface features:
-
-- Clear operator controls
-- Visual FM routing
-- Editable envelope curves
-- Editable LFO shapes
-- Central modulation source management
-- Visual indication of modulation assignments
-- Modulation depth controls
-- Drag-and-drop modulation assignment where supported
-- Clear distinction between base and modulated parameter values
-
-The GUI should be modular and component-based.
-
-Avoid putting the entire interface into one large rendering function.
-
-The GUI must never execute DSP processing.
-
-## 10. Code quality
-
-Follow Rust conventions.
-
-Requirements:
-
-- Meaningful names.
-- Explicit types where they improve clarity.
-- Small and focused functions.
-- Document non-obvious DSP algorithms.
-- Avoid unnecessary dependencies.
-- Avoid unsafe Rust unless absolutely necessary.
-- Document every use of unsafe code.
-- Avoid premature optimization.
-- Do not duplicate logic.
-
-Prefer well-tested and maintained crates.
-
-Before introducing a dependency, explain why it is needed.
-
-## 11. Testing
-
-Every DSP component should have independent tests.
-
-Important tests include:
-
-- Oscillator frequency accuracy.
-- Phase continuity.
-- Envelope stage transitions.
-- Envelope retrigger behavior.
-- Modulation range and scaling.
-- FM frequency relationships.
-- Voice allocation and stealing.
-- Parameter smoothing.
-- Sample rate independence.
-
-Add regression tests whenever fixing a DSP bug.
-
-Run cargo fmt and cargo clippy regularly.
-
-Use Truce's plugin validation tools when appropriate.
-
-## 12. Development workflow
-
-Work incrementally.
-
-Before implementing a feature:
-
-1. Inspect the existing architecture.
-2. Explain the intended changes briefly.
-3. Identify affected modules.
-4. Implement the smallest complete solution.
-5. Compile the project.
-6. Run relevant tests.
-7. Report what changed and what remains.
-
-Never rewrite working components without a clear reason.
-
-Never implement several major systems simultaneously.
-
-Do not silently change architecture decisions.
-
-If a decision could significantly affect future development, explain the trade-offs before proceeding.
-
-## 13. Priority order
-
-Development should follow this general order:
-
-1. Working Truce plugin scaffold.
-2. Minimal audio processing.
-3. Basic GUI.
-4. Polyphonic voice management.
-5. Single sine-wave operator.
-6. Multiple FM operators.
-7. Operator routing.
-8. Generic envelope engine.
-9. Generic modulation engine.
-10. LFO system.
-11. Modulation GUI.
-12. Presets and state persistence.
-13. Advanced DSP features and optimization.
-
-The project should remain compilable and testable throughout development.
-
-## 14. General rule
-
-Do not optimize for the number of features implemented.
-
-Optimize for a clean, reliable and extensible foundation.
-
-Correct audio behavior is more important than visual polish.
-
-Maintainability is more important than clever abstractions.
-
-Never sacrifice real-time audio safety for convenience.
-
-## 15. Command lines
-When running command line, always preceed command with a comment (starting with `#` when in powershell) explaining its purpose.
-For commands chained with `&&` or `;`, split each command onto its own line with a preceding comment explaining its purpose.
-
-## 16. Git
-
-- Make changes on a task-specific `agent/` branch, reusing an existing session
-  branch when appropriate. Do not switch branches or overwrite uncommitted work
-  without checking the working tree.
-- Before starting new work, fetch the relevant remote base branch and check
-  whether the task branch is up to date. The current default base is `develop`,
-  not `main`. Do not rebase or merge without checking for conflicting work.
-- Use a separate Git worktree when parallel work would otherwise interfere, or
-  when the user requests one. Reuse an existing isolated session worktree rather
-  than creating a nested one. Worktrees are optional, not a security boundary,
-  and share Git history and external resources such as installed plugins.
-- Keep commits small and focused, with descriptive messages. Do not rewrite
-  existing history without explicit approval.
-- Do not push or merge into the base branch directly. See `DEVELOPMENT.md` for
-  an example worktree workflow.
+Do not invent framework APIs, copy obsolete examples, or replace Truce without
+explicit approval.
+
+## 3. Architecture boundaries
+
+Keep focused boundaries between plugin integration, audio engine, DSP
+components, voice management, modulation/routing, parameter management, and
+GUI. Keep DSP independent of the GUI. The GUI must not read or mutate internal
+DSP state directly; use explicit parameter or control interfaces.
+
+Use Rust traits to define contracts when multiple implementations or
+independent testing benefit from them. Prefer composition and static dispatch
+in audio-critical paths over inheritance or unnecessary dynamic dispatch.
+Inject dependencies through constructors or factories when that improves
+testability and keeps components decoupled. Keep modules small and give each
+component one clear responsibility.
+
+Keep operator generation, modulation routing, and output mixing separate.
+Routing must not hardcode a single FM algorithm into an oscillator.
+
+## 4. Pitch, frequency, and operator references
+
+Use `pitch` for semitone values and `frequency` for values in Hz. MIDI pitch 69
+is 440 Hz, and one octave is 12 semitones:
+
+```text
+frequency_hz = 440 * 2^((result_pitch - 69) / 12)
+base_pitch = ref_pitch + tune_pitch
+```
+
+`tune_pitch` is expressed in semitones. `ref_pitch` can be the incoming MIDI
+note, constant pitch 60, or another operator's `base_pitch`. Validate
+operator-reference dependencies so cyclic references are rejected rather than
+evaluated recursively.
+
+For operator `j`, calculate pitch modulation from each source operator's
+previous-sample signal:
+
+```text
+result_pitch_j = base_pitch_j
+               + sum(previous_modulator_signal_i * routing_amount[i][j])
+```
+
+## 5. Operator signal and routing model
+
+Each operator has two related oscillator outputs separated by one octave.
+`octave_up` ranges from 0 to 1 and blends between the lower and upper octave
+outputs.
+
+The signal stages are:
+
+```text
+raw_signal = oscillator output in [-1, 1]
+base_signal = raw_signal * assigned envelope/LFO amplitude
+modulator_signal = base_signal * modulator_amplitude
+carrier_signal = base_signal * carrier_amplitude
+final_signal = sum(operator.carrier_signal)
+```
+
+An operator's `modulator_signal` is interpreted in semitones when it modulates
+another operator's pitch. `routing_amount` is a float in the range 0..1. Any
+operator may route to any operator, including itself.
+
+Use the previous sample's `modulator_signal` for every operator-to-operator
+route, including self-feedback. This one-sample delay is intentional: it
+supports arbitrary routing cycles and makes operator evaluation deterministic
+and independent of iteration order.
+
+`carrier_amplitude` is the operator's audible output level and ranges from 0
+to 1. Envelopes and LFOs shape `base_signal`, which feeds both the modulator
+and carrier paths. Do not silently add an extra amplitude-modulation factor to
+the final output. When multiple envelopes or LFOs are assigned, define and
+test their combination and capacity before implementing that behavior.
+
+Use an extensible routing representation so the system can grow beyond these
+initial paths. Implement only the modulation sources and destinations in the
+current requirements; do not introduce a broad modulation feature set without
+an explicit product decision. Distinguish the host-controlled base parameter,
+the modulated value, and the final DSP value after parameter-specific scaling
+or clamping. Never overwrite host automation values with modulation results.
+
+## 6. Audio-thread safety and reliability
+
+The audio processing thread must remain predictable under polyphonic load:
+
+- Do not allocate or free heap memory during processing.
+- Do not use blocking locks, file or network operations, logging, or console
+  output in the callback.
+- Preallocate bounded voice, routing, and source state.
+- Avoid unnecessary dynamic dispatch and repeated calculations inside
+  per-sample loops.
+- Use explicit, appropriate lock-free or host-parameter mechanisms to transfer
+  control changes; do not share mutable DSP state with the GUI.
+
+Handle sample-rate changes, variable buffer sizes, mono and stereo layouts,
+note-on/note-off events, voice stealing, plugin bypass, reset behavior, and
+transport changes where relevant. Keep DSP state deterministic and reset it
+consistently when the audio configuration changes.
+
+## 7. GUI and visualization
+
+Build an original, component-based interface for operator controls, pitch
+references, tuning, routing, envelope/LFO assignments, carrier/modulator
+amplitudes, and octave blending. Keep the dataflow diagram in `ROADMAP.md`
+consistent with the implementation.
+
+Visualize each operator's current `result_pitch` on a spiral with one turn per
+octave (12 semitones). Keep GUI rendering separate from audio processing and
+use explicit controls to communicate with plugin parameters.
+
+## 8. Code quality and tests
+
+Follow Rust conventions. Use clear names, explicit types where they improve
+clarity, small functions, and comments only for non-obvious behavior. Document
+non-obvious DSP algorithms and public component contracts. Avoid unsafe code;
+document every unsafe block and its safety invariants. Avoid unnecessary
+dependencies and explain the need before adding one.
+
+Test DSP components independently and add regression tests for audio bugs.
+Include coverage for:
+
+- Oscillator frequency, phase continuity, octave blending, and sample-rate
+  changes.
+- Semitone pitch conversion, operator references, and pitch modulation.
+- Envelope/LFO behavior and assignment semantics.
+- Routing amount scaling, arbitrary cycles, and one-sample feedback behavior.
+- Voice allocation/stealing, parameter smoothing, and plugin state.
+- Audio finiteness and real-time allocation constraints where tooling permits.
+
+Run formatting, relevant tests, checks, and Truce validation for each coherent
+increment. Keep the project buildable and testable throughout development.
+
+## 9. Agile development workflow
+
+For each increment:
+
+1. Read the relevant code and current requirements.
+2. Agree on the observable behavior and acceptance tests, resolving any
+   important ambiguity before implementation.
+3. Identify affected modules and make the smallest complete vertical slice.
+4. Run formatting and the narrowest relevant tests/checks; broaden validation
+   when results require it.
+5. Summarize the changes, validation, and remaining roadmap work.
+
+Do not rewrite working components without a clear reason, implement several
+major systems at once, or silently change architecture or signal semantics.
+Update `ROADMAP.md` when priorities or requirements change.
+
+## 10. Command-line and Git practices
+
+Before every command-line command, add a short comment describing its purpose.
+In PowerShell, use a `#` comment. Put chained commands on separate lines, each
+with its own explanatory comment. Follow `DEVELOPMENT.md` for environment and
+build details.
+
+Work on an `agent/` branch, inspect the worktree before editing, and preserve
+unrelated user changes. Pull the latest changes from the main branch before
+starting new work. Commit regularly in small, focused changes with descriptive
+messages. Rebase or squash when appropriate to keep history clear. Do not push
+or merge directly to the main branch.
