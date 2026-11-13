@@ -6,7 +6,7 @@
 //! Safe to delete this file (and the `standalone` feature + bin
 //! entry in Cargo.toml) if you don't want a standalone build.
 
-use OrbitFM::Plugin;
+use orbit_fm::Plugin;
 
 fn main() {
     // `run::<Plugin>()` parses argv + `TRUCE_STANDALONE_*` env vars

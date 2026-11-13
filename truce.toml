@@ -6,8 +6,8 @@ au_manufacturer = "OAud"
 
 [[plugin]]
 name = "OrbitFM"
-bundle_id = "OrbitFM"
-crate = "OrbitFM"
+bundle_id = "orbit-fm"
+crate = "orbit-fm"
 category = "instrument"
 fourcc = "Orbi"
 au_tag = "Synthesizer"
