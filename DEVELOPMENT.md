@@ -21,6 +21,13 @@ this machine:
 & $env:ComSpec /c 'call "D:\ProgramFiles\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 && cargo truce doctor'
 ```
 
+To keep build artifacts off the system drive, point Cargo's target directory to
+D: in that same shell:
+
+```powershell
+$env:CARGO_TARGET_DIR = 'D:\ProgramFiles\OrbitFM-target'
+```
+
 ## Build and test
 
 Run these commands from the `OrbitFM` project directory:
@@ -32,8 +39,9 @@ cargo test
 cargo truce build --clap --vst3
 ```
 
-Truce stages plugin bundles under `target/bundles/`. The project enables CLAP,
-VST3, and standalone in its default Cargo features.
+Truce stages plugin bundles under `target/bundles/` (or
+`$env:CARGO_TARGET_DIR\bundles` when the environment variable above is set).
+The project enables CLAP, VST3, and standalone in its default Cargo features.
 
 ## Standalone
 
