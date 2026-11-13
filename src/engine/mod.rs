@@ -1,6 +1,6 @@
 use truce::prelude::{AudioConfig, EventBody};
 
-use crate::dsp::oscillator::SineOscillator;
+use crate::dsp::{oscillator::SineOscillator, pitch::pitch_to_frequency};
 
 const NOTE_FADE_SECONDS: f32 = 0.005;
 
@@ -41,7 +41,8 @@ impl SynthEngine {
         match event {
             EventBody::NoteOn { note, velocity, .. } if *velocity > 0 => {
                 self.active_note = Some(*note);
-                self.oscillator.set_frequency(midi_note_to_frequency(*note));
+                self.oscillator
+                    .set_frequency(pitch_to_frequency(f32::from(*note)));
                 self.target_amplitude = f32::from(*velocity) / 127.0;
             }
             EventBody::NoteOn {
@@ -68,13 +69,27 @@ impl SynthEngine {
     }
 }
 
-fn midi_note_to_frequency(note: u8) -> f32 {
-    440.0 * 2.0_f32.powf((f32::from(note) - 69.0) / 12.0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{EventBody, SynthEngine};
+
+    #[test]
+    fn midi_notes_set_the_oscillator_frequency() {
+        for (note, frequency_hz) in [(57, 220.0), (69, 440.0), (81, 880.0)] {
+            let mut engine = SynthEngine::default();
+            engine.handle_event(&EventBody::NoteOn {
+                group: 0,
+                channel: 0,
+                note,
+                velocity: 127,
+            });
+
+            assert_eq!(engine.next_sample(), 0.0);
+            let expected = (std::f32::consts::TAU * frequency_hz / engine.sample_rate_hz).sin()
+                * (2.0 * engine.amplitude_step);
+            assert!((engine.next_sample() - expected).abs() < 1e-6);
+        }
+    }
 
     #[test]
     fn note_off_only_releases_the_active_note() {
