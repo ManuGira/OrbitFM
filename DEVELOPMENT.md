@@ -68,6 +68,10 @@ request. Configuring enforcement is an administrator decision. Do not require
 **Windows rt-paranoid** until its Windows runner result has been reviewed. If
 it fails or cannot run, follow up by inspecting that job's log, recording the
 failure, and resolving the runner or Truce limitation before requiring it.
+The [initial PR run](https://github.com/ManuGira/OrbitFM/actions/runs/43527615199)
+reported `action_required` with no jobs, so neither Windows test outcome was
+demonstrated. An administrator should inspect and resolve the required action,
+then rerun the workflow and review both jobs' logs, including `rt-paranoid`.
 These checks do not build or validate installed plugin bundles or exercise a
 physical audio device.
 
