@@ -338,7 +338,17 @@ For commands chained with `&&` or `;`, split each command onto its own line with
 
 ## 16. Git
 
-Commit regularly your work in a branch with name strating with `agent/`. Keep commits small and focused on a single change or feature.
-Use descriptive commit messages that explain the purpose of the change.
-Rebase and squash commits when appropriate to maintain a clean history.
-Always pull the latest changes from the main branch before starting new work to avoid conflicts. Do not push. Do not merge to the main branch directly.
+- Make changes on a task-specific `agent/` branch, reusing an existing session
+  branch when appropriate. Do not switch branches or overwrite uncommitted work
+  without checking the working tree.
+- Before starting new work, fetch the relevant remote base branch and check
+  whether the task branch is up to date. The current default base is `develop`,
+  not `main`. Do not rebase or merge without checking for conflicting work.
+- Use a separate Git worktree when parallel work would otherwise interfere, or
+  when the user requests one. Reuse an existing isolated session worktree rather
+  than creating a nested one. Worktrees are optional, not a security boundary,
+  and share Git history and external resources such as installed plugins.
+- Keep commits small and focused, with descriptive messages. Do not rewrite
+  existing history without explicit approval.
+- Do not push or merge into the base branch directly. See `DEVELOPMENT.md` for
+  an example worktree workflow.

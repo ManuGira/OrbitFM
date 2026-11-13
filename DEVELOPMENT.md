@@ -67,6 +67,52 @@ an elevated shell. To install VST3 for the current user without elevation, run
 Ableton Live setup. Use `cargo truce build --clap --vst3` to build and inspect
 bundles without installing them into host plugin directories.
 
+## Parallel work with Git worktrees
+
+A branch isolates commits; a worktree also gives that branch its own working
+directory. A separate worktree is useful when working on multiple tasks at once,
+but is unnecessary for a single task. The worktrees share the Git repository,
+not uncommitted files. A branch can normally be checked out in only one
+worktree at a time.
+
+For example, from the main project directory, create a sibling worktree on a
+new agent branch based on the latest remote `develop`:
+
+```powershell
+# Fetch the base branch without changing the current checkout.
+git fetch origin develop
+# Create an isolated directory and branch for the task.
+git worktree add -b agent/example C:\ProgrammationSSD\OrbitFM-agent-example origin/develop
+# Inspect the new worktree before starting work.
+git -C C:\ProgrammationSSD\OrbitFM-agent-example status
+```
+
+Replace `example` and the directory name with a unique task name. Open the new
+directory in VS Code and work there; the original checkout remains on its
+current branch. The branches share history, so review and integrate the task
+branch through your normal workflow after committing.
+
+By default, Cargo builds in each worktree's own `target` directory, which uses
+additional disk space. An explicitly shared `CARGO_TARGET_DIR` also shares build
+outputs. Installing a plugin writes to a shared host location, so installing
+from one worktree can replace the version installed from another.
+
+When finished, inspect the worktree and ensure its changes are committed and
+integrated before removing it. Removal also deletes that worktree's files,
+including ignored build artifacts:
+
+```powershell
+# Check all worktrees and the task's working tree.
+git worktree list
+# Check for changes before removal.
+git -C C:\ProgrammationSSD\OrbitFM-agent-example status --short
+# Remove the clean worktree only after verifying its contents and integration.
+git worktree remove C:\ProgrammationSSD\OrbitFM-agent-example
+```
+
+Removing the worktree does not delete its branch. Worktrees isolate working
+files, not access to the filesystem or network.
+
 ## Other useful Truce commands
 
 ```powershell
