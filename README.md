@@ -16,5 +16,26 @@ envelopes, LFOs, and modulation are intentionally deferred.
   CLAP/VST3/standalone formats
 - egui through `truce-egui` for the plugin editor
 
+## Install VST3 for the current Windows user
+
+From the project directory in a Visual Studio developer shell, build and install
+the VST3 bundle without administrator permissions:
+
+```powershell
+# Build and install OrbitFM for the current user.
+cargo truce install --vst3 --user
+```
+
+The bundle is installed at
+`%LOCALAPPDATA%\Programs\Common\VST3\OrbitFM.vst3`. In Ableton Live, enable the
+VST3 custom folder and set its path to that bundle (or its parent
+`%LOCALAPPDATA%\Programs\Common\VST3`), then rescan or restart Live. On this
+machine the bundle path is
+`C:\Users\Emmanuel\AppData\Local\Programs\Common\VST3\OrbitFM.vst3`.
+
+Do not copy the raw DLL from `target\release`: the host needs the `.vst3`
+bundle. If you need to copy it manually, use the whole
+`target\bundles\OrbitFM.vst3` folder.
+
 See [ARCHITECTURE.md](./ARCHITECTURE.md) for the planned system boundaries and
 [DEVELOPMENT.md](./DEVELOPMENT.md) for setup and build commands.

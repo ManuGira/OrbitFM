@@ -61,9 +61,11 @@ The official CLI installs enabled formats with:
 cargo truce install --clap --vst3
 ```
 
-On Windows, plugin installation may require an elevated shell. Use `cargo truce
-build --clap --vst3` to build and inspect bundles without installing them into
-host plugin directories.
+On Windows, VST3 installation defaults to the system directory and may require
+an elevated shell. To install VST3 for the current user without elevation, run
+`cargo truce install --vst3 --user`. See the README for its install location and
+Ableton Live setup. Use `cargo truce build --clap --vst3` to build and inspect
+bundles without installing them into host plugin directories.
 
 ## Other useful Truce commands
 
