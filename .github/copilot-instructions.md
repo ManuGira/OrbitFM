@@ -331,3 +331,14 @@ Correct audio behavior is more important than visual polish.
 Maintainability is more important than clever abstractions.
 
 Never sacrifice real-time audio safety for convenience.
+
+## 15. Command lines
+When running command line, always preceed command with a comment (starting with `#` when in powershell) explaining its purpose.
+For commands chained with `&&` or `;`, split each command onto its own line with a preceding comment explaining its purpose.
+
+## 16. Git
+
+Commit regularly your work in a branch with name strating with `agent/`. Keep commits small and focused on a single change or feature.
+Use descriptive commit messages that explain the purpose of the change.
+Rebase and squash commits when appropriate to maintain a clean history.
+Always pull the latest changes from the main branch before starting new work to avoid conflicts. Do not push. Do not merge to the main branch directly.
