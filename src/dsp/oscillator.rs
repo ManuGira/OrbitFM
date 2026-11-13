@@ -28,6 +28,7 @@ impl SineOscillator {
     }
 
     pub fn next_sample(&mut self) -> f32 {
+        // TAU is 2π radians; phase is stored as a fraction of one full cycle.
         let sample = (TAU * self.phase).sin();
         self.phase = (self.phase + self.frequency_hz / self.sample_rate_hz).fract();
         sample
@@ -36,7 +37,7 @@ impl SineOscillator {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{SineOscillator, TAU};
 
     #[test]
     fn generates_the_requested_frequency() {

@@ -1,4 +1,4 @@
-use truce::prelude::*;
+use truce::prelude::{FloatParam, Params};
 
 #[derive(Params)]
 pub struct OrbitFmParams {

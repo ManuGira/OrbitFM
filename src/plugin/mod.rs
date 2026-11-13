@@ -4,7 +4,11 @@ pub use parameters::{OrbitFmParams, OrbitFmParamsParamId};
 
 use std::sync::Arc;
 
-use truce::prelude::*;
+use truce::params::FloatParamReadF32;
+use truce::prelude::{
+    AudioBuffer, AudioConfig, BusLayout, Editor, EventList, PluginLogic, ProcessContext,
+    ProcessStatus,
+};
 
 use crate::engine::SynthEngine;
 

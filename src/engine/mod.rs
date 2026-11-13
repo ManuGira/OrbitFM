@@ -74,7 +74,7 @@ fn midi_note_to_frequency(note: u8) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{EventBody, SynthEngine};
 
     #[test]
     fn note_off_only_releases_the_active_note() {

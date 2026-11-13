@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use truce::prelude::*;
+use truce::prelude::Sample;
 
 mod dsp;
 mod engine;
@@ -20,7 +20,7 @@ truce::enable_rt_paranoid!();
 mod tests {
     use std::time::Duration;
 
-    use super::*;
+    use super::Plugin;
     use truce_test::{InputSource, assertions, driver};
 
     #[test]
