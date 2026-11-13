@@ -43,6 +43,34 @@ Truce stages plugin bundles under `target/bundles/` (or
 `$env:CARGO_TARGET_DIR\bundles` when the environment variable above is set).
 The project enables CLAP, VST3, and standalone in its default Cargo features.
 
+## Continuous integration
+
+The **Windows CI** workflow runs on pull requests targeting `develop` and on
+pushes to `develop`. It uses a GitHub-hosted Windows 2022 runner and Rust 1.92
+with the default plugin features and committed lockfile; it needs no repository
+secrets. The **Windows Rust** job runs:
+
+```powershell
+cargo fmt --all -- --check
+cargo check --locked
+cargo clippy --locked
+cargo test --locked
+```
+
+The test command includes the oscillator, engine, and Truce plugin tests. The
+separate **Windows rt-paranoid** job runs
+`cargo test --locked --features rt-paranoid` to evaluate Truce's real-time
+allocation guard in the existing plugin test driver.
+
+An administrator may select **Windows Rust** as a required status check in the
+`develop` branch protection rules or ruleset after it has appeared on a pull
+request. Configuring enforcement is an administrator decision. Do not require
+**Windows rt-paranoid** until its Windows runner result has been reviewed. If
+it fails or cannot run, follow up by inspecting that job's log, recording the
+failure, and resolving the runner or Truce limitation before requiring it.
+These checks do not build or validate installed plugin bundles or exercise a
+physical audio device.
+
 ## Standalone
 
 Run the plugin in Truce's standalone host for local audio/MIDI testing:
