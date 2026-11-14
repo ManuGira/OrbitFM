@@ -126,7 +126,7 @@ impl Voice {
         for (index, oscillator) in self.oscillators.iter_mut().enumerate() {
             let raw_signal = oscillator.next_sample();
             let amplitude = config.operator_amplitude(index, envelope_outputs, fallback_output)
-                * lfo_config.operator_gain(index, lfo_outputs);
+                + lfo_config.operator_amplitude(index, lfo_outputs);
             let base_signal = shape_signal(raw_signal, amplitude);
             carrier_signals[index] = carrier_signal(base_signal, carrier_amplitudes[index]);
         }
@@ -840,7 +840,7 @@ mod tests {
     }
 
     #[test]
-    fn assigned_lfo_gains_multiply_envelope_sums_and_are_reused_per_sample() {
+    fn assigned_lfo_outputs_add_to_envelope_sums_and_are_reused_per_sample() {
         let mut engine = SynthEngine::default();
         engine.reset(&AudioConfig::new(4.0, 64));
         engine
@@ -873,16 +873,16 @@ mod tests {
         for (lfo, param) in expected_lfos.iter_mut().zip(lfos.params) {
             lfo.next_sample(&param, 4.0);
         }
+        for (lfo, param) in expected_lfos.iter_mut().zip(lfos.params) {
+            assert_eq!(lfo.next_sample(&param, 4.0), 0.5);
+        }
         let mut expected_oscillator = SineOscillator::default();
         expected_oscillator.reset(4.0);
         expected_oscillator.set_frequency(440.0);
         expected_oscillator.next_sample();
         let raw_signal = expected_oscillator.next_sample();
-        let expected = raw_signal * (0.75 * 0.5 * 0.5 * 0.5 + 0.5 * 0.5 * 0.25);
+        let expected = raw_signal * ((0.75 + 0.5 + 0.5) * 0.5 + (0.5 + 0.5) * 0.25);
         assert!((engine.next_sample() - expected).abs() < 1e-5);
-        for (lfo, param) in expected_lfos.iter_mut().zip(lfos.params) {
-            lfo.next_sample(&param, 4.0);
-        }
         assert_eq!(engine.voices[0].lfos, expected_lfos);
     }
 
@@ -924,7 +924,7 @@ mod tests {
         let expected_gain = expected_lfos[1].next_sample(&config.params[1], 4.0);
         expected_lfos[0].next_sample(&config.params[0], 4.0);
 
-        assert!((engine.next_sample() - raw_signal * expected_gain).abs() < 1e-5);
+        assert!((engine.next_sample() - raw_signal * (1.0 + expected_gain)).abs() < 1e-5);
         assert_eq!(engine.voices[0].lfos, expected_lfos);
     }
 

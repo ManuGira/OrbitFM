@@ -77,9 +77,9 @@ assignments from either source type to any of the four operators.
 
 - There are two independent sine LFOs. Each has a shared host-controlled rate
   in 0.01..20 Hz (default 1 Hz) and depth in 0..1 (default 0).
-- Each source returns a unipolar gain
+- Each source returns an output in the unipolar range
   `1 - depth * (1 - cos(phase)) / 2`, bounded by `1-depth..=1`; depth zero
-  returns neutral unity.
+  returns 1.0.
 - Each voice owns independent phase state for both sources. A source advances
   once per sample and can be reused by multiple destinations without
   destination-driven state advancement. Note-on/retrigger resets phase to
@@ -92,12 +92,11 @@ assignments from either source type to any of the four operators.
   idempotent, and invalid source IDs are rejected without changing the existing
   mapping. Each voice advances each LFO once per sample regardless of how many
   operators use it.
-- Assigned envelope outputs add without clamping; an operator without an
-  envelope assignment uses the built-in fallback envelope. The resulting
-  envelope amplitude is multiplied by the product of assigned LFO gains. With
-  no assigned LFO, that product is the neutral gain 1.0. No envelope assignment
-  still selects the fallback, so the complete amplitude source is fallback
-  envelope times assigned LFO gains.
+- Assigned envelope outputs and assigned LFO outputs are summed without
+  clamping. An operator without an envelope assignment uses the built-in
+  fallback envelope; an operator without an LFO assignment receives zero LFO
+  amplitude. Therefore an assigned depth-zero LFO contributes its source output
+  of 1.0 to the sum.
 - Source parameters and assignments are shared host parameters. Changes apply
   at the next audio block boundary without resetting envelope or LFO state.
   Defaults have no envelope or LFO assignments. This integration adds no new
@@ -110,10 +109,10 @@ The oscillator output of each operator ranges from -1 to 1. We call it the
 operator's `this.raw_signal` (this `this.raw_signal` is already modulated in
 frequency by routed previous-sample `other.modulator_signal` values, including
 self-feedback). Assigned envelope levels are summed without clamping; an operator with no
-user-defined envelope assignment uses the built-in fallback envelope. The
-product of assigned LFO gains (or unity when none are assigned) scales that
-envelope amplitude:
- - `this.base_signal=this.raw_signal*envelope_amplitude*lfo_gain`
+user-defined envelope assignment uses the built-in fallback envelope. Assigned
+LFO outputs are added to that envelope amplitude, without multiplying the two
+source types:
+ - `this.base_signal=this.raw_signal*(envelope_amplitude+lfo_amplitude)`
 
 The `this.base_signal` is then used to create 2 other signals:
  - `this.modulator_signal=this.base_signal*this.modulator_amplitude`

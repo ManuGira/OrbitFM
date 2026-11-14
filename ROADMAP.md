@@ -34,9 +34,9 @@ flowchart LR
     hz --> oscillators["Two related oscillators, one octave apart"]
     octave["octave_up (0..1)"] --> oscillators
     oscillators --> raw["raw_signal"]
-    raw --> amplitude["base_signal = raw_signal * envelope amplitude * LFO gain"]
+    raw --> amplitude["base_signal = raw_signal * amplitude"]
     env["Assigned envelope levels (sum; none = fallback ADSR)"] --> amplitude
-    lfo["Product of assigned LFO gains (none = unity)"] --> amplitude
+    lfo["Assigned LFO outputs (sum; none = zero)"] --> amplitude
     amplitude --> mod["modulator_signal = base_signal * modulator_amplitude"]
     mod --> history
     amplitude --> carrier["carrier_signal = base_signal * carrier_amplitude"]
@@ -152,9 +152,9 @@ amplitude-source contract.
 
 - There are two independent sine LFOs. Each has a shared host-controlled rate
   in 0.01..20 Hz (default 1 Hz) and depth in 0..1 (default 0).
-- Each source returns a unipolar gain
+- Each source returns an output in the unipolar range
   `1 - depth * (1 - cos(phase)) / 2`, bounded by `1-depth..=1`; depth zero
-  returns neutral unity.
+  returns 1.0.
 - Every voice owns independent phase state for both sources. A source advances
   once per sample and its output can be reused by multiple destinations.
   Note-on/retrigger resets phase to zero; note-off does not stop phase
@@ -168,9 +168,10 @@ amplitude-source contract.
   rejected without changing the existing mapping. Each voice advances each LFO
   once per sample regardless of assignment fan-out.
 - Assigned envelope outputs add without clamping, or the fallback envelope is
-  used when none are assigned. Multiply that envelope amplitude by all assigned
-  LFO gains; no assigned LFOs contribute the neutral gain 1.0. No envelope or
-  LFO assignments are enabled by default. Parameter and assignment changes
+  used when none are assigned. Assigned LFO outputs are added to that envelope
+  amplitude without multiplying source types; no assigned LFOs contribute the
+  neutral amplitude 0.0. An assigned depth-zero LFO contributes its output 1.0.
+  No envelope or LFO assignments are enabled by default. Parameter and assignment changes
   take effect at the next block boundary without retriggering or resetting
   source state. No new editor controls or modulation destinations are added.
 
@@ -179,23 +180,22 @@ amplitude-source contract.
 The four-operator signal foundation keeps independent oscillator and pitch
 state per voice, and the existing per-voice velocity and note fade/release gain
 is applied after carrier summing. The default carrier levels are `[1, 0, 0, 0]`;
-each level is validated in 0..1. Amplitude shaping applies the fallback or
-assigned-envelope amplitude and then assigned LFO gains at the base-signal stage,
+each level is validated in 0..1. Amplitude shaping adds the fallback or
+assigned-envelope amplitude and assigned LFO outputs at the base-signal stage,
 without applying the legacy fade or amplitude a second time.
 
 **Acceptance criteria**
 
 - `raw_signal` is the oscillator output; `base_signal` is the raw signal shaped
   by the sum of its assigned envelope sources (or the built-in fallback when
-  none are assigned) and the product of its assigned LFO gains (unity when
-  none are assigned).
+  none are assigned) plus its assigned LFO outputs (zero when none are assigned).
 - `carrier_signal = base_signal * carrier_amplitude`, with
   `carrier_amplitude` in the range 0..1; the final synth signal is the sum of
   operator carrier signals before master volume.
 - Either envelope or LFO can be reused by multiple operators without advancing
   its per-voice state more than once per sample.
-- The fixed two-source, four-operator, 16-voice capacities; envelope-sum and
-  LFO-product rules; fallback and neutral behavior for unassigned source types;
+- The fixed two-source, four-operator, 16-voice capacities; additive envelope
+  and LFO combination; fallback and neutral behavior for unassigned source types;
   invalid assignments; and deterministic assignment changes are covered by
   tests.
 - Tests cover ADSR stage timing and boundaries, retrigger, release, reset,

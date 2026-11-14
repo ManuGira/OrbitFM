@@ -41,9 +41,9 @@ impl LfoConfig {
         Ok(())
     }
 
-    /// Combine assigned LFO outputs as multiplicative, unipolar gains.
-    /// An operator without an assigned LFO receives the neutral gain of one.
-    pub fn operator_gain(&self, operator: usize, lfo_outputs: [f32; LFO_COUNT]) -> f32 {
+    /// Sum assigned LFO outputs as additive amplitude sources.
+    /// An operator without an assigned LFO receives a neutral amplitude of zero.
+    pub fn operator_amplitude(&self, operator: usize, lfo_outputs: [f32; LFO_COUNT]) -> f32 {
         self.assignments
             .get(operator)
             .map(|assignments| {
@@ -52,9 +52,9 @@ impl LfoConfig {
                     .zip(lfo_outputs)
                     .filter(|(assigned, _)| **assigned)
                     .map(|(_, output)| output)
-                    .product()
+                    .sum()
             })
-            .unwrap_or(1.0)
+            .unwrap_or(0.0)
     }
 }
 
@@ -105,15 +105,15 @@ mod tests {
     }
 
     #[test]
-    fn assigned_lfo_gains_multiply_and_unassigned_operators_are_neutral() {
+    fn assigned_lfo_outputs_add_and_unassigned_operators_are_neutral() {
         let mut config = LfoConfig::default();
         config.set_assignment(0, 0, true).unwrap();
         config.set_assignment(0, 1, true).unwrap();
         config.set_assignment(1, 0, true).unwrap();
 
-        assert_eq!(config.operator_gain(0, [0.5, 0.25]), 0.125);
-        assert_eq!(config.operator_gain(1, [0.5, 0.25]), 0.5);
-        assert_eq!(config.operator_gain(2, [0.5, 0.25]), 1.0);
+        assert_eq!(config.operator_amplitude(0, [0.5, 0.25]), 0.75);
+        assert_eq!(config.operator_amplitude(1, [0.5, 0.25]), 0.5);
+        assert_eq!(config.operator_amplitude(2, [0.5, 0.25]), 0.0);
     }
 
     #[test]
