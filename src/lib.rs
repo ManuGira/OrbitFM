@@ -21,6 +21,9 @@ mod tests {
     use std::time::Duration;
 
     use super::Plugin;
+    use super::plugin::{OrbitFm, OrbitFmParams};
+    use truce::prelude::{Event, EventBody, EventList};
+    use truce_test::BlockRunner;
     use truce_test::{InputSource, assertions, driver};
 
     #[test]
@@ -99,6 +102,61 @@ mod tests {
                 assert_eq!(both.output[0], both.output[1]);
             }
         }
+    }
+
+    #[test]
+    fn variable_sized_blocks_preserve_event_offsets_across_overlapping_notes() {
+        fn render(include_second_note: bool, params: &OrbitFmParams) -> Vec<f32> {
+            let mut runner = BlockRunner::<OrbitFm>::new(params);
+            let mut output = Vec::new();
+
+            for (block_index, frames) in [19, 73, 11, 257].into_iter().enumerate() {
+                let mut events = EventList::with_capacity(2);
+                if block_index == 0 {
+                    events.push(Event::new(
+                        7,
+                        EventBody::NoteOn {
+                            group: 0,
+                            channel: 0,
+                            note: 60,
+                            velocity: 127,
+                        },
+                    ));
+                }
+                if block_index == 1 && include_second_note {
+                    events.push(Event::new(
+                        41,
+                        EventBody::NoteOn {
+                            group: 0,
+                            channel: 0,
+                            note: 67,
+                            velocity: 127,
+                        },
+                    ));
+                }
+
+                // BlockRunner infers output frame count from inputs; this instrument ignores them.
+                let input = vec![0.0; frames];
+                let block = runner.run(params, &[&input], &events);
+                assert_eq!(block.audio.len(), 1);
+                assert_eq!(block.audio[0].len(), frames);
+                assert!(block.audio[0].iter().all(|sample| sample.is_finite()));
+                output.extend_from_slice(&block.audio[0]);
+            }
+
+            output
+        }
+
+        let params = OrbitFmParams::default();
+        let single_note = render(false, &params);
+        let overlapping_notes = render(true, &params);
+        assert_eq!(single_note.len(), 360);
+        assert_eq!(overlapping_notes.len(), single_note.len());
+        assert!(overlapping_notes[..7].iter().all(|sample| *sample == 0.0));
+        for sample_index in 0..=60 {
+            assert_eq!(overlapping_notes[sample_index], single_note[sample_index]);
+        }
+        assert_ne!(overlapping_notes[61], single_note[61]);
     }
 
     #[test]
