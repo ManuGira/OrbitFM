@@ -72,6 +72,38 @@ semitone-based pitch, tuning, and the requested pitch references.
 - Sample-rate changes, reset, mono/stereo output, and plugin bypass remain
   covered by tests.
 
+#### Increment 1 integration validation
+
+Review of Increment 1 acceptance criteria:
+
+- [x] Note-on/off, overlapping notes, allocation, deterministic stealing, and
+  callback allocation safety: engine tests cover event/release and stealing;
+  plugin integration tests cover overlap and a 16-voice workload with two
+  steals under `assert_realtime_clean`.
+- [x] MIDI/constant/operator pitch references and semitone tuning:
+  `operator_pitch` tests cover reference resolution and the engine tests verify
+  per-voice pitch-reference isolation.
+- [x] Semitone-to-frequency conversion, including A4 = 440 Hz and octave
+  changes: `pitch` and engine frequency tests cover these cases.
+- [x] Deterministic reference dependencies and cycle rejection:
+  `operator_pitch` tests cover chained, cyclic, self, and invalid references.
+- [x] Reset/sample-rate handling and mono/stereo output: the engine reset test
+  checks 8 kHz and 48 kHz; plugin tests render mono and stereo. The Truce test
+  driver does not expose reactivation/reset on a running plugin instance, so
+  host-level reactivation remains unverified.
+- [ ] Plugin bypass: unresolved. In Truce 6.3, `PluginLogic::process` receives
+  no host-bypass state in `ProcessContext`; format wrappers expose
+  `ParamFlags::IS_BYPASS` only for a plugin parameter explicitly marked as
+  bypass. OrbitFM has no bypass parameter, and the Truce test driver does not
+  simulate a host's bypass contract. Follow up by deciding whether OrbitFM
+  should expose a bypass parameter, then test it through a supported
+  host/format path before marking this criterion complete.
+
+`variable_sized_blocks_preserve_event_offsets_across_overlapping_notes`
+exercises consecutive 19-, 73-, 11-, and 257-frame blocks with nonzero event
+offsets. The full-pool plugin test also verifies that rendered output remains
+finite.
+
 ### 2. Operator signal and amplitude-source foundation
 
 Separate oscillator generation, amplitude shaping, and carrier mixing. Add
