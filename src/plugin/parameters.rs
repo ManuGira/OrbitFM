@@ -83,6 +83,41 @@ pub struct OrbitFmParams {
     )]
     pub env1_release: FloatParam,
 
+    // LFO source controls
+    #[param(
+        name = "LFO 0 Rate",
+        short_name = "LFO0 Rate",
+        range = "linear(0.01, 20)",
+        default = 1.0,
+        unit = "Hz"
+    )]
+    pub lfo0_rate: FloatParam,
+
+    #[param(
+        name = "LFO 0 Depth",
+        short_name = "LFO0 Depth",
+        range = "linear(0, 1)",
+        default = 0.0
+    )]
+    pub lfo0_depth: FloatParam,
+
+    #[param(
+        name = "LFO 1 Rate",
+        short_name = "LFO1 Rate",
+        range = "linear(0.01, 20)",
+        default = 1.0,
+        unit = "Hz"
+    )]
+    pub lfo1_rate: FloatParam,
+
+    #[param(
+        name = "LFO 1 Depth",
+        short_name = "LFO1 Depth",
+        range = "linear(0, 1)",
+        default = 0.0
+    )]
+    pub lfo1_depth: FloatParam,
+
     // Envelope-to-operator assignment matrix: one toggle per (envelope, operator) pair.
     #[param(
         name = "Envelope 0 to Operator 0",
