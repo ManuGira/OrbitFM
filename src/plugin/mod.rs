@@ -10,9 +10,44 @@ use truce::prelude::{
     ProcessStatus,
 };
 
+use crate::dsp::{envelope::EnvParam, envelope_config::EnvelopeConfig};
 use crate::engine::SynthEngine;
 
 pub struct OrbitFm;
+
+fn envelope_config(params: &OrbitFmParams) -> EnvelopeConfig {
+    let param = |attack: &truce::prelude::FloatParam,
+                 decay: &truce::prelude::FloatParam,
+                 sustain: &truce::prelude::FloatParam,
+                 release: &truce::prelude::FloatParam| EnvParam {
+        attack_s: attack.read(),
+        decay_s: decay.read(),
+        sustain: sustain.read(),
+        release_s: release.read(),
+    };
+    EnvelopeConfig {
+        params: [
+            param(
+                &params.env0_attack,
+                &params.env0_decay,
+                &params.env0_sustain,
+                &params.env0_release,
+            ),
+            param(
+                &params.env1_attack,
+                &params.env1_decay,
+                &params.env1_sustain,
+                &params.env1_release,
+            ),
+        ],
+        assignments: [
+            [params.env0_op0.value(), params.env1_op0.value()],
+            [params.env0_op1.value(), params.env1_op1.value()],
+            [params.env0_op2.value(), params.env1_op2.value()],
+            [params.env0_op3.value(), params.env1_op3.value()],
+        ],
+    }
+}
 
 impl PluginLogic for OrbitFm {
     type Params = OrbitFmParams;
@@ -31,6 +66,9 @@ impl PluginLogic for OrbitFm {
     ) -> ProcessStatus {
         let mut next_event = 0;
         let num_samples = buffer.num_samples();
+
+        // Settings and assignments change only at block boundaries.
+        let _ = state.set_envelope_config(envelope_config(params));
 
         for sample_index in 0..num_samples {
             while let Some(event) = events.get(next_event) {

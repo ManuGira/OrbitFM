@@ -1,6 +1,8 @@
 use truce::prelude::{AudioConfig, EventBody};
 
 use crate::dsp::{
+    envelope::{EnvParamError, EnvelopeState},
+    envelope_config::{ENVELOPE_COUNT, EnvelopeConfig, FALLBACK_ENVELOPE},
     operator_pitch::{OPERATOR_COUNT, OperatorPitchConfig, OperatorPitchState, PitchConfigError},
     operator_signal::{carrier_signal, shape_signal, sum_carriers},
     oscillator::SineOscillator,
@@ -23,8 +25,12 @@ struct Voice {
     operator_pitches: [OperatorPitchState; OPERATOR_COUNT],
     note: Option<Note>,
     held: bool,
-    amplitude: f32,
-    target_amplitude: f32,
+    velocity_gain: f32,
+    // Fade-in applied only when a sounding voice is stolen.
+    fade_gain: f32,
+    envelopes: [EnvelopeState; ENVELOPE_COUNT],
+    // Shared by every operator without an assigned envelope.
+    fallback: EnvelopeState,
 }
 
 impl Voice {
@@ -39,10 +45,14 @@ impl Voice {
             oscillator.reset(sample_rate_hz);
         }
         self.set_operator_pitches(operator_pitches);
+        self.fade_gain = if self.note.is_some() { 0.0 } else { 1.0 };
         self.note = Some(note);
         self.held = true;
-        self.amplitude = 0.0;
-        self.target_amplitude = f32::from(velocity) / 127.0;
+        self.velocity_gain = f32::from(velocity) / 127.0;
+        for envelope in &mut self.envelopes {
+            envelope.note_on();
+        }
+        self.fallback.note_on();
     }
 
     fn set_operator_pitches(&mut self, operator_pitches: [OperatorPitchState; OPERATOR_COUNT]) {
@@ -52,38 +62,63 @@ impl Voice {
         self.operator_pitches = operator_pitches;
     }
 
-    fn release(&mut self) {
+    fn release(&mut self, config: &EnvelopeConfig) {
         self.held = false;
-        self.target_amplitude = 0.0;
-        if self.amplitude == 0.0 {
+        for envelope in &mut self.envelopes {
+            envelope.note_off();
+        }
+        self.fallback.note_off();
+        self.retire_if_finished(config);
+    }
+
+    // A released voice ends once every envelope an operator currently uses has finished.
+    fn retire_if_finished(&mut self, config: &EnvelopeConfig) {
+        if self.held {
+            return;
+        }
+        let finished = (!config.uses_fallback() || self.fallback.is_released())
+            && (0..ENVELOPE_COUNT)
+                .all(|index| !config.uses_envelope(index) || self.envelopes[index].is_released());
+        if finished {
             self.note = None;
         }
     }
 
     fn next_sample(
         &mut self,
-        amplitude_step: f32,
+        fade_step: f32,
+        sample_rate_hz: f32,
         carrier_amplitudes: [f32; OPERATOR_COUNT],
+        config: &EnvelopeConfig,
     ) -> f32 {
         if self.note.is_none() {
             return 0.0;
         }
-        if self.amplitude < self.target_amplitude {
-            self.amplitude = (self.amplitude + amplitude_step).min(self.target_amplitude);
-        } else if self.amplitude > self.target_amplitude {
-            self.amplitude = (self.amplitude - amplitude_step).max(self.target_amplitude);
+        self.fade_gain = (self.fade_gain + fade_step).min(1.0);
+
+        // Each envelope advances once per sample however many operators use it.
+        let mut envelope_outputs = [0.0; ENVELOPE_COUNT];
+        for ((envelope, param), output) in self
+            .envelopes
+            .iter_mut()
+            .zip(&config.params)
+            .zip(&mut envelope_outputs)
+        {
+            envelope.advance(param, sample_rate_hz);
+            *output = envelope.output();
         }
+        self.fallback.advance(&FALLBACK_ENVELOPE, sample_rate_hz);
+        let fallback_output = self.fallback.output();
 
         let mut carrier_signals = [0.0; OPERATOR_COUNT];
         for (index, oscillator) in self.oscillators.iter_mut().enumerate() {
             let raw_signal = oscillator.next_sample();
-            let base_signal = shape_signal(raw_signal, 1.0);
+            let amplitude = config.operator_amplitude(index, envelope_outputs, fallback_output);
+            let base_signal = shape_signal(raw_signal, amplitude);
             carrier_signals[index] = carrier_signal(base_signal, carrier_amplitudes[index]);
         }
-        let sample = sum_carriers(&carrier_signals) * self.amplitude;
-        if !self.held && self.amplitude == 0.0 {
-            self.note = None;
-        }
+        let sample = sum_carriers(&carrier_signals) * self.velocity_gain * self.fade_gain;
+        self.retire_if_finished(config);
         sample
     }
 }
@@ -92,11 +127,12 @@ impl Voice {
 pub struct SynthEngine {
     voices: [Voice; VOICE_CAPACITY],
     pitch_config: OperatorPitchConfig,
+    envelope_config: EnvelopeConfig,
     carrier_amplitudes: [f32; OPERATOR_COUNT],
     // Voice indices in allocation order, oldest first.
     order: [usize; VOICE_CAPACITY],
     sample_rate_hz: f32,
-    amplitude_step: f32,
+    fade_step: f32,
 }
 
 impl Default for SynthEngine {
@@ -104,10 +140,11 @@ impl Default for SynthEngine {
         Self {
             voices: [Voice::default(); VOICE_CAPACITY],
             pitch_config: OperatorPitchConfig::default(),
+            envelope_config: EnvelopeConfig::default(),
             carrier_amplitudes: DEFAULT_CARRIER_AMPLITUDES,
             order: std::array::from_fn(|index| index),
             sample_rate_hz: 44_100.0,
-            amplitude_step: 1.0 / (44_100.0 * NOTE_FADE_SECONDS),
+            fade_step: 1.0 / (44_100.0 * NOTE_FADE_SECONDS),
         }
     }
 }
@@ -117,9 +154,10 @@ impl SynthEngine {
         self.sample_rate_hz = (config.sample_rate as f32).max(1.0);
         self.voices = [Voice::default(); VOICE_CAPACITY];
         self.pitch_config = OperatorPitchConfig::default();
+        self.envelope_config = EnvelopeConfig::default();
         self.carrier_amplitudes = DEFAULT_CARRIER_AMPLITUDES;
         self.order = std::array::from_fn(|index| index);
-        self.amplitude_step = 1.0 / (self.sample_rate_hz * NOTE_FADE_SECONDS);
+        self.fade_step = 1.0 / (self.sample_rate_hz * NOTE_FADE_SECONDS);
     }
 
     pub fn handle_event(&mut self, event: &EventBody) {
@@ -174,7 +212,7 @@ impl SynthEngine {
                         self.voices[index].held && self.voices[index].note == Some(note)
                     })
                 {
-                    self.voices[index].release();
+                    self.voices[index].release(&self.envelope_config);
                 }
             }
             _ => {}
@@ -184,8 +222,23 @@ impl SynthEngine {
     pub fn next_sample(&mut self) -> f32 {
         self.voices
             .iter_mut()
-            .map(|voice| voice.next_sample(self.amplitude_step, self.carrier_amplitudes))
+            .map(|voice| {
+                voice.next_sample(
+                    self.fade_step,
+                    self.sample_rate_hz,
+                    self.carrier_amplitudes,
+                    &self.envelope_config,
+                )
+            })
             .sum()
+    }
+
+    /// Replaces envelope settings and assignments. Callers apply this at a
+    /// block boundary; running envelopes continue without retriggering.
+    pub fn set_envelope_config(&mut self, config: EnvelopeConfig) -> Result<(), EnvParamError> {
+        config.validate()?;
+        self.envelope_config = config;
+        Ok(())
     }
 
     pub fn set_carrier_amplitudes(
@@ -233,9 +286,10 @@ pub enum CarrierAmplitudeError {
 #[cfg(test)]
 mod tests {
     use super::{
-        AudioConfig, CarrierAmplitudeError, EventBody, Note, OperatorPitchConfig, PitchConfigError,
-        SynthEngine, VOICE_CAPACITY,
+        AudioConfig, CarrierAmplitudeError, EnvelopeConfig, EventBody, Note, OperatorPitchConfig,
+        PitchConfigError, SynthEngine, VOICE_CAPACITY,
     };
+    use crate::dsp::envelope::EnvParam;
     use crate::dsp::operator_pitch::PitchReference;
     use crate::dsp::oscillator::SineOscillator;
     use crate::dsp::pitch::pitch_to_frequency;
@@ -266,7 +320,7 @@ mod tests {
 
             assert_eq!(engine.next_sample(), 0.0);
             let expected = (std::f32::consts::TAU * frequency_hz / engine.sample_rate_hz).sin()
-                * (2.0 * engine.amplitude_step);
+                * (2.0 * engine.fade_step);
             assert!((engine.next_sample() - expected).abs() < 1e-6);
         }
     }
@@ -333,7 +387,7 @@ mod tests {
                 pitch: 100
             })
         );
-        assert_eq!(engine.voices[3].amplitude, 0.0);
+        assert_eq!(engine.voices[3].fade_gain, 0.0);
         engine.handle_event(&note_on(0, 0, 101, 127));
         assert_eq!(engine.voices[5].note.unwrap().pitch, 101);
         engine.handle_event(&note_on(0, 0, 102, 127));
@@ -463,7 +517,7 @@ mod tests {
 
         let expected = (std::f32::consts::TAU * 440.0 / engine.sample_rate_hz).sin()
             + (std::f32::consts::TAU * pitch_to_frequency(60.0) / engine.sample_rate_hz).sin();
-        let amplitude = 2.0 * engine.amplitude_step;
+        let amplitude = 2.0 * engine.fade_step;
         assert_eq!(engine.next_sample(), 0.0);
         assert!((engine.next_sample() - expected * amplitude).abs() < 1e-6);
     }
@@ -500,10 +554,190 @@ mod tests {
         engine.handle_event(&note_on(0, 0, 69, 127));
 
         for _ in 0..512 {
-            reference_amplitude = (reference_amplitude + engine.amplitude_step).min(1.0);
+            reference_amplitude = (reference_amplitude + engine.fade_step).min(1.0);
             let expected = reference_oscillator.next_sample() * reference_amplitude;
-            assert_eq!(engine.next_sample(), expected);
+            assert!((engine.next_sample() - expected).abs() < 1e-5);
             assert_eq!(engine.voices[0].operator_pitches[0].frequency_hz, 440.0);
+        }
+    }
+
+    fn envelope_config(assignments: [[bool; 2]; 4]) -> EnvelopeConfig {
+        let mut config = EnvelopeConfig::default();
+        config.params[0] = EnvParam {
+            attack_s: 0.0,
+            decay_s: 0.0,
+            sustain: 0.5,
+            release_s: 0.1,
+        };
+        config.params[1] = EnvParam {
+            attack_s: 0.0,
+            decay_s: 0.0,
+            sustain: 0.25,
+            release_s: 0.01,
+        };
+        config.assignments = assignments;
+        config
+    }
+
+    fn sine_at(engine: &SynthEngine, samples: usize, frequency_hz: f32) -> f32 {
+        (std::f32::consts::TAU * frequency_hz * samples as f32 / engine.sample_rate_hz).sin()
+    }
+
+    #[test]
+    fn assigned_envelope_replaces_the_fallback_and_shapes_the_operator() {
+        let mut engine = SynthEngine::default();
+        engine
+            .set_envelope_config(envelope_config([
+                [true, false],
+                [false; 2],
+                [false; 2],
+                [false; 2],
+            ]))
+            .unwrap();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+
+        for sample in 1..=200 {
+            let expected = sine_at(&engine, sample - 1, 440.0) * 0.5;
+            assert!((engine.next_sample() - expected).abs() < 1e-5, "{sample}");
+        }
+    }
+
+    #[test]
+    fn one_envelope_feeds_several_operators_and_sources_sum_per_operator() {
+        let mut engine = SynthEngine::default();
+        engine.set_carrier_amplitudes([1.0, 1.0, 1.0, 0.0]).unwrap();
+        engine
+            .set_envelope_config(envelope_config([
+                [true, false],
+                [true, false],
+                [true, true],
+                [false; 2],
+            ]))
+            .unwrap();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+
+        // All operators track the note by default, so operators 0 and 1 each
+        // contribute 0.5 and operator 2 contributes 0.5 + 0.25.
+        engine.next_sample();
+        let sample = engine.next_sample();
+        let expected = sine_at(&engine, 1, 440.0) * (0.5 + 0.5 + 0.75);
+        assert!((sample - expected).abs() < 1e-5);
+    }
+
+    #[test]
+    fn released_voice_lasts_until_the_assigned_release_tail_finishes() {
+        let mut engine = SynthEngine::default();
+        engine
+            .set_envelope_config(envelope_config([
+                [true, false],
+                [false; 2],
+                [false; 2],
+                [false; 2],
+            ]))
+            .unwrap();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+        for _ in 0..1_000 {
+            engine.next_sample();
+        }
+        engine.handle_event(&note_off(0, 0, 69));
+
+        // The fallback finishes within 5 ms, but envelope 0 releases over 100 ms.
+        for _ in 0..2_000 {
+            engine.next_sample();
+        }
+        assert!(engine.voices[0].note.is_some());
+        for _ in 0..3_000 {
+            engine.next_sample();
+        }
+        assert!(engine.voices[0].note.is_none());
+    }
+
+    #[test]
+    fn assignment_changes_do_not_retrigger_running_envelopes() {
+        let mut engine = SynthEngine::default();
+        let mut config = envelope_config([[false; 2]; 4]);
+        config.params[0].attack_s = 1.0;
+        engine.set_envelope_config(config).unwrap();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+        for _ in 0..22_050 {
+            engine.next_sample();
+        }
+        let level = engine.voices[0].envelopes[0].output();
+        assert!((level - 0.5).abs() < 1e-3);
+
+        config.assignments[0] = [true, false];
+        engine.set_envelope_config(config).unwrap();
+        engine.next_sample();
+        assert!(engine.voices[0].envelopes[0].output() > level);
+    }
+
+    #[test]
+    fn voices_keep_independent_envelope_state() {
+        let mut engine = SynthEngine::default();
+        let mut config = envelope_config([[true, false], [false; 2], [false; 2], [false; 2]]);
+        config.params[0].attack_s = 1.0;
+        engine.set_envelope_config(config).unwrap();
+        engine.handle_event(&note_on(0, 0, 60, 127));
+        for _ in 0..22_050 {
+            engine.next_sample();
+        }
+        engine.handle_event(&note_on(0, 0, 64, 127));
+        engine.next_sample();
+
+        assert!(engine.voices[0].envelopes[0].output() > 0.49);
+        assert!(engine.voices[1].envelopes[0].output() < 0.001);
+    }
+
+    #[test]
+    fn stealing_restarts_envelopes_and_fades_in() {
+        let mut engine = SynthEngine::default();
+        engine
+            .set_envelope_config(envelope_config([
+                [true, false],
+                [false; 2],
+                [false; 2],
+                [false; 2],
+            ]))
+            .unwrap();
+        for note in 0..VOICE_CAPACITY as u8 {
+            engine.handle_event(&note_on(0, 0, note, 127));
+        }
+        for _ in 0..100 {
+            engine.next_sample();
+        }
+        engine.handle_event(&note_on(0, 0, 100, 127));
+
+        assert_eq!(engine.voices[0].envelopes[0].output(), 0.0);
+        assert_eq!(engine.voices[0].fade_gain, 0.0);
+    }
+
+    #[test]
+    fn invalid_envelope_configuration_preserves_the_previous_one() {
+        let mut engine = SynthEngine::default();
+        let previous = engine.envelope_config;
+        let mut invalid = EnvelopeConfig::default();
+        invalid.params[0].sustain = 2.0;
+
+        assert!(engine.set_envelope_config(invalid).is_err());
+        assert_eq!(engine.envelope_config, previous);
+    }
+
+    #[test]
+    fn envelope_shaped_output_stays_finite_across_sample_rates() {
+        for sample_rate in [8_000.0, 44_100.0, 96_000.0] {
+            let mut engine = SynthEngine::default();
+            engine.reset(&AudioConfig::new(sample_rate, 64));
+            engine.set_carrier_amplitudes([1.0, 1.0, 1.0, 1.0]).unwrap();
+            engine
+                .set_envelope_config(envelope_config([[true, true]; 4]))
+                .unwrap();
+            engine.handle_event(&note_on(0, 0, 60, 100));
+            for sample in 0..20_000 {
+                if sample == 10_000 {
+                    engine.handle_event(&note_off(0, 0, 60));
+                }
+                assert!(engine.next_sample().is_finite());
+            }
         }
     }
 }

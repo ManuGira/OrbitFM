@@ -188,6 +188,44 @@ mod tests {
     }
 
     #[test]
+    fn host_envelope_parameters_shape_the_assigned_operator() {
+        fn peak_of_first_blocks(params: &OrbitFmParams) -> f32 {
+            let mut runner = BlockRunner::<OrbitFm>::new(params);
+            let mut peak = 0.0_f32;
+            for block_index in 0..8 {
+                let mut events = EventList::with_capacity(1);
+                if block_index == 0 {
+                    events.push(Event::new(
+                        0,
+                        EventBody::NoteOn {
+                            group: 0,
+                            channel: 0,
+                            note: 69,
+                            velocity: 127,
+                        },
+                    ));
+                }
+                let input = vec![0.0; 256];
+                let block = runner.run(params, &[&input], &events);
+                peak = block.audio[0]
+                    .iter()
+                    .fold(peak, |peak, s| peak.max(s.abs()));
+            }
+            peak
+        }
+
+        let default_params = OrbitFmParams::default();
+        let slow_params = OrbitFmParams::default();
+        slow_params.env0_attack.set_value(1.0);
+        slow_params.env0_op0.set_value(true);
+
+        // About 46 ms in: the default fallback has finished its 5 ms attack,
+        // while a 1 s assigned attack is still near zero.
+        assert!(peak_of_first_blocks(&default_params) > 0.4);
+        assert!(peak_of_first_blocks(&slow_params) < 0.1);
+    }
+
+    #[test]
     fn plugin_state_round_trips() {
         truce_test::assert_state_round_trip::<Plugin>();
     }

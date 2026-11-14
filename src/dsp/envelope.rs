@@ -71,6 +71,7 @@ pub struct EnvelopeState {
     level: f32,
     time_s: f32,
     releasing: bool,
+    release_start_level: f32,
 }
 
 impl EnvelopeState {
@@ -84,15 +85,14 @@ impl EnvelopeState {
 
     /// Start the envelope at note-on (level = 0, entering attack).
     pub fn note_on(&mut self) {
-        self.level = 0.0;
-        self.time_s = 0.0;
-        self.releasing = false;
+        self.reset();
     }
 
     /// Begin release from current level.
     pub fn note_off(&mut self) {
         self.releasing = true;
         self.time_s = 0.0;
+        self.release_start_level = self.level;
     }
 
     /// Clear state (voice steal or reset).
@@ -100,6 +100,7 @@ impl EnvelopeState {
         self.level = 0.0;
         self.time_s = 0.0;
         self.releasing = false;
+        self.release_start_level = 0.0;
     }
 
     /// Advance one sample. Time-based stages complete immediately if duration is zero.
@@ -131,7 +132,7 @@ impl EnvelopeState {
                 } else {
                     1.0
                 };
-                self.level = param.sustain * (1.0 - release_progress);
+                self.level = self.release_start_level * (1.0 - release_progress);
             } else {
                 self.level = 0.0;
             }
@@ -311,6 +312,33 @@ mod tests {
         state.advance(&env, sample_rate);
         assert!(state.output() < sustain_level);
         assert!(state.output() > 0.0);
+    }
+
+    #[test]
+    fn release_during_attack_starts_from_the_current_level() {
+        let env = EnvParam {
+            attack_s: 1.0,
+            decay_s: 0.0,
+            sustain: 0.5,
+            release_s: 1.0,
+        };
+        let mut state = EnvelopeState::default();
+        state.note_on();
+        for _ in 0..50 {
+            state.advance(&env, 100.0);
+        }
+        let level_at_note_off = state.output();
+        assert!((level_at_note_off - 0.5).abs() < 1e-4);
+        state.note_off();
+        assert_eq!(state.output(), level_at_note_off);
+
+        state.advance(&env, 100.0);
+        assert!(state.output() < level_at_note_off);
+        assert!((state.output() - level_at_note_off * 0.99).abs() < 1e-4);
+        for _ in 0..99 {
+            state.advance(&env, 100.0);
+        }
+        assert!(state.output() < 1e-5);
     }
 
     #[test]
