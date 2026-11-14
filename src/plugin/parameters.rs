@@ -174,4 +174,28 @@ pub struct OrbitFmParams {
         default = false
     )]
     pub env1_op3: BoolParam,
+
+    #[param(name = "LFO 0 to Operator 0", short_name = "L0>Op0", default = false)]
+    pub lfo0_op0: BoolParam,
+
+    #[param(name = "LFO 0 to Operator 1", short_name = "L0>Op1", default = false)]
+    pub lfo0_op1: BoolParam,
+
+    #[param(name = "LFO 0 to Operator 2", short_name = "L0>Op2", default = false)]
+    pub lfo0_op2: BoolParam,
+
+    #[param(name = "LFO 0 to Operator 3", short_name = "L0>Op3", default = false)]
+    pub lfo0_op3: BoolParam,
+
+    #[param(name = "LFO 1 to Operator 0", short_name = "L1>Op0", default = false)]
+    pub lfo1_op0: BoolParam,
+
+    #[param(name = "LFO 1 to Operator 1", short_name = "L1>Op1", default = false)]
+    pub lfo1_op1: BoolParam,
+
+    #[param(name = "LFO 1 to Operator 2", short_name = "L1>Op2", default = false)]
+    pub lfo1_op2: BoolParam,
+
+    #[param(name = "LFO 1 to Operator 3", short_name = "L1>Op3", default = false)]
+    pub lfo1_op3: BoolParam,
 }

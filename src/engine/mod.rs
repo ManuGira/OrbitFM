@@ -103,8 +103,9 @@ impl Voice {
         }
         self.fade_gain = (self.fade_gain + fade_step).min(1.0);
 
-        for index in 0..LFO_COUNT {
-            self.lfos[index].next_sample(&lfo_config.params[index], sample_rate_hz);
+        let mut lfo_outputs = [1.0; LFO_COUNT];
+        for (index, output) in lfo_outputs.iter_mut().enumerate() {
+            *output = self.lfos[index].next_sample(&lfo_config.params[index], sample_rate_hz);
         }
 
         // Each envelope advances once per sample however many operators use it.
@@ -124,7 +125,8 @@ impl Voice {
         let mut carrier_signals = [0.0; OPERATOR_COUNT];
         for (index, oscillator) in self.oscillators.iter_mut().enumerate() {
             let raw_signal = oscillator.next_sample();
-            let amplitude = config.operator_amplitude(index, envelope_outputs, fallback_output);
+            let amplitude = config.operator_amplitude(index, envelope_outputs, fallback_output)
+                * lfo_config.operator_gain(index, lfo_outputs);
             let base_signal = shape_signal(raw_signal, amplitude);
             carrier_signals[index] = carrier_signal(base_signal, carrier_amplitudes[index]);
         }
@@ -835,6 +837,95 @@ mod tests {
             Err(LfoParamError::NonFinite { param: "rate_hz" })
         );
         assert_eq!(engine.lfo_config, config);
+    }
+
+    #[test]
+    fn assigned_lfo_gains_multiply_envelope_sums_and_are_reused_per_sample() {
+        let mut engine = SynthEngine::default();
+        engine.reset(&AudioConfig::new(4.0, 64));
+        engine
+            .set_carrier_amplitudes([0.5, 0.25, 0.0, 0.0])
+            .unwrap();
+        let mut envelopes = envelope_config([[true, true], [true, false], [false; 2], [false; 2]]);
+        envelopes.params[0].sustain = 0.5;
+        envelopes.params[1].sustain = 0.25;
+        engine.set_envelope_config(envelopes).unwrap();
+
+        let mut lfos = LfoConfig::default();
+        lfos.params = [
+            LfoParam {
+                rate_hz: 1.0,
+                depth: 1.0,
+            },
+            LfoParam {
+                rate_hz: 1.0,
+                depth: 1.0,
+            },
+        ];
+        lfos.set_assignment(0, 0, true).unwrap();
+        lfos.set_assignment(0, 1, true).unwrap();
+        lfos.set_assignment(1, 0, true).unwrap();
+        engine.set_lfo_config(lfos).unwrap();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+
+        let mut expected_lfos = [LfoState::default(); 2];
+        assert_eq!(engine.next_sample(), 0.0);
+        for (lfo, param) in expected_lfos.iter_mut().zip(lfos.params) {
+            lfo.next_sample(&param, 4.0);
+        }
+        let mut expected_oscillator = SineOscillator::default();
+        expected_oscillator.reset(4.0);
+        expected_oscillator.set_frequency(440.0);
+        expected_oscillator.next_sample();
+        let raw_signal = expected_oscillator.next_sample();
+        let expected = raw_signal * (0.75 * 0.5 * 0.5 * 0.5 + 0.5 * 0.5 * 0.25);
+        assert!((engine.next_sample() - expected).abs() < 1e-5);
+        for (lfo, param) in expected_lfos.iter_mut().zip(lfos.params) {
+            lfo.next_sample(&param, 4.0);
+        }
+        assert_eq!(engine.voices[0].lfos, expected_lfos);
+    }
+
+    #[test]
+    fn changing_lfo_assignment_uses_existing_source_phase() {
+        let mut engine = SynthEngine::default();
+        engine.reset(&AudioConfig::new(4.0, 64));
+        let mut config = LfoConfig::default();
+        config.params[0] = LfoParam {
+            rate_hz: 1.0,
+            depth: 1.0,
+        };
+        config.params[1] = LfoParam {
+            rate_hz: 0.5,
+            depth: 1.0,
+        };
+        config.set_assignment(0, 0, true).unwrap();
+        engine.set_lfo_config(config).unwrap();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+
+        let mut expected_lfos = [LfoState::default(); 2];
+        for _ in 0..2 {
+            engine.next_sample();
+            for (lfo, param) in expected_lfos.iter_mut().zip(config.params) {
+                lfo.next_sample(&param, 4.0);
+            }
+        }
+
+        config.set_assignment(0, 0, false).unwrap();
+        config.set_assignment(0, 1, true).unwrap();
+        engine.set_lfo_config(config).unwrap();
+
+        let mut expected_oscillator = SineOscillator::default();
+        expected_oscillator.reset(4.0);
+        expected_oscillator.set_frequency(440.0);
+        expected_oscillator.next_sample();
+        expected_oscillator.next_sample();
+        let raw_signal = expected_oscillator.next_sample();
+        let expected_gain = expected_lfos[1].next_sample(&config.params[1], 4.0);
+        expected_lfos[0].next_sample(&config.params[0], 4.0);
+
+        assert!((engine.next_sample() - raw_signal * expected_gain).abs() < 1e-5);
+        assert_eq!(engine.voices[0].lfos, expected_lfos);
     }
 
     #[test]

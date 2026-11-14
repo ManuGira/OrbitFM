@@ -34,9 +34,9 @@ flowchart LR
     hz --> oscillators["Two related oscillators, one octave apart"]
     octave["octave_up (0..1)"] --> oscillators
     oscillators --> raw["raw_signal"]
-    raw --> amplitude["base_signal = raw_signal * amplitude sources"]
+    raw --> amplitude["base_signal = raw_signal * envelope amplitude * LFO gain"]
     env["Assigned envelope levels (sum; none = fallback ADSR)"] --> amplitude
-    lfo["Assigned LFO gain (unity neutral)"] -.-> amplitude
+    lfo["Product of assigned LFO gains (none = unity)"] --> amplitude
     amplitude --> mod["modulator_signal = base_signal * modulator_amplitude"]
     mod --> history
     amplitude --> carrier["carrier_signal = base_signal * carrier_amplitude"]
@@ -112,7 +112,8 @@ finite.
 Separate oscillator generation, amplitude shaping, and carrier mixing. Add
 two reusable ADSR envelope sources and two reusable LFO sources. Keep source
 processing independent from its destinations; bounded operator assignment and
-the combined amplitude path remain in Increment 2.5.
+the combined amplitude path are integrated as described in this increment's
+amplitude-source contract.
 
 #### Approved envelope contract
 
@@ -147,9 +148,6 @@ the combined amplitude path remain in Increment 2.5.
   operators use their assigned envelopes instead. Keep the separate 5 ms
   fade-in after voice stealing. Retire a released voice only after every
   assigned or fallback operator envelope tail has finished.
-- LFO-to-operator assignment and its combination with envelope levels are
-  deferred to Increment 2.5.
-
 #### Approved LFO source contract
 
 - There are two independent sine LFOs. Each has a shared host-controlled rate
@@ -164,32 +162,42 @@ the combined amplitude path remain in Increment 2.5.
   sample rate while retaining a source state preserves its phase and updates
   the per-sample phase increment. Rate/depth changes take effect at the next
   block boundary without resetting phase.
-- LFO-to-operator assignment and the combination of LFO gains with envelopes
-  remain in Increment 2.5. This increment adds no editor controls or routing.
+- Each operator can use either, both, or neither LFO, and each LFO may feed
+  multiple operators. The fixed two-source/four-operator boolean assignment
+  matrix makes duplicate assignments idempotent; invalid source IDs are
+  rejected without changing the existing mapping. Each voice advances each LFO
+  once per sample regardless of assignment fan-out.
+- Assigned envelope outputs add without clamping, or the fallback envelope is
+  used when none are assigned. Multiply that envelope amplitude by all assigned
+  LFO gains; no assigned LFOs contribute the neutral gain 1.0. No envelope or
+  LFO assignments are enabled by default. Parameter and assignment changes
+  take effect at the next block boundary without retriggering or resetting
+  source state. No new editor controls or modulation destinations are added.
 
 #### Operator signal foundation boundary
 
 The four-operator signal foundation keeps independent oscillator and pitch
-state per voice. Until amplitude-source integration, shaping is neutral
-(`base_signal = raw_signal`), and the existing per-voice velocity and note
-fade/release gain is applied after carrier summing. The default carrier levels
-are `[1, 0, 0, 0]`; each level is validated in 0..1. Envelope integration will
-apply the approved fallback or assigned-envelope amplitude at the base-signal
-stage without applying the legacy fade a second time.
+state per voice, and the existing per-voice velocity and note fade/release gain
+is applied after carrier summing. The default carrier levels are `[1, 0, 0, 0]`;
+each level is validated in 0..1. Amplitude shaping applies the fallback or
+assigned-envelope amplitude and then assigned LFO gains at the base-signal stage,
+without applying the legacy fade or amplitude a second time.
 
 **Acceptance criteria**
 
 - `raw_signal` is the oscillator output; `base_signal` is the raw signal shaped
-  by the sum of its assigned envelope sources, or by the built-in fallback
-  envelope when none are assigned.
+  by the sum of its assigned envelope sources (or the built-in fallback when
+  none are assigned) and the product of its assigned LFO gains (unity when
+  none are assigned).
 - `carrier_signal = base_signal * carrier_amplitude`, with
   `carrier_amplitude` in the range 0..1; the final synth signal is the sum of
   operator carrier signals before master volume.
-- Either envelope can be reused by multiple operators without advancing its
-  per-voice state more than once per sample.
-- The fixed two-source, four-operator, 16-voice capacities; unclamped sum
-  behavior; fallback behavior for unassigned operators; and deterministic
-  assignment changes are covered by tests.
+- Either envelope or LFO can be reused by multiple operators without advancing
+  its per-voice state more than once per sample.
+- The fixed two-source, four-operator, 16-voice capacities; envelope-sum and
+  LFO-product rules; fallback and neutral behavior for unassigned source types;
+  invalid assignments; and deterministic assignment changes are covered by
+  tests.
 - Tests cover ADSR stage timing and boundaries, retrigger, release, reset,
   stealing, sample-rate changes, multiple assignments, and independent
   per-voice state.
@@ -197,8 +205,7 @@ stage without applying the legacy fade a second time.
   including velocity scaling and the 5 ms fallback and stealing fades.
 - Two independent LFO sources have bounded sine-wave rate/depth controls,
   neutral defaults, per-voice phase, deterministic note-on/reset behavior, and
-  focused phase, rate, bounds, and sample-rate tests. Assignment remains
-  deferred to Increment 2.5.
+  focused phase, rate, bounds, and sample-rate tests.
 
 ### 3. Operator modulation matrix and feedback
 

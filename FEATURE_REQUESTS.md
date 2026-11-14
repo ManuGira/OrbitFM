@@ -39,9 +39,8 @@ be rejected.
 
 ### Envelopes and LFOs
 
-The approved source contracts cover two envelopes and two source-only LFOs.
-LFO assignment and its combination with envelope amplitude are deferred to
-the integration increment.
+The approved source contracts cover two envelopes and two LFOs, with bounded
+assignments from either source type to any of the four operators.
 
 - There are two shared ADSR parameter sets, `env_param_0` and `env_param_1`,
   and each of the 16 voices has independent playback state for both.
@@ -88,9 +87,21 @@ the integration increment.
   reset clear phase. Changing the sample rate while retaining source state
   preserves phase and updates the per-sample phase increment. Rate/depth
   changes take effect at the next block boundary without resetting phase.
-- LFO-to-operator assignment and the combination of LFO gains with envelope
-  levels are deferred to the integration increment. No editor or routing
-  controls are added here.
+- Each operator can use either, both, or neither LFO; one LFO can feed multiple
+  operators. Assignments are bounded to the two sources, duplicates are
+  idempotent, and invalid source IDs are rejected without changing the existing
+  mapping. Each voice advances each LFO once per sample regardless of how many
+  operators use it.
+- Assigned envelope outputs add without clamping; an operator without an
+  envelope assignment uses the built-in fallback envelope. The resulting
+  envelope amplitude is multiplied by the product of assigned LFO gains. With
+  no assigned LFO, that product is the neutral gain 1.0. No envelope assignment
+  still selects the fallback, so the complete amplitude source is fallback
+  envelope times assigned LFO gains.
+- Source parameters and assignments are shared host parameters. Changes apply
+  at the next audio block boundary without resetting envelope or LFO state.
+  Defaults have no envelope or LFO assignments. This integration adds no new
+  modulation destinations or editor controls.
 
 ### Operator signal
 _Note: in this section, variables prepended with `this.` refer to the current operator, and variables prepended with `other.` refer to other operators that can modulate the current operator, or be modulated by it._
@@ -98,14 +109,11 @@ _Note: in this section, variables prepended with `this.` refer to the current op
 The oscillator output of each operator ranges from -1 to 1. We call it the
 operator's `this.raw_signal` (this `this.raw_signal` is already modulated in
 frequency by routed previous-sample `other.modulator_signal` values, including
-self-feedback). For the current envelope increment, assigned envelope levels
-are summed without clamping; an operator with no user-defined assignment uses
-the built-in fallback envelope. This is what we define as the `this.base_signal`:
- - `this.base_signal=this.raw_signal*envelope_amplitude`
-
-LFO sources return a unipolar gain with unity as the neutral value. Their
-assignment and combination with envelope levels are defined in the integration
-increment.
+self-feedback). Assigned envelope levels are summed without clamping; an operator with no
+user-defined envelope assignment uses the built-in fallback envelope. The
+product of assigned LFO gains (or unity when none are assigned) scales that
+envelope amplitude:
+ - `this.base_signal=this.raw_signal*envelope_amplitude*lfo_gain`
 
 The `this.base_signal` is then used to create 2 other signals:
  - `this.modulator_signal=this.base_signal*this.modulator_amplitude`

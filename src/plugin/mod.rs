@@ -62,6 +62,12 @@ fn lfo_config(params: &OrbitFmParams) -> LfoConfig {
                 depth: params.lfo1_depth.read(),
             },
         ],
+        assignments: [
+            [params.lfo0_op0.value(), params.lfo1_op0.value()],
+            [params.lfo0_op1.value(), params.lfo1_op1.value()],
+            [params.lfo0_op2.value(), params.lfo1_op2.value()],
+            [params.lfo0_op3.value(), params.lfo1_op3.value()],
+        ],
     }
 }
 

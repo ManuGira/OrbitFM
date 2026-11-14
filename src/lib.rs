@@ -226,6 +226,76 @@ mod tests {
     }
 
     #[test]
+    fn host_lfo_assignment_shapes_the_operator_at_the_block_boundary() {
+        fn render(params: &OrbitFmParams) -> Vec<f32> {
+            let mut runner = BlockRunner::<OrbitFm>::new(params);
+            let mut events = EventList::with_capacity(1);
+            events.push(Event::new(
+                0,
+                EventBody::NoteOn {
+                    group: 0,
+                    channel: 0,
+                    note: 69,
+                    velocity: 127,
+                },
+            ));
+            let input = vec![0.0; 1_024];
+            runner.run(params, &[&input], &events).audio[0].clone()
+        }
+
+        let unassigned = OrbitFmParams::default();
+        let assigned = OrbitFmParams::default();
+        assigned.lfo0_rate.set_value(20.0);
+        assigned.lfo0_depth.set_value(1.0);
+        assigned.lfo0_op0.set_value(true);
+
+        let unassigned_output = render(&unassigned);
+        let assigned_output = render(&assigned);
+        assert_eq!(unassigned_output.len(), assigned_output.len());
+        assert!(
+            unassigned_output
+                .iter()
+                .zip(assigned_output)
+                .any(|(unmodulated, modulated)| (unmodulated - modulated).abs() > 0.01)
+        );
+    }
+
+    #[test]
+    fn combined_amplitude_path_is_scaled_once_by_master_volume() {
+        fn render(master_volume: f64) -> Vec<f32> {
+            let params = OrbitFmParams::default();
+            params.master_volume.set_value(master_volume);
+            params.env0_attack.set_value(0.0);
+            params.env0_decay.set_value(0.0);
+            params.env0_sustain.set_value(1.0);
+            params.env0_op0.set_value(true);
+            params.lfo0_rate.set_value(2.0);
+            params.lfo0_depth.set_value(0.8);
+            params.lfo0_op0.set_value(true);
+
+            let mut runner = BlockRunner::<OrbitFm>::new(&params);
+            let mut events = EventList::with_capacity(1);
+            events.push(Event::new(
+                0,
+                EventBody::NoteOn {
+                    group: 0,
+                    channel: 0,
+                    note: 69,
+                    velocity: 127,
+                },
+            ));
+            let input = vec![0.0; 48_000];
+            runner.run(&params, &[&input], &events).audio[0].clone()
+        }
+
+        let full_volume = render(0.6);
+        let half_volume = render(0.3);
+        for (full, half) in full_volume[24_000..].iter().zip(&half_volume[24_000..]) {
+            assert!((half - full * 0.5).abs() < 1e-4);
+        }
+    }
+
+    #[test]
     fn plugin_state_round_trips() {
         truce_test::assert_state_round_trip::<Plugin>();
     }
