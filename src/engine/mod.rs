@@ -178,10 +178,10 @@ impl SynthEngine {
         self.pitch_config = pitch_config;
 
         for voice in &mut self.voices {
-            if let Some(note) = voice.note {
-                if let Ok(operator_pitches) = self.pitch_config.resolve(f32::from(note.pitch)) {
-                    voice.set_operator_pitches(operator_pitches);
-                }
+            if let Some(note) = voice.note
+                && let Ok(operator_pitches) = self.pitch_config.resolve(f32::from(note.pitch))
+            {
+                voice.set_operator_pitches(operator_pitches);
             }
         }
 
