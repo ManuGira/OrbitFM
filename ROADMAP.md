@@ -14,13 +14,13 @@ of the first increment establishes the operator foundation needed by the
 requested instrument.
 
 The sine engine allocates the lowest-numbered idle voice first. When all voices
-are occupied, it steals the oldest release tail, or the oldest held voice if
-none is releasing. Stealing cuts that voice immediately and fades in its
-replacement. Repeated note-ons create separate voices; each note-off (including
-zero-velocity note-on) releases the oldest held voice matching its group,
-channel, and note. Released voices retain their 5 ms fade until silent or
-stolen. Voice signals are summed before master volume, so chords can exceed
-the single-voice output range.
+are occupied, it steals the release tail with the oldest note-on, or the
+oldest held voice if none is releasing. Stealing cuts that voice immediately and
+fades in its replacement. Repeated note-ons create separate voices; each
+note-off (including zero-velocity note-on) releases the oldest held voice
+matching its group, channel, and note. Released voices retain their 5 ms fade
+until silent or stolen. Voice signals are summed before master volume, so
+chords can exceed the single-voice output range.
 
 ## Signal-flow model
 
