@@ -240,8 +240,8 @@ mod tests {
         for _ in 0..100 {
             engine.next_sample();
         }
-        engine.handle_event(&note_off(0, 0, 3));
         engine.handle_event(&note_off(0, 0, 5));
+        engine.handle_event(&note_off(0, 0, 3));
         engine.handle_event(&note_on(0, 0, 100, 127));
         assert_eq!(
             engine.voices[3].note,
