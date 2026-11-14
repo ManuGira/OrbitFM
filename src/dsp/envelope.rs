@@ -221,7 +221,13 @@ mod tests {
         for sample in 0..10 {
             state.advance(&env, sample_rate);
             let expected = ((sample + 1) as f32) / 100.0 / 0.01;
-            assert!((state.output() - expected.min(1.0)).abs() < 1e-5, "sample {}: got {}, expected {}", sample, state.output(), expected.min(1.0));
+            assert!(
+                (state.output() - expected.min(1.0)).abs() < 1e-5,
+                "sample {}: got {}, expected {}",
+                sample,
+                state.output(),
+                expected.min(1.0)
+            );
         }
 
         state.advance(&env, sample_rate);
@@ -325,7 +331,13 @@ mod tests {
             state.advance(&env, sample_rate);
             let release_progress = ((sample + 1) as f32) / 100.0 / 0.01;
             let expected = 0.8 * (1.0 - release_progress);
-            assert!((state.output() - expected.max(0.0)).abs() < 1e-4, "sample {}: got {}, expected {}", sample, state.output(), expected.max(0.0));
+            assert!(
+                (state.output() - expected.max(0.0)).abs() < 1e-4,
+                "sample {}: got {}, expected {}",
+                sample,
+                state.output(),
+                expected.max(0.0)
+            );
         }
 
         state.advance(&env, sample_rate);
