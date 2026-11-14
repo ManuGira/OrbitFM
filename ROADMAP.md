@@ -9,9 +9,9 @@ begins.
 ## Current baseline
 
 OrbitFM currently has a Truce plugin with a 16-voice polyphonic sine engine,
-MIDI note handling, smoothed master volume, and an egui editor. The remainder
-of the first increment establishes the operator foundation needed by the
-requested instrument.
+MIDI note handling, smoothed master volume, and an egui editor. The first
+increment established the operator foundation needed by the requested
+instrument.
 
 The sine engine allocates the lowest-numbered idle voice first. When all voices
 are occupied, it steals the release tail with the oldest note-on, or the
@@ -58,6 +58,9 @@ Replace the single active-note state with a fixed-capacity polyphonic voice
 pool. Establish the initial four-operator voice structure and implement
 semitone-based pitch, tuning, and the requested pitch references.
 
+**Status: Complete.** DAW-managed plugin bypass is a known limitation and is
+accepted for now; it is not an Increment 1 deliverable.
+
 **Acceptance criteria**
 
 - Note-on, note-off, overlapping notes, voice allocation, and deterministic
@@ -69,8 +72,10 @@ semitone-based pitch, tuning, and the requested pitch references.
   halves frequency.
 - Reference dependencies have deterministic behavior; cyclic reference
   assignments are rejected rather than evaluated recursively.
-- Sample-rate changes, reset, mono/stereo output, and plugin bypass remain
-  covered by tests.
+- Sample-rate changes, reset, and mono/stereo output are covered by tests.
+- Plugin bypass is managed by the DAW where supported. The plugin may not
+  receive a bypass notification or processing callback, so plugin-side bypass
+  detection is not required or tested.
 
 #### Increment 1 integration validation
 
@@ -91,13 +96,11 @@ Review of Increment 1 acceptance criteria:
   checks 8 kHz and 48 kHz; plugin tests render mono and stereo. The Truce test
   driver does not expose reactivation/reset on a running plugin instance, so
   host-level reactivation remains unverified.
-- [ ] Plugin bypass: unresolved. In Truce 6.3, `PluginLogic::process` receives
-  no host-bypass state in `ProcessContext`; format wrappers expose
-  `ParamFlags::IS_BYPASS` only for a plugin parameter explicitly marked as
-  bypass. OrbitFM has no bypass parameter, and the Truce test driver does not
-  simulate a host's bypass contract. Follow up by deciding whether OrbitFM
-  should expose a bypass parameter, then test it through a supported
-  host/format path before marking this criterion complete.
+- [x] Plugin bypass limitation accepted for now: Ableton and many DAWs handle
+  bypass at the DAW level, and the VST3 plugin may receive no notification or
+  processing callback that reveals the bypass state. OrbitFM will rely on
+  DAW-managed bypass and will not add a plugin-side bypass parameter or
+  bypass-specific test unless a supported host/format mechanism is identified.
 
 `variable_sized_blocks_preserve_event_offsets_across_overlapping_notes`
 exercises consecutive 19-, 73-, 11-, and 257-frame blocks with nonzero event
