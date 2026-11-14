@@ -151,6 +151,16 @@ validated.
 - LFO waveform controls, state, and assignment semantics are deferred and are
   not part of this increment.
 
+#### Operator signal foundation boundary
+
+The four-operator signal foundation keeps independent oscillator and pitch
+state per voice. Until amplitude-source integration, shaping is neutral
+(`base_signal = raw_signal`), and the existing per-voice velocity and note
+fade/release gain is applied after carrier summing. The default carrier levels
+are `[1, 0, 0, 0]`; each level is validated in 0..1. Envelope integration will
+apply the approved fallback or assigned-envelope amplitude at the base-signal
+stage without applying the legacy fade a second time.
+
 **Acceptance criteria**
 
 - `raw_signal` is the oscillator output; `base_signal` is the raw signal shaped
