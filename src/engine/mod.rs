@@ -2,11 +2,13 @@ use truce::prelude::{AudioConfig, EventBody};
 
 use crate::dsp::{
     operator_pitch::{OPERATOR_COUNT, OperatorPitchConfig, OperatorPitchState, PitchConfigError},
+    operator_signal::{carrier_signal, shape_signal, sum_carriers},
     oscillator::SineOscillator,
 };
 
 const NOTE_FADE_SECONDS: f32 = 0.005;
 const VOICE_CAPACITY: usize = 16;
+const DEFAULT_CARRIER_AMPLITUDES: [f32; OPERATOR_COUNT] = [1.0, 0.0, 0.0, 0.0];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Note {
@@ -17,7 +19,7 @@ struct Note {
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Voice {
-    oscillator: SineOscillator,
+    oscillators: [SineOscillator; OPERATOR_COUNT],
     operator_pitches: [OperatorPitchState; OPERATOR_COUNT],
     note: Option<Note>,
     held: bool,
@@ -33,7 +35,9 @@ impl Voice {
         sample_rate_hz: f32,
         operator_pitches: [OperatorPitchState; OPERATOR_COUNT],
     ) {
-        self.oscillator.reset(sample_rate_hz);
+        for oscillator in &mut self.oscillators {
+            oscillator.reset(sample_rate_hz);
+        }
         self.set_operator_pitches(operator_pitches);
         self.note = Some(note);
         self.held = true;
@@ -42,8 +46,9 @@ impl Voice {
     }
 
     fn set_operator_pitches(&mut self, operator_pitches: [OperatorPitchState; OPERATOR_COUNT]) {
-        self.oscillator
-            .set_frequency(operator_pitches[0].frequency_hz);
+        for (oscillator, pitch) in self.oscillators.iter_mut().zip(operator_pitches) {
+            oscillator.set_frequency(pitch.frequency_hz);
+        }
         self.operator_pitches = operator_pitches;
     }
 
@@ -55,7 +60,11 @@ impl Voice {
         }
     }
 
-    fn next_sample(&mut self, amplitude_step: f32) -> f32 {
+    fn next_sample(
+        &mut self,
+        amplitude_step: f32,
+        carrier_amplitudes: [f32; OPERATOR_COUNT],
+    ) -> f32 {
         if self.note.is_none() {
             return 0.0;
         }
@@ -65,7 +74,13 @@ impl Voice {
             self.amplitude = (self.amplitude - amplitude_step).max(self.target_amplitude);
         }
 
-        let sample = self.oscillator.next_sample() * self.amplitude;
+        let mut carrier_signals = [0.0; OPERATOR_COUNT];
+        for (index, oscillator) in self.oscillators.iter_mut().enumerate() {
+            let raw_signal = oscillator.next_sample();
+            let base_signal = shape_signal(raw_signal, 1.0);
+            carrier_signals[index] = carrier_signal(base_signal, carrier_amplitudes[index]);
+        }
+        let sample = sum_carriers(&carrier_signals) * self.amplitude;
         if !self.held && self.amplitude == 0.0 {
             self.note = None;
         }
@@ -77,6 +92,7 @@ impl Voice {
 pub struct SynthEngine {
     voices: [Voice; VOICE_CAPACITY],
     pitch_config: OperatorPitchConfig,
+    carrier_amplitudes: [f32; OPERATOR_COUNT],
     // Voice indices in allocation order, oldest first.
     order: [usize; VOICE_CAPACITY],
     sample_rate_hz: f32,
@@ -88,6 +104,7 @@ impl Default for SynthEngine {
         Self {
             voices: [Voice::default(); VOICE_CAPACITY],
             pitch_config: OperatorPitchConfig::default(),
+            carrier_amplitudes: DEFAULT_CARRIER_AMPLITUDES,
             order: std::array::from_fn(|index| index),
             sample_rate_hz: 44_100.0,
             amplitude_step: 1.0 / (44_100.0 * NOTE_FADE_SECONDS),
@@ -100,6 +117,7 @@ impl SynthEngine {
         self.sample_rate_hz = (config.sample_rate as f32).max(1.0);
         self.voices = [Voice::default(); VOICE_CAPACITY];
         self.pitch_config = OperatorPitchConfig::default();
+        self.carrier_amplitudes = DEFAULT_CARRIER_AMPLITUDES;
         self.order = std::array::from_fn(|index| index);
         self.amplitude_step = 1.0 / (self.sample_rate_hz * NOTE_FADE_SECONDS);
     }
@@ -166,8 +184,25 @@ impl SynthEngine {
     pub fn next_sample(&mut self) -> f32 {
         self.voices
             .iter_mut()
-            .map(|voice| voice.next_sample(self.amplitude_step))
+            .map(|voice| voice.next_sample(self.amplitude_step, self.carrier_amplitudes))
             .sum()
+    }
+
+    pub fn set_carrier_amplitudes(
+        &mut self,
+        carrier_amplitudes: [f32; OPERATOR_COUNT],
+    ) -> Result<(), CarrierAmplitudeError> {
+        for (operator, amplitude) in carrier_amplitudes.iter().copied().enumerate() {
+            if !amplitude.is_finite() {
+                return Err(CarrierAmplitudeError::NonFinite { operator });
+            }
+            if !(0.0..=1.0).contains(&amplitude) {
+                return Err(CarrierAmplitudeError::OutOfRange { operator });
+            }
+        }
+
+        self.carrier_amplitudes = carrier_amplitudes;
+        Ok(())
     }
 
     pub fn set_pitch_config(
@@ -189,13 +224,21 @@ impl SynthEngine {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CarrierAmplitudeError {
+    NonFinite { operator: usize },
+    OutOfRange { operator: usize },
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        AudioConfig, EventBody, Note, OperatorPitchConfig, PitchConfigError, SynthEngine,
-        VOICE_CAPACITY,
+        AudioConfig, CarrierAmplitudeError, EventBody, Note, OperatorPitchConfig, PitchConfigError,
+        SynthEngine, VOICE_CAPACITY,
     };
     use crate::dsp::operator_pitch::PitchReference;
+    use crate::dsp::oscillator::SineOscillator;
+    use crate::dsp::pitch::pitch_to_frequency;
 
     fn note_on(group: u8, channel: u8, note: u8, velocity: u8) -> EventBody {
         EventBody::NoteOn {
@@ -399,6 +442,68 @@ mod tests {
         assert_eq!(engine.voices[1].operator_pitches[0].base_pitch, 72.5);
         for _ in 0..256 {
             assert!(engine.next_sample().is_finite());
+        }
+    }
+
+    #[test]
+    fn operators_keep_independent_pitch_and_oscillator_state() {
+        let mut config = OperatorPitchConfig::default();
+        config.operators[1].reference = PitchReference::Constant60;
+        let mut engine = SynthEngine::default();
+        engine.set_pitch_config(config).unwrap();
+        engine.set_carrier_amplitudes([1.0, 1.0, 0.0, 0.0]).unwrap();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+
+        assert_eq!(engine.voices[0].operator_pitches[0].base_pitch, 69.0);
+        assert_eq!(engine.voices[0].operator_pitches[1].base_pitch, 60.0);
+        assert_ne!(
+            engine.voices[0].operator_pitches[0].frequency_hz,
+            engine.voices[0].operator_pitches[1].frequency_hz
+        );
+
+        let expected = (std::f32::consts::TAU * 440.0 / engine.sample_rate_hz).sin()
+            + (std::f32::consts::TAU * pitch_to_frequency(60.0) / engine.sample_rate_hz).sin();
+        let amplitude = 2.0 * engine.amplitude_step;
+        assert_eq!(engine.next_sample(), 0.0);
+        assert!((engine.next_sample() - expected * amplitude).abs() < 1e-6);
+    }
+
+    #[test]
+    fn carrier_amplitudes_are_bounded_and_invalid_updates_are_rejected() {
+        let mut engine = SynthEngine::default();
+        let original = engine.carrier_amplitudes;
+
+        assert_eq!(
+            engine.set_carrier_amplitudes([1.0, 0.5, -0.1, 0.0]),
+            Err(CarrierAmplitudeError::OutOfRange { operator: 2 })
+        );
+        assert_eq!(engine.carrier_amplitudes, original);
+        assert_eq!(
+            engine.set_carrier_amplitudes([1.0, f32::NAN, 0.0, 0.0]),
+            Err(CarrierAmplitudeError::NonFinite { operator: 1 })
+        );
+        assert_eq!(engine.carrier_amplitudes, original);
+
+        engine
+            .set_carrier_amplitudes([0.0, 0.25, 0.5, 1.0])
+            .unwrap();
+        assert_eq!(engine.carrier_amplitudes, [0.0, 0.25, 0.5, 1.0]);
+    }
+
+    #[test]
+    fn default_carrier_configuration_preserves_the_single_operator_output() {
+        let mut engine = SynthEngine::default();
+        let mut reference_oscillator = SineOscillator::default();
+        reference_oscillator.reset(engine.sample_rate_hz);
+        reference_oscillator.set_frequency(440.0);
+        let mut reference_amplitude = 0.0;
+        engine.handle_event(&note_on(0, 0, 69, 127));
+
+        for _ in 0..512 {
+            reference_amplitude = (reference_amplitude + engine.amplitude_step).min(1.0);
+            let expected = reference_oscillator.next_sample() * reference_amplitude;
+            assert_eq!(engine.next_sample(), expected);
+            assert_eq!(engine.voices[0].operator_pitches[0].frequency_hz, 440.0);
         }
     }
 }
