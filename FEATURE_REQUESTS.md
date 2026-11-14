@@ -38,7 +38,39 @@ Cyclic references between operators' `base_pitch` values are invalid and must
 be rejected.
 
 ### Envelopes and LFOs
-- User can define a few different envelopes and LFOs. Each envelope and LFO can be assigned to modulate the amplitude of one or more operators.
+
+The current approved amplitude-source increment is envelopes only; LFOs are
+deferred until envelope behavior is validated.
+
+- There are two shared ADSR parameter sets, `env_param_0` and `env_param_1`,
+  and each of the 16 voices has independent playback state for both.
+- Each `EnvParam` has attack, decay, sustain, and release (`A`, `D`, `S`, `R`).
+  Attack, decay, and release are linear durations in seconds in 0..10;
+  sustain is in 0..1. Defaults for both sources are A=0.005 s, D=0.1 s,
+  S=0.7, R=0.1 s. Zero-duration stages complete immediately.
+- Each of the four operators can use either, both, or neither envelope. An
+  envelope can feed multiple operators, but is advanced only once per voice
+  per sample. ADSR values and operator assignments are shared host parameters.
+- Envelope outputs are in 0..1. Assigned envelope outputs add without
+  clamping. An operator with no user-defined envelope assignment uses a
+  built-in fallback envelope with A=0.005 s, D=0 s, S=1, R=0.005 s. The
+  fallback is shared by unassigned operators in a voice and advances once per
+  sample. Each source may appear at most once in an operator's assignment set;
+  duplicate assignments are idempotent. Invalid source IDs are rejected
+  without changing the existing mapping.
+- Note-on starts envelope state at zero; note-off releases from its current
+  level. Voice stealing and reset clear that voice's state. Envelope times
+  remain time-based across sample-rate changes. Parameter and assignment
+  changes take effect at the next audio block boundary without retriggering.
+- No envelopes are assigned by default. Preserve Increment 1 defaults:
+  operator 0 is the sole audible carrier, other carrier levels are zero,
+  and velocity scaling is unchanged. The fallback's 5 ms attack and release
+  preserve the existing fades for unassigned operators; assigned operators
+  use their assigned envelopes instead. Keep the separate 5 ms fade-in after
+  voice stealing. Retire a released voice only after every assigned or
+  fallback operator envelope tail has finished.
+- LFO sources, controls, and assignment behavior are not specified by this
+  increment and require a later product decision.
 
 ### Operator signal
 _Note: in this section, variables prepended with `this.` refer to the current operator, and variables prepended with `other.` refer to other operators that can modulate the current operator, or be modulated by it._
@@ -46,9 +78,12 @@ _Note: in this section, variables prepended with `this.` refer to the current op
 The oscillator output of each operator ranges from -1 to 1. We call it the
 operator's `this.raw_signal` (this `this.raw_signal` is already modulated in
 frequency by routed previous-sample `other.modulator_signal` values, including
-self-feedback). It is then amplified by all amplitude modulation coming from
-envelopes and LFOs. This is what we define as the `this.base_signal`:
- - `this.base_signal=this.raw_signal*envelope*LFO`
+self-feedback). For the current envelope increment, assigned envelope levels
+are summed without clamping; an operator with no user-defined assignment uses
+the built-in fallback envelope. This is what we define as the `this.base_signal`:
+ - `this.base_signal=this.raw_signal*envelope_amplitude`
+
+LFO amplitude modulation is deferred; it is not included in this contract.
 
 The `this.base_signal` is then used to create 2 other signals:
  - `this.modulator_signal=this.base_signal*this.modulator_amplitude`

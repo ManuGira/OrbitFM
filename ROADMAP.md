@@ -34,9 +34,9 @@ flowchart LR
     hz --> oscillators["Two related oscillators, one octave apart"]
     octave["octave_up (0..1)"] --> oscillators
     oscillators --> raw["raw_signal"]
-    raw --> amplitude["base_signal = raw_signal * envelope * LFO"]
-    env["Assigned envelope(s)"] --> amplitude
-    lfo["Assigned LFO(s)"] --> amplitude
+    raw --> amplitude["base_signal = raw_signal * envelope_amplitude"]
+    env["Assigned envelope levels (sum; none = fallback ADSR)"] --> amplitude
+    lfo["LFO (deferred)"] -.-> amplitude
     amplitude --> mod["modulator_signal = base_signal * modulator_amplitude"]
     mod --> history
     amplitude --> carrier["carrier_signal = base_signal * carrier_amplitude"]
@@ -107,25 +107,69 @@ exercises consecutive 19-, 73-, 11-, and 257-frame blocks with nonzero event
 offsets. The full-pool plugin test also verifies that rendered output remains
 finite.
 
-### 2. Operator signal and amplitude-source foundation
+### 2. Operator signal and envelope foundation
 
 Separate oscillator generation, amplitude shaping, and carrier mixing. Add
-reusable envelope and LFO sources that can be assigned to the amplitude of
-one or more operators. Keep source processing independent from its destinations.
+two reusable ADSR envelope sources that can be assigned to one or more
+operators. Keep source processing independent from its destinations. Defer
+LFO sources and their assignment semantics until envelope behavior is
+validated.
+
+#### Approved envelope contract
+
+- There are two shared envelope parameter sets, `env_param_0` and
+  `env_param_1`, each an `EnvParam` with attack, decay, sustain, and release
+  (`A`, `D`, `S`, `R`). Attack, decay, and release are linear durations in
+  seconds in 0..10; sustain is a level in 0..1. Zero-duration stages complete
+  immediately.
+- Both parameter sets default to A=0.005 s, D=0.1 s, S=0.7, R=0.1 s. The
+  settings and the four operators' assignment sets are shared host parameters;
+  each of the 16 voices has independent playback state for both envelopes.
+- Each of the four operators can be assigned either, both, or neither source.
+  An envelope can feed multiple operators. Each voice advances each envelope
+  once per sample, regardless of how many operators use it. Assignment sets
+  contain each source at most once, so duplicate assignments are idempotent;
+  invalid source IDs are rejected without changing the current assignment.
+- Each user-defined envelope output is in 0..1. An operator's envelope
+  amplitude is the sum of its assigned envelope outputs, without clamping.
+  An operator with no user-defined assignment uses a built-in fallback
+  envelope with A=0.005 s, D=0 s, S=1, R=0.005 s. This fallback is shared by
+  the unassigned operators in a voice and advances once per sample. The
+  selected amplitude multiplies `raw_signal` to produce `base_signal`.
+- Note-on starts each voice's envelopes at zero. Note-off begins release from
+  the current level. Voice stealing and reset clear the voice's envelope
+  state. Durations remain time-based across sample-rate changes. Parameter
+  and assignment changes take effect at the next audio block boundary and do
+  not retrigger an envelope.
+- There are no default envelope assignments. Preserve Increment 1 playback:
+  operator 0 is the sole audible carrier by default, other carrier levels are
+  zero, and velocity scaling remains unchanged. The fallback's 5 ms attack
+  and release preserve the existing fades for unassigned operators; assigned
+  operators use their assigned envelopes instead. Keep the separate 5 ms
+  fade-in after voice stealing. Retire a released voice only after every
+  assigned or fallback operator envelope tail has finished.
+- LFO waveform controls, state, and assignment semantics are deferred and are
+  not part of this increment.
 
 **Acceptance criteria**
 
 - `raw_signal` is the oscillator output; `base_signal` is the raw signal shaped
-  by its assigned envelope and LFO amplitude sources.
+  by the sum of its assigned envelope sources, or by the built-in fallback
+  envelope when none are assigned.
 - `carrier_signal = base_signal * carrier_amplitude`, with
   `carrier_amplitude` in the range 0..1; the final synth signal is the sum of
   operator carrier signals before master volume.
-- An envelope or LFO can be reused by multiple operators without duplicating
-  its implementation.
-- Envelope/LFO state and assignment changes are deterministic and tested,
-  including retrigger and release behavior where implemented.
-- The combination rule and fixed capacities for multiple envelope/LFO
-  assignments are documented before their implementation.
+- Either envelope can be reused by multiple operators without advancing its
+  per-voice state more than once per sample.
+- The fixed two-source, four-operator, 16-voice capacities; unclamped sum
+  behavior; fallback behavior for unassigned operators; and deterministic
+  assignment changes are covered by tests.
+- Tests cover ADSR stage timing and boundaries, retrigger, release, reset,
+  stealing, sample-rate changes, multiple assignments, and independent
+  per-voice state.
+- Default assignments and carrier levels preserve Increment 1 playback,
+  including velocity scaling and the 5 ms fallback and stealing fades.
+- LFO behavior remains deferred until the envelope contract is validated.
 
 ### 3. Operator modulation matrix and feedback
 
