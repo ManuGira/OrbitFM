@@ -1,6 +1,9 @@
 use truce::prelude::{AudioConfig, EventBody};
 
-use crate::dsp::{oscillator::SineOscillator, pitch::pitch_to_frequency};
+use crate::dsp::{
+    operator_pitch::{OPERATOR_COUNT, OperatorPitchConfig, OperatorPitchState, PitchConfigError},
+    oscillator::SineOscillator,
+};
 
 const NOTE_FADE_SECONDS: f32 = 0.005;
 const VOICE_CAPACITY: usize = 16;
@@ -15,6 +18,7 @@ struct Note {
 #[derive(Clone, Copy, Debug, Default)]
 struct Voice {
     oscillator: SineOscillator,
+    operator_pitches: [OperatorPitchState; OPERATOR_COUNT],
     note: Option<Note>,
     held: bool,
     amplitude: f32,
@@ -22,14 +26,25 @@ struct Voice {
 }
 
 impl Voice {
-    fn start(&mut self, note: Note, velocity: u8, sample_rate_hz: f32) {
+    fn start(
+        &mut self,
+        note: Note,
+        velocity: u8,
+        sample_rate_hz: f32,
+        operator_pitches: [OperatorPitchState; OPERATOR_COUNT],
+    ) {
         self.oscillator.reset(sample_rate_hz);
-        self.oscillator
-            .set_frequency(pitch_to_frequency(f32::from(note.pitch)));
+        self.set_operator_pitches(operator_pitches);
         self.note = Some(note);
         self.held = true;
         self.amplitude = 0.0;
         self.target_amplitude = f32::from(velocity) / 127.0;
+    }
+
+    fn set_operator_pitches(&mut self, operator_pitches: [OperatorPitchState; OPERATOR_COUNT]) {
+        self.oscillator
+            .set_frequency(operator_pitches[0].frequency_hz);
+        self.operator_pitches = operator_pitches;
     }
 
     fn release(&mut self) {
@@ -61,6 +76,7 @@ impl Voice {
 #[derive(Debug)]
 pub struct SynthEngine {
     voices: [Voice; VOICE_CAPACITY],
+    pitch_config: OperatorPitchConfig,
     // Voice indices in allocation order, oldest first.
     order: [usize; VOICE_CAPACITY],
     sample_rate_hz: f32,
@@ -71,6 +87,7 @@ impl Default for SynthEngine {
     fn default() -> Self {
         Self {
             voices: [Voice::default(); VOICE_CAPACITY],
+            pitch_config: OperatorPitchConfig::default(),
             order: std::array::from_fn(|index| index),
             sample_rate_hz: 44_100.0,
             amplitude_step: 1.0 / (44_100.0 * NOTE_FADE_SECONDS),
@@ -82,6 +99,7 @@ impl SynthEngine {
     pub fn reset(&mut self, config: &AudioConfig) {
         self.sample_rate_hz = (config.sample_rate as f32).max(1.0);
         self.voices = [Voice::default(); VOICE_CAPACITY];
+        self.pitch_config = OperatorPitchConfig::default();
         self.order = std::array::from_fn(|index| index);
         self.amplitude_step = 1.0 / (self.sample_rate_hz * NOTE_FADE_SECONDS);
     }
@@ -107,15 +125,14 @@ impl SynthEngine {
                     });
                 let position = self.order.iter().position(|&i| i == index).unwrap();
                 self.order[position..].rotate_left(1);
-                self.voices[index].start(
-                    Note {
-                        group,
-                        channel,
-                        pitch: note,
-                    },
-                    velocity,
-                    self.sample_rate_hz,
-                );
+                let note = Note {
+                    group,
+                    channel,
+                    pitch: note,
+                };
+                if let Ok(operator_pitches) = self.pitch_config.resolve(f32::from(note.pitch)) {
+                    self.voices[index].start(note, velocity, self.sample_rate_hz, operator_pitches);
+                }
             }
             EventBody::NoteOn {
                 group,
@@ -152,11 +169,33 @@ impl SynthEngine {
             .map(|voice| voice.next_sample(self.amplitude_step))
             .sum()
     }
+
+    pub fn set_pitch_config(
+        &mut self,
+        pitch_config: OperatorPitchConfig,
+    ) -> Result<(), PitchConfigError> {
+        pitch_config.validate()?;
+        self.pitch_config = pitch_config;
+
+        for voice in &mut self.voices {
+            if let Some(note) = voice.note {
+                if let Ok(operator_pitches) = self.pitch_config.resolve(f32::from(note.pitch)) {
+                    voice.set_operator_pitches(operator_pitches);
+                }
+            }
+        }
+
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{AudioConfig, EventBody, Note, SynthEngine, VOICE_CAPACITY};
+    use super::{
+        AudioConfig, EventBody, Note, OperatorPitchConfig, PitchConfigError, SynthEngine,
+        VOICE_CAPACITY,
+    };
+    use crate::dsp::operator_pitch::PitchReference;
 
     fn note_on(group: u8, channel: u8, note: u8, velocity: u8) -> EventBody {
         EventBody::NoteOn {
@@ -299,5 +338,67 @@ mod tests {
         let expected = (std::f32::consts::TAU * 440.0 / 48_000.0).sin()
             * (2.0 / (48_000.0 * super::NOTE_FADE_SECONDS));
         assert!((engine.next_sample() - expected).abs() < 1e-6);
+    }
+
+    #[test]
+    fn overlapping_voices_keep_independent_operator_pitch_state() {
+        let mut config = OperatorPitchConfig::default();
+        config.operators[0].tune_pitch = 2.5;
+        config.operators[1].reference = PitchReference::Constant60;
+        config.operators[1].tune_pitch = -1.25;
+        let mut engine = SynthEngine::default();
+        engine.set_pitch_config(config).unwrap();
+        engine.handle_event(&note_on(0, 0, 60, 127));
+        engine.handle_event(&note_on(0, 0, 72, 127));
+
+        assert_eq!(engine.voices[0].operator_pitches[0].base_pitch, 62.5);
+        assert_eq!(engine.voices[1].operator_pitches[0].base_pitch, 74.5);
+        assert_eq!(engine.voices[0].operator_pitches[1].base_pitch, 58.75);
+        assert_eq!(engine.voices[1].operator_pitches[1].base_pitch, 58.75);
+        assert!(
+            engine.voices[0].operator_pitches[0]
+                .frequency_hz
+                .is_finite()
+        );
+        assert!(
+            engine.voices[1].operator_pitches[0]
+                .frequency_hz
+                .is_finite()
+        );
+    }
+
+    #[test]
+    fn invalid_pitch_configuration_preserves_the_previous_configuration_and_voice_state() {
+        let mut engine = SynthEngine::default();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+        let previous_pitch = engine.voices[0].operator_pitches;
+        let previous_config = engine.pitch_config;
+
+        let mut invalid_config = OperatorPitchConfig::default();
+        invalid_config.operators[2].reference = PitchReference::Operator(8);
+
+        assert_eq!(
+            engine.set_pitch_config(invalid_config),
+            Err(PitchConfigError::OperatorOutOfRange { operator: 8 })
+        );
+        assert_eq!(engine.pitch_config, previous_config);
+        assert_eq!(engine.voices[0].operator_pitches, previous_pitch);
+    }
+
+    #[test]
+    fn accepted_pitch_configuration_updates_active_voices_from_their_own_notes() {
+        let mut engine = SynthEngine::default();
+        engine.handle_event(&note_on(0, 0, 60, 127));
+        engine.handle_event(&note_on(0, 0, 72, 127));
+        let mut config = OperatorPitchConfig::default();
+        config.operators[0].tune_pitch = 0.5;
+
+        engine.set_pitch_config(config).unwrap();
+
+        assert_eq!(engine.voices[0].operator_pitches[0].base_pitch, 60.5);
+        assert_eq!(engine.voices[1].operator_pitches[0].base_pitch, 72.5);
+        for _ in 0..256 {
+            assert!(engine.next_sample().is_finite());
+        }
     }
 }

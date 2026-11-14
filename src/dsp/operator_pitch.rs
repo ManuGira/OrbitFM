@@ -1,0 +1,224 @@
+use crate::dsp::pitch::pitch_to_frequency;
+
+pub const OPERATOR_COUNT: usize = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PitchReference {
+    MidiNote,
+    Constant60,
+    Operator(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OperatorPitchSetting {
+    pub reference: PitchReference,
+    pub tune_pitch: f32,
+}
+
+impl Default for OperatorPitchSetting {
+    fn default() -> Self {
+        Self {
+            reference: PitchReference::MidiNote,
+            tune_pitch: 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OperatorPitchConfig {
+    pub operators: [OperatorPitchSetting; OPERATOR_COUNT],
+}
+
+impl Default for OperatorPitchConfig {
+    fn default() -> Self {
+        Self {
+            operators: [OperatorPitchSetting::default(); OPERATOR_COUNT],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PitchConfigError {
+    OperatorOutOfRange { operator: usize },
+    SelfReference { operator: usize },
+    CyclicReference { operator: usize },
+    NonFiniteTune { operator: usize },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct OperatorPitchState {
+    pub base_pitch: f32,
+    pub result_pitch: f32,
+    pub frequency_hz: f32,
+}
+
+impl OperatorPitchConfig {
+    pub fn validate(&self) -> Result<(), PitchConfigError> {
+        let mut visit_state = [0; OPERATOR_COUNT];
+        for operator in 0..OPERATOR_COUNT {
+            self.validate_operator(operator, &mut visit_state)?;
+        }
+        Ok(())
+    }
+
+    fn validate_operator(
+        &self,
+        operator: usize,
+        visit_state: &mut [u8; OPERATOR_COUNT],
+    ) -> Result<(), PitchConfigError> {
+        if !self.operators[operator].tune_pitch.is_finite() {
+            return Err(PitchConfigError::NonFiniteTune { operator });
+        }
+
+        match visit_state[operator] {
+            1 => return Err(PitchConfigError::CyclicReference { operator }),
+            2 => return Ok(()),
+            _ => {}
+        }
+        visit_state[operator] = 1;
+
+        if let PitchReference::Operator(source) = self.operators[operator].reference {
+            if source >= OPERATOR_COUNT {
+                return Err(PitchConfigError::OperatorOutOfRange { operator: source });
+            }
+            if source == operator {
+                return Err(PitchConfigError::SelfReference { operator });
+            }
+            self.validate_operator(source, visit_state)?;
+        }
+
+        visit_state[operator] = 2;
+        Ok(())
+    }
+
+    pub fn resolve(
+        &self,
+        midi_pitch: f32,
+    ) -> Result<[OperatorPitchState; OPERATOR_COUNT], PitchConfigError> {
+        self.validate()?;
+
+        let mut states = [OperatorPitchState::default(); OPERATOR_COUNT];
+        let mut resolved = [false; OPERATOR_COUNT];
+
+        for _ in 0..OPERATOR_COUNT {
+            for operator in 0..OPERATOR_COUNT {
+                if resolved[operator] {
+                    continue;
+                }
+
+                let setting = self.operators[operator];
+                let reference_pitch = match setting.reference {
+                    PitchReference::MidiNote => Some(midi_pitch),
+                    PitchReference::Constant60 => Some(60.0),
+                    PitchReference::Operator(source) if resolved[source] => {
+                        Some(states[source].base_pitch)
+                    }
+                    PitchReference::Operator(_) => None,
+                };
+
+                if let Some(reference_pitch) = reference_pitch {
+                    let base_pitch = reference_pitch + setting.tune_pitch;
+                    states[operator] = OperatorPitchState {
+                        base_pitch,
+                        result_pitch: base_pitch,
+                        frequency_hz: pitch_to_frequency(base_pitch),
+                    };
+                    resolved[operator] = true;
+                }
+            }
+        }
+
+        debug_assert!(resolved.iter().all(|is_resolved| *is_resolved));
+        Ok(states)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        OPERATOR_COUNT, OperatorPitchConfig, OperatorPitchSetting, PitchConfigError, PitchReference,
+    };
+
+    #[test]
+    fn defaults_all_operators_to_the_midi_note() {
+        let pitches = OperatorPitchConfig::default().resolve(69.0).unwrap();
+
+        for pitch in pitches {
+            assert_eq!(pitch.base_pitch, 69.0);
+            assert_eq!(pitch.result_pitch, 69.0);
+            assert!((pitch.frequency_hz - 440.0).abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn resolves_constant_midi_and_chained_references_independent_of_order() {
+        let mut config = OperatorPitchConfig::default();
+        config.operators = [
+            OperatorPitchSetting {
+                reference: PitchReference::Operator(2),
+                tune_pitch: -0.5,
+            },
+            OperatorPitchSetting {
+                reference: PitchReference::Constant60,
+                tune_pitch: 2.25,
+            },
+            OperatorPitchSetting {
+                reference: PitchReference::MidiNote,
+                tune_pitch: 1.5,
+            },
+            OperatorPitchSetting {
+                reference: PitchReference::Operator(1),
+                tune_pitch: -4.0,
+            },
+        ];
+
+        let pitches = config.resolve(69.25).unwrap();
+
+        assert_eq!(pitches[0].base_pitch, 70.25);
+        assert_eq!(pitches[1].base_pitch, 62.25);
+        assert_eq!(pitches[2].base_pitch, 70.75);
+        assert_eq!(pitches[3].base_pitch, 58.25);
+        assert_eq!(pitches[0].result_pitch, pitches[0].base_pitch);
+        assert!(
+            (pitches[0].frequency_hz - crate::dsp::pitch::pitch_to_frequency(70.25)).abs() < 1e-5
+        );
+    }
+
+    #[test]
+    fn rejects_self_cyclic_and_out_of_range_references() {
+        for (reference, expected_error) in [
+            (
+                PitchReference::Operator(0),
+                PitchConfigError::SelfReference { operator: 0 },
+            ),
+            (
+                PitchReference::Operator(1),
+                PitchConfigError::CyclicReference { operator: 0 },
+            ),
+            (
+                PitchReference::Operator(OPERATOR_COUNT),
+                PitchConfigError::OperatorOutOfRange {
+                    operator: OPERATOR_COUNT,
+                },
+            ),
+        ] {
+            let mut config = OperatorPitchConfig::default();
+            config.operators[0].reference = reference;
+            if reference == PitchReference::Operator(1) {
+                config.operators[1].reference = PitchReference::Operator(0);
+            }
+            assert_eq!(config.validate(), Err(expected_error));
+        }
+    }
+
+    #[test]
+    fn rejects_non_finite_tuning() {
+        let mut config = OperatorPitchConfig::default();
+        config.operators[2].tune_pitch = f32::NAN;
+
+        assert_eq!(
+            config.validate(),
+            Err(PitchConfigError::NonFiniteTune { operator: 2 })
+        );
+    }
+}
