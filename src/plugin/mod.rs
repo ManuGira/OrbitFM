@@ -11,6 +11,7 @@ use truce::prelude::{
 };
 
 use crate::dsp::{envelope::EnvParam, envelope_config::EnvelopeConfig};
+use crate::dsp::{lfo::LfoParam, lfo_config::LfoConfig};
 use crate::engine::SynthEngine;
 
 pub struct OrbitFm;
@@ -49,6 +50,21 @@ fn envelope_config(params: &OrbitFmParams) -> EnvelopeConfig {
     }
 }
 
+fn lfo_config(params: &OrbitFmParams) -> LfoConfig {
+    LfoConfig {
+        params: [
+            LfoParam {
+                rate_hz: params.lfo0_rate.read(),
+                depth: params.lfo0_depth.read(),
+            },
+            LfoParam {
+                rate_hz: params.lfo1_rate.read(),
+                depth: params.lfo1_depth.read(),
+            },
+        ],
+    }
+}
+
 impl PluginLogic for OrbitFm {
     type Params = OrbitFmParams;
     type DspState = SynthEngine;
@@ -69,6 +85,7 @@ impl PluginLogic for OrbitFm {
 
         // Settings and assignments change only at block boundaries.
         let _ = state.set_envelope_config(envelope_config(params));
+        let _ = state.set_lfo_config(lfo_config(params));
 
         for sample_index in 0..num_samples {
             while let Some(event) = events.get(next_event) {

@@ -39,8 +39,9 @@ be rejected.
 
 ### Envelopes and LFOs
 
-The current approved amplitude-source increment is envelopes only; LFOs are
-deferred until envelope behavior is validated.
+The approved source contracts cover two envelopes and two source-only LFOs.
+LFO assignment and its combination with envelope amplitude are deferred to
+the integration increment.
 
 - There are two shared ADSR parameter sets, `env_param_0` and `env_param_1`,
   and each of the 16 voices has independent playback state for both.
@@ -70,7 +71,26 @@ deferred until envelope behavior is validated.
   voice stealing. Retire a released voice only after every assigned or
   fallback operator envelope tail has finished.
 - LFO sources, controls, and assignment behavior are not specified by this
-  increment and require a later product decision.
+  envelope contract; the separate approved LFO source contract below defines
+  their output, controls, and lifecycle.
+
+#### LFO source contract
+
+- There are two independent sine LFOs. Each has a shared host-controlled rate
+  in 0.01..20 Hz (default 1 Hz) and depth in 0..1 (default 0).
+- Each source returns a unipolar gain
+  `1 - depth * (1 - cos(phase)) / 2`, bounded by `1-depth..=1`; depth zero
+  returns neutral unity.
+- Each voice owns independent phase state for both sources. A source advances
+  once per sample and can be reused by multiple destinations without
+  destination-driven state advancement. Note-on/retrigger resets phase to
+  zero; note-off does not stop phase progression. Voice stealing and engine
+  reset clear phase. Changing the sample rate while retaining source state
+  preserves phase and updates the per-sample phase increment. Rate/depth
+  changes take effect at the next block boundary without resetting phase.
+- LFO-to-operator assignment and the combination of LFO gains with envelope
+  levels are deferred to the integration increment. No editor or routing
+  controls are added here.
 
 ### Operator signal
 _Note: in this section, variables prepended with `this.` refer to the current operator, and variables prepended with `other.` refer to other operators that can modulate the current operator, or be modulated by it._
@@ -83,7 +103,9 @@ are summed without clamping; an operator with no user-defined assignment uses
 the built-in fallback envelope. This is what we define as the `this.base_signal`:
  - `this.base_signal=this.raw_signal*envelope_amplitude`
 
-LFO amplitude modulation is deferred; it is not included in this contract.
+LFO sources return a unipolar gain with unity as the neutral value. Their
+assignment and combination with envelope levels are defined in the integration
+increment.
 
 The `this.base_signal` is then used to create 2 other signals:
  - `this.modulator_signal=this.base_signal*this.modulator_amplitude`

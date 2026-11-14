@@ -34,9 +34,9 @@ flowchart LR
     hz --> oscillators["Two related oscillators, one octave apart"]
     octave["octave_up (0..1)"] --> oscillators
     oscillators --> raw["raw_signal"]
-    raw --> amplitude["base_signal = raw_signal * envelope_amplitude"]
+    raw --> amplitude["base_signal = raw_signal * amplitude sources"]
     env["Assigned envelope levels (sum; none = fallback ADSR)"] --> amplitude
-    lfo["LFO (deferred)"] -.-> amplitude
+    lfo["Assigned LFO gain (unity neutral)"] -.-> amplitude
     amplitude --> mod["modulator_signal = base_signal * modulator_amplitude"]
     mod --> history
     amplitude --> carrier["carrier_signal = base_signal * carrier_amplitude"]
@@ -107,13 +107,12 @@ exercises consecutive 19-, 73-, 11-, and 257-frame blocks with nonzero event
 offsets. The full-pool plugin test also verifies that rendered output remains
 finite.
 
-### 2. Operator signal and envelope foundation
+### 2. Operator signal and amplitude-source foundation
 
 Separate oscillator generation, amplitude shaping, and carrier mixing. Add
-two reusable ADSR envelope sources that can be assigned to one or more
-operators. Keep source processing independent from its destinations. Defer
-LFO sources and their assignment semantics until envelope behavior is
-validated.
+two reusable ADSR envelope sources and two reusable LFO sources. Keep source
+processing independent from its destinations; bounded operator assignment and
+the combined amplitude path remain in Increment 2.5.
 
 #### Approved envelope contract
 
@@ -148,8 +147,25 @@ validated.
   operators use their assigned envelopes instead. Keep the separate 5 ms
   fade-in after voice stealing. Retire a released voice only after every
   assigned or fallback operator envelope tail has finished.
-- LFO waveform controls, state, and assignment semantics are deferred and are
-  not part of this increment.
+- LFO-to-operator assignment and its combination with envelope levels are
+  deferred to Increment 2.5.
+
+#### Approved LFO source contract
+
+- There are two independent sine LFOs. Each has a shared host-controlled rate
+  in 0.01..20 Hz (default 1 Hz) and depth in 0..1 (default 0).
+- Each source returns a unipolar gain
+  `1 - depth * (1 - cos(phase)) / 2`, bounded by `1-depth..=1`; depth zero
+  returns neutral unity.
+- Every voice owns independent phase state for both sources. A source advances
+  once per sample and its output can be reused by multiple destinations.
+  Note-on/retrigger resets phase to zero; note-off does not stop phase
+  progression. Voice stealing and engine reset clear phase. Changing the
+  sample rate while retaining a source state preserves its phase and updates
+  the per-sample phase increment. Rate/depth changes take effect at the next
+  block boundary without resetting phase.
+- LFO-to-operator assignment and the combination of LFO gains with envelopes
+  remain in Increment 2.5. This increment adds no editor controls or routing.
 
 #### Operator signal foundation boundary
 
@@ -179,7 +195,10 @@ stage without applying the legacy fade a second time.
   per-voice state.
 - Default assignments and carrier levels preserve Increment 1 playback,
   including velocity scaling and the 5 ms fallback and stealing fades.
-- LFO behavior remains deferred until the envelope contract is validated.
+- Two independent LFO sources have bounded sine-wave rate/depth controls,
+  neutral defaults, per-voice phase, deterministic note-on/reset behavior, and
+  focused phase, rate, bounds, and sample-rate tests. Assignment remains
+  deferred to Increment 2.5.
 
 ### 3. Operator modulation matrix and feedback
 
