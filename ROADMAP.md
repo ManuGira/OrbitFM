@@ -8,10 +8,19 @@ begins.
 
 ## Current baseline
 
-OrbitFM currently has a Truce plugin with a monophonic sine voice, MIDI note
-handling, smoothed master volume, and an egui editor. The next increment
-replaces the single-note engine with the voice and operator foundation needed
-by the requested instrument.
+OrbitFM currently has a Truce plugin with a 16-voice polyphonic sine engine,
+MIDI note handling, smoothed master volume, and an egui editor. The remainder
+of the first increment establishes the operator foundation needed by the
+requested instrument.
+
+The sine engine allocates the lowest-numbered idle voice first. When all voices
+are occupied, it steals the release tail with the oldest note-on, or the
+oldest held voice if none is releasing. Stealing cuts that voice immediately and
+fades in its replacement. Repeated note-ons create separate voices; each
+note-off (including zero-velocity note-on) releases the oldest held voice
+matching its group, channel, and note. Released voices retain their 5 ms fade
+until silent or stolen. Voice signals are summed before master volume, so
+chords can exceed the single-voice output range.
 
 ## Signal-flow model
 

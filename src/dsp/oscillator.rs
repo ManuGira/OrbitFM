@@ -79,8 +79,12 @@ mod tests {
         oscillator.reset(8_000.0);
         oscillator.set_frequency(20_000.0);
 
+        assert_eq!(oscillator.frequency_hz, 8_000.0 * 0.49);
         for _ in 0..1_000 {
             assert!(oscillator.next_sample().is_finite());
         }
+
+        oscillator.set_frequency(-1.0);
+        assert_eq!(oscillator.frequency_hz, 0.0);
     }
 }
