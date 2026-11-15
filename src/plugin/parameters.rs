@@ -1,4 +1,4 @@
-use truce::prelude::{BoolParam, FloatParam, Params};
+use truce::prelude::{FloatParam, Params};
 
 #[derive(Params)]
 pub struct OrbitFmParams {
@@ -118,60 +118,132 @@ pub struct OrbitFmParams {
     )]
     pub lfo1_depth: FloatParam,
 
-    // Envelope-to-operator assignment matrix: one toggle per (envelope, operator) pair.
+    // Envelope-to-operator assignment weights.
     #[param(
         name = "Envelope 0 to Operator 0",
         short_name = "E0>Op0",
-        default = false
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
-    pub env0_op0: BoolParam,
+    pub env0_op0: FloatParam,
 
     #[param(
         name = "Envelope 0 to Operator 1",
         short_name = "E0>Op1",
-        default = false
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
-    pub env0_op1: BoolParam,
+    pub env0_op1: FloatParam,
 
     #[param(
         name = "Envelope 0 to Operator 2",
         short_name = "E0>Op2",
-        default = false
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
-    pub env0_op2: BoolParam,
+    pub env0_op2: FloatParam,
 
     #[param(
         name = "Envelope 0 to Operator 3",
         short_name = "E0>Op3",
-        default = false
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
-    pub env0_op3: BoolParam,
+    pub env0_op3: FloatParam,
 
     #[param(
         name = "Envelope 1 to Operator 0",
         short_name = "E1>Op0",
-        default = false
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
-    pub env1_op0: BoolParam,
+    pub env1_op0: FloatParam,
 
     #[param(
         name = "Envelope 1 to Operator 1",
         short_name = "E1>Op1",
-        default = false
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
-    pub env1_op1: BoolParam,
+    pub env1_op1: FloatParam,
 
     #[param(
         name = "Envelope 1 to Operator 2",
         short_name = "E1>Op2",
-        default = false
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
-    pub env1_op2: BoolParam,
+    pub env1_op2: FloatParam,
 
     #[param(
         name = "Envelope 1 to Operator 3",
         short_name = "E1>Op3",
-        default = false
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
-    pub env1_op3: BoolParam,
+    pub env1_op3: FloatParam,
+
+    #[param(
+        name = "LFO 0 to Operator 0",
+        short_name = "L0>Op0",
+        range = "linear(-1, 1)",
+        default = 0.0
+    )]
+    pub lfo0_op0: FloatParam,
+
+    #[param(
+        name = "LFO 0 to Operator 1",
+        short_name = "L0>Op1",
+        range = "linear(-1, 1)",
+        default = 0.0
+    )]
+    pub lfo0_op1: FloatParam,
+
+    #[param(
+        name = "LFO 0 to Operator 2",
+        short_name = "L0>Op2",
+        range = "linear(-1, 1)",
+        default = 0.0
+    )]
+    pub lfo0_op2: FloatParam,
+
+    #[param(
+        name = "LFO 0 to Operator 3",
+        short_name = "L0>Op3",
+        range = "linear(-1, 1)",
+        default = 0.0
+    )]
+    pub lfo0_op3: FloatParam,
+
+    #[param(
+        name = "LFO 1 to Operator 0",
+        short_name = "L1>Op0",
+        range = "linear(-1, 1)",
+        default = 0.0
+    )]
+    pub lfo1_op0: FloatParam,
+
+    #[param(
+        name = "LFO 1 to Operator 1",
+        short_name = "L1>Op1",
+        range = "linear(-1, 1)",
+        default = 0.0
+    )]
+    pub lfo1_op1: FloatParam,
+
+    #[param(
+        name = "LFO 1 to Operator 2",
+        short_name = "L1>Op2",
+        range = "linear(-1, 1)",
+        default = 0.0
+    )]
+    pub lfo1_op2: FloatParam,
+
+    #[param(
+        name = "LFO 1 to Operator 3",
+        short_name = "L1>Op3",
+        range = "linear(-1, 1)",
+        default = 0.0
+    )]
+    pub lfo1_op3: FloatParam,
 }

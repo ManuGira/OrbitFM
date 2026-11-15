@@ -148,7 +148,7 @@ mod tests {
         EnvParam::default()
     }
 
-    fn fallback_env() -> EnvParam {
+    fn short_fade_env() -> EnvParam {
         EnvParam {
             attack_s: 0.005,
             decay_s: 0.0,
@@ -390,7 +390,7 @@ mod tests {
 
     #[test]
     fn is_released_only_when_releasing_and_level_is_zero() {
-        let env = fallback_env();
+        let env = short_fade_env();
         let mut state = EnvelopeState::default();
         state.note_on();
 
