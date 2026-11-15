@@ -29,49 +29,30 @@ fn envelope_group(ui: &mut egui::Ui, state: &Ctx, title: &str, ids: [P; 4]) {
     });
 }
 
-fn param_checkbox(ui: &mut egui::Ui, state: &Ctx, id: P) {
-    let mut on = state.get_param(id) > 0.5;
-    if ui.checkbox(&mut on, "").changed() {
-        state.automate(id, if on { 1.0 } else { 0.0 });
-    }
-}
-
-fn assignment_group(ui: &mut egui::Ui, state: &Ctx) {
-    let matrix = [
-        (
-            "Envelope 0",
-            [P::Env0Op0, P::Env0Op1, P::Env0Op2, P::Env0Op3],
-        ),
-        (
-            "Envelope 1",
-            [P::Env1Op0, P::Env1Op1, P::Env1Op2, P::Env1Op3],
-        ),
-    ];
+fn assignment_group(ui: &mut egui::Ui, state: &Ctx, title: &str, matrix: [(&str, [P; 4]); 2]) {
     ui.group(|ui| {
         ui.vertical(|ui| {
-            ui.label(egui::RichText::new("Envelope Assignment").heading());
-            egui::Grid::new("envelope_assignment")
-                .spacing([24.0, 8.0])
-                .show(ui, |ui| {
-                    ui.label("");
-                    for operator in 0..4 {
-                        ui.label(format!("Op {operator}"));
+            ui.label(egui::RichText::new(title).heading());
+            egui::Grid::new(title).spacing([8.0, 4.0]).show(ui, |ui| {
+                ui.label("");
+                for operator in 0..4 {
+                    ui.label(format!("Op {operator}"));
+                }
+                ui.end_row();
+                for (label, ids) in matrix {
+                    ui.label(label);
+                    for id in ids {
+                        param_knob(ui, state, id, "");
                     }
                     ui.end_row();
-                    for (label, ids) in matrix {
-                        ui.label(label);
-                        for id in ids {
-                            param_checkbox(ui, state, id);
-                        }
-                        ui.end_row();
-                    }
-                });
+                }
+            });
         });
     });
 }
 
 pub fn editor(params: Arc<OrbitFmParams>) -> Box<dyn Editor> {
-    EguiEditor::new(params, (600, 400), |ui: &mut egui::Ui, state| {
+    EguiEditor::new(params, (600, 520), |ui: &mut egui::Ui, state| {
         ui.vertical_centered(|ui| {
             ui.heading("OrbitFM");
             param_knob(ui, state, P::MasterVolume, "Master");
@@ -92,7 +73,26 @@ pub fn editor(params: Arc<OrbitFmParams>) -> Box<dyn Editor> {
             );
         });
         ui.add_space(8.0);
-        assignment_group(ui, state);
+        ui.horizontal_wrapped(|ui| {
+            assignment_group(
+                ui,
+                state,
+                "Envelope Assignment",
+                [
+                    ("Env 0", [P::Env0Op0, P::Env0Op1, P::Env0Op2, P::Env0Op3]),
+                    ("Env 1", [P::Env1Op0, P::Env1Op1, P::Env1Op2, P::Env1Op3]),
+                ],
+            );
+            assignment_group(
+                ui,
+                state,
+                "LFO Assignment",
+                [
+                    ("LFO 0", [P::Lfo0Op0, P::Lfo0Op1, P::Lfo0Op2, P::Lfo0Op3]),
+                    ("LFO 1", [P::Lfo1Op0, P::Lfo1Op1, P::Lfo1Op2, P::Lfo1Op3]),
+                ],
+            );
+        });
     })
     .with_visuals(truce_egui::theme::dark())
     .into_editor()

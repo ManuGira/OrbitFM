@@ -42,10 +42,10 @@ fn envelope_config(params: &OrbitFmParams) -> EnvelopeConfig {
             ),
         ],
         assignments: [
-            [params.env0_op0.value(), params.env1_op0.value()],
-            [params.env0_op1.value(), params.env1_op1.value()],
-            [params.env0_op2.value(), params.env1_op2.value()],
-            [params.env0_op3.value(), params.env1_op3.value()],
+            [params.env0_op0.read(), params.env1_op0.read()],
+            [params.env0_op1.read(), params.env1_op1.read()],
+            [params.env0_op2.read(), params.env1_op2.read()],
+            [params.env0_op3.read(), params.env1_op3.read()],
         ],
     }
 }
@@ -63,10 +63,10 @@ fn lfo_config(params: &OrbitFmParams) -> LfoConfig {
             },
         ],
         assignments: [
-            [params.lfo0_op0.value(), params.lfo1_op0.value()],
-            [params.lfo0_op1.value(), params.lfo1_op1.value()],
-            [params.lfo0_op2.value(), params.lfo1_op2.value()],
-            [params.lfo0_op3.value(), params.lfo1_op3.value()],
+            [params.lfo0_op0.read(), params.lfo1_op0.read()],
+            [params.lfo0_op1.read(), params.lfo1_op1.read()],
+            [params.lfo0_op2.read(), params.lfo1_op2.read()],
+            [params.lfo0_op3.read(), params.lfo1_op3.read()],
         ],
     }
 }

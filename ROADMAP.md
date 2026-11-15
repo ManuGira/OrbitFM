@@ -125,17 +125,15 @@ amplitude-source contract.
 - Both parameter sets default to A=0.005 s, D=0.1 s, S=0.7, R=0.1 s. The
   settings and the four operators' assignment sets are shared host parameters;
   each of the 16 voices has independent playback state for both envelopes.
-- Each of the four operators can be assigned either, both, or neither source.
-  An envelope can feed multiple operators. Each voice advances each envelope
-  once per sample, regardless of how many operators use it. Assignment sets
-  contain each source at most once, so duplicate assignments are idempotent;
-  invalid source IDs are rejected without changing the current assignment.
-- Each user-defined envelope output is in 0..1. An operator's envelope
-  amplitude is the sum of its assigned envelope outputs, without clamping.
-  An operator with no user-defined assignment uses a built-in fallback
-  envelope with A=0.005 s, D=0 s, S=1, R=0.005 s. This fallback is shared by
-  the unassigned operators in a voice and advances once per sample. The
-  selected amplitude multiplies `raw_signal` to produce `base_signal`.
+- Each operator has a float assignment weight in -1..=1 for each envelope
+  source. Envelopes can feed multiple operators, but each voice advances each
+  envelope only once per sample. Envelope parameters and weights are shared host
+  parameters.
+- An operator's envelope amplitude is the unclamped sum of
+  `envelope_output * assignment_weight`. Zero weights mean unassigned; an
+  operator with both envelope weights at zero uses a built-in fallback envelope
+  with A=0.005 s, D=0 s, S=1, R=0.005 s. This fallback is shared by unassigned
+  operators in a voice and advances once per sample.
 - Note-on starts each voice's envelopes at zero. Note-off begins release from
   the current level. Voice stealing and reset clear the voice's envelope
   state. Durations remain time-based across sample-rate changes. Parameter
@@ -162,40 +160,40 @@ amplitude-source contract.
   sample rate while retaining a source state preserves its phase and updates
   the per-sample phase increment. Rate/depth changes take effect at the next
   block boundary without resetting phase.
-- Each operator can use either, both, or neither LFO, and each LFO may feed
-  multiple operators. The fixed two-source/four-operator boolean assignment
-  matrix makes duplicate assignments idempotent; invalid source IDs are
-  rejected without changing the existing mapping. Each voice advances each LFO
-  once per sample regardless of assignment fan-out.
-- Assigned envelope outputs add without clamping, or the fallback envelope is
-  used when none are assigned. Assigned LFO outputs are added to that envelope
-  amplitude without multiplying source types; no assigned LFOs contribute the
-  neutral amplitude 0.0. An assigned depth-zero LFO contributes its output 1.0.
-  No envelope or LFO assignments are enabled by default. Parameter and assignment changes
-  take effect at the next block boundary without retriggering or resetting
-  source state. No new editor controls or modulation destinations are added.
+- Each operator has a float assignment weight in -1..=1 for each LFO. Each LFO
+  may feed multiple operators and is advanced once per voice per sample. A zero
+  weight means unassigned.
+- Each source contributes `source_output * assignment_weight`. Sum the weighted
+  envelope outputs (or fallback envelope when both envelope weights are zero)
+  and weighted LFO outputs without clamping. No assigned LFOs contribute zero;
+  an assigned depth-zero LFO contributes 1.0 times its weight. Envelope and
+  LFO assignment weights default to zero and are controlled by knobs in the GUI.
+- Parameter and assignment changes take effect at the next block boundary
+  without retriggering or resetting source state. No new modulation destinations
+  are added.
 
 #### Operator signal foundation boundary
 
 The four-operator signal foundation keeps independent oscillator and pitch
 state per voice, and the existing per-voice velocity and note fade/release gain
 is applied after carrier summing. The default carrier levels are `[1, 0, 0, 0]`;
-each level is validated in 0..1. Amplitude shaping adds the fallback or
-assigned-envelope amplitude and assigned LFO outputs at the base-signal stage,
+each level is validated in 0..1. Amplitude shaping adds weighted envelope
+outputs (or fallback) and weighted LFO outputs at the base-signal stage,
 without applying the legacy fade or amplitude a second time.
 
 **Acceptance criteria**
 
 - `raw_signal` is the oscillator output; `base_signal` is the raw signal shaped
-  by the sum of its assigned envelope sources (or the built-in fallback when
-  none are assigned) plus its assigned LFO outputs (zero when none are assigned).
+  by the weighted sum of its assigned envelope sources (or the built-in
+  fallback when none are assigned) plus the weighted sum of assigned LFO
+  outputs (zero when none are assigned).
 - `carrier_signal = base_signal * carrier_amplitude`, with
   `carrier_amplitude` in the range 0..1; the final synth signal is the sum of
   operator carrier signals before master volume.
 - Either envelope or LFO can be reused by multiple operators without advancing
   its per-voice state more than once per sample.
-- The fixed two-source, four-operator, 16-voice capacities; additive envelope
-  and LFO combination; fallback and neutral behavior for unassigned source types;
+- The fixed two-source, four-operator, 16-voice capacities; signed weighted
+  envelope and LFO sums; fallback and neutral behavior for unassigned source types;
   invalid assignments; and deterministic assignment changes are covered by
   tests.
 - Tests cover ADSR stage timing and boundaries, retrigger, release, reset,
@@ -252,8 +250,8 @@ expose mutable DSP state to the editor.
 
 - The routing matrix visibly represents route amounts and permits editing
   values in the supported range.
-- Envelope/LFO assignments and operator controls remain synchronized with
-  host parameters and saved plugin state where applicable.
+- Envelope/LFO assignment matrices use -1..=1 knobs and remain synchronized
+  with host parameters and saved plugin state where applicable.
 - The editor stays component-based and does not execute audio processing.
 
 ### 6. Pitch visualization and dataflow documentation

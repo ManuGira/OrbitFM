@@ -48,16 +48,16 @@ assignments from either source type to any of the four operators.
   Attack, decay, and release are linear durations in seconds in 0..10;
   sustain is in 0..1. Defaults for both sources are A=0.005 s, D=0.1 s,
   S=0.7, R=0.1 s. Zero-duration stages complete immediately.
-- Each of the four operators can use either, both, or neither envelope. An
-  envelope can feed multiple operators, but is advanced only once per voice
-  per sample. ADSR values and operator assignments are shared host parameters.
-- Envelope outputs are in 0..1. Assigned envelope outputs add without
-  clamping. An operator with no user-defined envelope assignment uses a
-  built-in fallback envelope with A=0.005 s, D=0 s, S=1, R=0.005 s. The
-  fallback is shared by unassigned operators in a voice and advances once per
-  sample. Each source may appear at most once in an operator's assignment set;
-  duplicate assignments are idempotent. Invalid source IDs are rejected
-  without changing the existing mapping.
+- Each operator has a float assignment weight for each envelope source, in
+  -1..=1. Each envelope can feed multiple operators, but is advanced only once
+  per voice per sample. ADSR values and assignment weights are shared host
+  parameters. A source contributes its output multiplied by its weight; a zero
+  weight means unassigned.
+- Envelope outputs are in 0..1. Weighted envelope outputs add without
+  clamping. An operator with both envelope weights at zero uses a built-in
+  fallback envelope with A=0.005 s, D=0 s, S=1, R=0.005 s. The fallback is
+  shared by operators without envelope assignments in a voice and advances
+  once per sample. Assignment weights are bounded to -1..=1.
 - Note-on starts envelope state at zero; note-off releases from its current
   level. Voice stealing and reset clear that voice's state. Envelope times
   remain time-based across sample-rate changes. Parameter and assignment
@@ -87,20 +87,18 @@ assignments from either source type to any of the four operators.
   reset clear phase. Changing the sample rate while retaining source state
   preserves phase and updates the per-sample phase increment. Rate/depth
   changes take effect at the next block boundary without resetting phase.
-- Each operator can use either, both, or neither LFO; one LFO can feed multiple
-  operators. Assignments are bounded to the two sources, duplicates are
-  idempotent, and invalid source IDs are rejected without changing the existing
-  mapping. Each voice advances each LFO once per sample regardless of how many
-  operators use it.
-- Assigned envelope outputs and assigned LFO outputs are summed without
-  clamping. An operator without an envelope assignment uses the built-in
-  fallback envelope; an operator without an LFO assignment receives zero LFO
-  amplitude. Therefore an assigned depth-zero LFO contributes its source output
-  of 1.0 to the sum.
+- Each operator has a float assignment weight for each LFO source, in -1..=1.
+  Each LFO can feed multiple operators and is advanced once per voice per sample.
+  A source contributes its output multiplied by its weight; a zero weight means
+  unassigned.
+- The final amplitude source is the sum of weighted envelope outputs (or the
+  fallback envelope when both envelope weights are zero) and weighted LFO
+  outputs. The sum is not clamped. An unassigned LFO contributes zero; an
+  assigned depth-zero LFO contributes 1.0 times its weight.
 - Source parameters and assignments are shared host parameters. Changes apply
   at the next audio block boundary without resetting envelope or LFO state.
-  Defaults have no envelope or LFO assignments. This integration adds no new
-  modulation destinations or editor controls.
+  Defaults have zero envelope and LFO weights. Assignment controls are float
+  knobs in the GUI, bounded to -1..=1.
 
 ### Operator signal
 _Note: in this section, variables prepended with `this.` refer to the current operator, and variables prepended with `other.` refer to other operators that can modulate the current operator, or be modulated by it._
@@ -108,11 +106,13 @@ _Note: in this section, variables prepended with `this.` refer to the current op
 The oscillator output of each operator ranges from -1 to 1. We call it the
 operator's `this.raw_signal` (this `this.raw_signal` is already modulated in
 frequency by routed previous-sample `other.modulator_signal` values, including
-self-feedback). Assigned envelope levels are summed without clamping; an operator with no
-user-defined envelope assignment uses the built-in fallback envelope. Assigned
-LFO outputs are added to that envelope amplitude, without multiplying the two
-source types:
+self-feedback). Each source output is multiplied by its assignment weight before
+being added. An operator with both envelope weights at zero uses the built-in
+fallback envelope; LFO contribution is zero when both LFO weights are zero:
  - `this.base_signal=this.raw_signal*(envelope_amplitude+lfo_amplitude)`
+ - `envelope_amplitude = fallback_envelope` when no envelope is assigned,
+   otherwise `sum(envelope_output * assignment_weight)`
+ - `lfo_amplitude = sum(lfo_output * assignment_weight)`
 
 The `this.base_signal` is then used to create 2 other signals:
  - `this.modulator_signal=this.base_signal*this.modulator_amplitude`

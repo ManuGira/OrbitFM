@@ -586,7 +586,7 @@ mod tests {
         }
     }
 
-    fn envelope_config(assignments: [[bool; 2]; 4]) -> EnvelopeConfig {
+    fn envelope_config(assignments: [[f32; 2]; 4]) -> EnvelopeConfig {
         let mut config = EnvelopeConfig::default();
         config.params[0] = EnvParam {
             attack_s: 0.0,
@@ -612,12 +612,7 @@ mod tests {
     fn assigned_envelope_replaces_the_fallback_and_shapes_the_operator() {
         let mut engine = SynthEngine::default();
         engine
-            .set_envelope_config(envelope_config([
-                [true, false],
-                [false; 2],
-                [false; 2],
-                [false; 2],
-            ]))
+            .set_envelope_config(envelope_config([[1.0, 0.0], [0.0; 2], [0.0; 2], [0.0; 2]]))
             .unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
 
@@ -633,19 +628,18 @@ mod tests {
         engine.set_carrier_amplitudes([1.0, 1.0, 1.0, 0.0]).unwrap();
         engine
             .set_envelope_config(envelope_config([
-                [true, false],
-                [true, false],
-                [true, true],
-                [false; 2],
+                [0.5, 0.0],
+                [0.5, 0.0],
+                [1.0, -0.5],
+                [0.0; 2],
             ]))
             .unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
 
-        // All operators track the note by default, so operators 0 and 1 each
-        // contribute 0.5 and operator 2 contributes 0.5 + 0.25.
+        // Weighted contributions are 0.25, 0.25, and 0.5 - 0.125.
         engine.next_sample();
         let sample = engine.next_sample();
-        let expected = sine_at(&engine, 1, 440.0) * (0.5 + 0.5 + 0.75);
+        let expected = sine_at(&engine, 1, 440.0) * (0.25 + 0.25 + 0.375);
         assert!((sample - expected).abs() < 1e-5);
     }
 
@@ -653,12 +647,7 @@ mod tests {
     fn released_voice_lasts_until_the_assigned_release_tail_finishes() {
         let mut engine = SynthEngine::default();
         engine
-            .set_envelope_config(envelope_config([
-                [true, false],
-                [false; 2],
-                [false; 2],
-                [false; 2],
-            ]))
+            .set_envelope_config(envelope_config([[1.0, 0.0], [0.0; 2], [0.0; 2], [0.0; 2]]))
             .unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
         for _ in 0..1_000 {
@@ -680,7 +669,7 @@ mod tests {
     #[test]
     fn assignment_changes_do_not_retrigger_running_envelopes() {
         let mut engine = SynthEngine::default();
-        let mut config = envelope_config([[false; 2]; 4]);
+        let mut config = envelope_config([[0.0; 2]; 4]);
         config.params[0].attack_s = 1.0;
         engine.set_envelope_config(config).unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
@@ -690,7 +679,7 @@ mod tests {
         let level = engine.voices[0].envelopes[0].output();
         assert!((level - 0.5).abs() < 1e-3);
 
-        config.assignments[0] = [true, false];
+        config.assignments[0] = [1.0, 0.0];
         engine.set_envelope_config(config).unwrap();
         engine.next_sample();
         assert!(engine.voices[0].envelopes[0].output() > level);
@@ -699,7 +688,7 @@ mod tests {
     #[test]
     fn voices_keep_independent_envelope_state() {
         let mut engine = SynthEngine::default();
-        let mut config = envelope_config([[true, false], [false; 2], [false; 2], [false; 2]]);
+        let mut config = envelope_config([[1.0, 0.0], [0.0; 2], [0.0; 2], [0.0; 2]]);
         config.params[0].attack_s = 1.0;
         engine.set_envelope_config(config).unwrap();
         engine.handle_event(&note_on(0, 0, 60, 127));
@@ -717,12 +706,7 @@ mod tests {
     fn stealing_restarts_envelopes_and_fades_in() {
         let mut engine = SynthEngine::default();
         engine
-            .set_envelope_config(envelope_config([
-                [true, false],
-                [false; 2],
-                [false; 2],
-                [false; 2],
-            ]))
+            .set_envelope_config(envelope_config([[1.0, 0.0], [0.0; 2], [0.0; 2], [0.0; 2]]))
             .unwrap();
         for note in 0..VOICE_CAPACITY as u8 {
             engine.handle_event(&note_on(0, 0, note, 127));
@@ -741,7 +725,7 @@ mod tests {
         let mut engine = SynthEngine::default();
         let previous = engine.envelope_config;
         let mut invalid = EnvelopeConfig::default();
-        invalid.params[0].sustain = 2.0;
+        invalid.assignments[0][0] = 1.1;
 
         assert!(engine.set_envelope_config(invalid).is_err());
         assert_eq!(engine.envelope_config, previous);
@@ -831,10 +815,12 @@ mod tests {
         engine.set_lfo_config(config).unwrap();
 
         let mut invalid = config;
-        invalid.params[1].rate_hz = f32::NAN;
+        invalid.assignments[0][0] = f32::NAN;
         assert_eq!(
             engine.set_lfo_config(invalid),
-            Err(LfoParamError::NonFinite { param: "rate_hz" })
+            Err(LfoParamError::NonFinite {
+                param: "assignment"
+            })
         );
         assert_eq!(engine.lfo_config, config);
     }
@@ -846,7 +832,7 @@ mod tests {
         engine
             .set_carrier_amplitudes([0.5, 0.25, 0.0, 0.0])
             .unwrap();
-        let mut envelopes = envelope_config([[true, true], [true, false], [false; 2], [false; 2]]);
+        let mut envelopes = envelope_config([[1.0, 1.0], [1.0, 0.0], [0.0; 2], [0.0; 2]]);
         envelopes.params[0].sustain = 0.5;
         envelopes.params[1].sustain = 0.25;
         engine.set_envelope_config(envelopes).unwrap();
@@ -862,9 +848,9 @@ mod tests {
                 depth: 1.0,
             },
         ];
-        lfos.set_assignment(0, 0, true).unwrap();
-        lfos.set_assignment(0, 1, true).unwrap();
-        lfos.set_assignment(1, 0, true).unwrap();
+        lfos.set_assignment(0, 0, 0.5).unwrap();
+        lfos.set_assignment(0, 1, 0.5).unwrap();
+        lfos.set_assignment(1, 0, -0.5).unwrap();
         engine.set_lfo_config(lfos).unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
 
@@ -881,7 +867,7 @@ mod tests {
         expected_oscillator.set_frequency(440.0);
         expected_oscillator.next_sample();
         let raw_signal = expected_oscillator.next_sample();
-        let expected = raw_signal * ((0.75 + 0.5 + 0.5) * 0.5 + (0.5 + 0.5) * 0.25);
+        let expected = raw_signal * ((0.75 + 0.5) * 0.5 + (0.5 - 0.25) * 0.25);
         assert!((engine.next_sample() - expected).abs() < 1e-5);
         assert_eq!(engine.voices[0].lfos, expected_lfos);
     }
@@ -899,7 +885,7 @@ mod tests {
             rate_hz: 0.5,
             depth: 1.0,
         };
-        config.set_assignment(0, 0, true).unwrap();
+        config.set_assignment(0, 0, 1.0).unwrap();
         engine.set_lfo_config(config).unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
 
@@ -911,8 +897,8 @@ mod tests {
             }
         }
 
-        config.set_assignment(0, 0, false).unwrap();
-        config.set_assignment(0, 1, true).unwrap();
+        config.set_assignment(0, 0, 0.0).unwrap();
+        config.set_assignment(0, 1, 0.75).unwrap();
         engine.set_lfo_config(config).unwrap();
 
         let mut expected_oscillator = SineOscillator::default();
@@ -921,7 +907,7 @@ mod tests {
         expected_oscillator.next_sample();
         expected_oscillator.next_sample();
         let raw_signal = expected_oscillator.next_sample();
-        let expected_gain = expected_lfos[1].next_sample(&config.params[1], 4.0);
+        let expected_gain = expected_lfos[1].next_sample(&config.params[1], 4.0) * 0.75;
         expected_lfos[0].next_sample(&config.params[0], 4.0);
 
         assert!((engine.next_sample() - raw_signal * (1.0 + expected_gain)).abs() < 1e-5);
@@ -935,7 +921,7 @@ mod tests {
             engine.reset(&AudioConfig::new(sample_rate, 64));
             engine.set_carrier_amplitudes([1.0, 1.0, 1.0, 1.0]).unwrap();
             engine
-                .set_envelope_config(envelope_config([[true, true]; 4]))
+                .set_envelope_config(envelope_config([[1.0, 1.0]; 4]))
                 .unwrap();
             engine.handle_event(&note_on(0, 0, 60, 100));
             for sample in 0..20_000 {

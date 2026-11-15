@@ -217,7 +217,7 @@ mod tests {
         let default_params = OrbitFmParams::default();
         let slow_params = OrbitFmParams::default();
         slow_params.env0_attack.set_value(1.0);
-        slow_params.env0_op0.set_value(true);
+        slow_params.env0_op0.set_value(1.0);
 
         // About 46 ms in: the default fallback has finished its 5 ms attack,
         // while a 1 s assigned attack is still near zero.
@@ -247,7 +247,7 @@ mod tests {
         let assigned = OrbitFmParams::default();
         assigned.lfo0_rate.set_value(20.0);
         assigned.lfo0_depth.set_value(1.0);
-        assigned.lfo0_op0.set_value(true);
+        assigned.lfo0_op0.set_value(0.5);
 
         let unassigned_output = render(&unassigned);
         let assigned_output = render(&assigned);
@@ -268,10 +268,10 @@ mod tests {
             params.env0_attack.set_value(0.0);
             params.env0_decay.set_value(0.0);
             params.env0_sustain.set_value(1.0);
-            params.env0_op0.set_value(true);
+            params.env0_op0.set_value(1.0);
             params.lfo0_rate.set_value(2.0);
             params.lfo0_depth.set_value(0.8);
-            params.lfo0_op0.set_value(true);
+            params.lfo0_op0.set_value(1.0);
 
             let mut runner = BlockRunner::<OrbitFm>::new(&params);
             let mut events = EventList::with_capacity(1);
