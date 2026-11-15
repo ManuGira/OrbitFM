@@ -9,9 +9,9 @@ begins.
 ## Current baseline
 
 OrbitFM currently has a Truce plugin with a 16-voice polyphonic sine engine,
-MIDI note handling, smoothed master volume, and an egui editor. The first
-increment established the operator foundation needed by the requested
-instrument.
+MIDI note handling, smoothed master volume, and an egui editor. Increments 1
+and 2 have established the operator foundation, amplitude shaping, and envelope/LFO
+sources needed by the requested instrument.
 
 The sine engine allocates the lowest-numbered idle voice first. When all voices
 are occupied, it steals the release tail with the oldest note-on, or the
@@ -21,6 +21,17 @@ note-off (including zero-velocity note-on) releases the oldest held voice
 matching its group, channel, and note. Released voices retain their 5 ms fade
 until silent or stolen. Voice signals are summed before master volume, so
 chords can exceed the single-voice output range.
+
+Each operator has two amplitude sources: two shared ADSR envelopes and two
+shared LFOs. Both sources can be assigned to any operator with per-operator
+weights in -1..=1. The `base_signal` for each operator is the raw oscillator
+output shaped by the weighted sum of assigned envelope and LFO outputs.
+`carrier_signal = base_signal * carrier_amplitude` (default: `[1, 0, 0, 0]`),
+and the final synth output is the sum of all operator carrier signals before
+master volume. Envelope and LFO parameters are shared host parameters that
+take effect at the block boundary. Each voice owns independent envelope and LFO
+state, with envelopes retriggering on note-on and LFO phase resetting on note-on.
+Released voices retire only after all assigned envelope tails have finished.
 
 ## Signal-flow model
 
@@ -115,6 +126,10 @@ processing independent from its destinations; bounded operator assignment and
 the combined amplitude path are integrated as described in this increment's
 amplitude-source contract.
 
+**Status: Complete.** Envelope and LFO sources, per-voice playback state,
+assignment weights, and the amplitude-source contract have been fully
+implemented and validated.
+
 #### Approved envelope contract
 
 - There are two shared envelope parameter sets, `env_param_0` and
@@ -199,6 +214,30 @@ amplitude a second time.
 - Two independent LFO sources have bounded sine-wave rate/depth controls,
   neutral defaults, per-voice phase, deterministic note-on/reset behavior, and
   focused phase, rate, bounds, and sample-rate tests.
+
+#### Increment 2 integration validation
+
+Review of Increment 2 acceptance criteria:
+
+- [x] Envelope and LFO amplitude shaping and raw/base/carrier signal separation:
+  operator_signal tests verify signal flow and amplitude applications.
+- [x] ADSR timing, retrigger, release, and per-voice state: envelope tests
+  cover stage durations, zero-duration stages, note-on retrigger, note-off
+  release, and voice stealing.
+- [x] LFO phase, rate, depth, and per-voice state: lfo tests cover phase
+  continuity, unipolar output range, rate/depth bounds, and note-on reset.
+- [x] Multi-operator assignment, signed weights, and zero-sum behavior:
+  engine tests verify multiple assignments and amplitude weighting.
+- [x] Real-time safety and sample-rate changes: assignment state uses
+  preallocated per-voice arrays; no allocations occur in audio processing.
+  Engine tests verify 8 kHz and 48 kHz with multiple operators and sources.
+- [x] Default assignments produce silence: with zero envelope/LFO weights and
+  only operator 0 as a carrier, the default instrument is silent until
+  configured.
+- [x] Velocity scaling and 5 ms fade preserved: engine and voice tests confirm
+  velocity multiplication and fade-in after stealing remain intact.
+
+
 
 ### 3. Operator modulation matrix and feedback
 
