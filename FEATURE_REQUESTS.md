@@ -18,7 +18,7 @@ use the source operator's previous-sample `modulator_signal`, allowing
 arbitrary routing cycles with a one-sample delay. The matrix is indexed
 `[source][destination]`, and every amount defaults to zero.
 
-#### Increment 3.1 control and numerical contract
+#### Control and numerical contract
 
 - Each operator's `modulator_amplitude` is a linear host control in
   -64..=63 semitones, with a default of 0. Reject non-finite or out-of-range
