@@ -13,19 +13,58 @@
 ## feature requirements
 ### Operator modulating matrix
 Each operator can modulate any operator, including itself for self-feedback.
-The routing matrix is made of float numbers in range 0-1. All routes use the
-source operator's previous-sample `modulator_signal`, allowing arbitrary
-routing cycles with a one-sample delay.
+The routing matrix is made of finite float numbers in range -1..=1. All routes
+use the source operator's previous-sample `modulator_signal`, allowing
+arbitrary routing cycles with a one-sample delay. The matrix is indexed
+`[source][destination]`, and every amount defaults to zero.
+
+#### Control and numerical contract
+
+- Each operator's `modulator_amplitude` is a linear host control in
+  -64..=63 semitones, with a default of 0. Reject non-finite or out-of-range
+  updates and keep the last valid value.
+- Route and modulator-amplitude changes, including host automation, take
+  effect at the next audio block boundary for active voices. They preserve
+  previous-sample history; a changed route uses the source's preceding sample
+  on the first sample of the new block.
+- Reject a routing-matrix update atomically if any entry is non-finite or
+  outside -1..=1. Return an error, preserve the previous valid matrix, and
+  continue rendering with it rather than muting audio. GUI controls remain
+  bounded; engine-side validation protects other callers and invalid state.
+- `tune_pitch` accepts any finite semitone value and has no fixed range. Reject
+  a pitch configuration or voice pitch calculation if resolving `base_pitch`
+  or calculating `result_pitch` produces a non-finite value. No global
+  `result_pitch` bound is specified.
+- Preserve the summed semitone value in `result_pitch`. For frequency
+  conversion only, use `frequency_pitch = min(result_pitch, 135)`, then
+  calculate `440 * 2^((frequency_pitch - 69) / 12)`. Pitch 135 is about
+  20 kHz. The oscillator also limits frequency to 0..=0.49 times the sample
+  rate; very low finite pitches may underflow to 0 Hz.
+- With the four envelope/LFO assignment weights in -1..=1 and their source
+  outputs in 0..=1, the shaping sum is in -4..=4. `base_signal` can therefore
+  exceed unit magnitude; with `modulator_amplitude` in -64..=63,
+  `modulator_signal` can reach -256..=256 semitones. Four signed routes can
+  sum to pitch modulation in -1024..=1024 semitones. These are modulation
+  bounds, not a global `result_pitch` bound.
+- Previous-sample history starts at zero independently for each voice and is
+  cleared on note-on/retrigger, voice stealing, retirement, reset, and
+  sample-rate reset. It is preserved through release and block boundaries.
+  Route or amplitude changes do not clear it. Every route, including
+  self-feedback, retains exactly one sample of delay.
 
 ### Operator frequencies
 In the core of the vst, Operator frequencies are defined in Hz. But for the user, they are expressed in semitone (as for midi pitch, where 69 is 440 Hz). In this project, we use the word "pitch" to refer to the semitone value, and "frequency" to refer to the Hz value.
 
 #### Operator Effective Frequency
-- The effective frequency of an operator is `freq=440*2^((result_pitch-69)/12)` where
+- Preserve the semitone sum as `result_pitch`. For frequency conversion use
+  `frequency_pitch = min(result_pitch, 135)` and
+  `freq = 440 * 2^((frequency_pitch - 69) / 12)`. The oscillator additionally
+  limits frequency to 0..=0.49 times the sample rate. The effective frequency
+  is therefore calculated as follows:
  - `result_pitch=base_pitch+sum(previous_sample(other.modulator_signal) * routing_amount)`
    - `base_pitch=ref_pitch+tune_pitch`
      - `ref_pitch` is the reference pitch of the operator (see Operator references)
-     - `tune_pitch` is the tuning pitch applied to the operator. Typically in range -64 to 64
+     - `tune_pitch` is the finite semitone tuning pitch applied to the operator; it has no fixed numeric range.
    - Each `other.modulator_signal` is the pitch modulation from one operator. Each previous-sample signal is multiplied by its route amount from the modulation matrix before the contributions are summed.
 
 #### Operator references
@@ -113,7 +152,21 @@ The `this.base_signal` is then used to create 2 other signals:
  - `this.modulator_signal=this.base_signal*this.modulator_amplitude`
  - `this.carrier_signal=this.base_signal*this.carrier_amplitude`
 
-The `this.modulator_signal` is used to modulate the frequency of another operator. The amplitude of the signal is in pitch. For example if the `this.modulator_amplitude` is 6, then the `this.modulator_signal` will be oscillating between -6 and 6. This `this.modulator_signal` will be sent to another operator's `other.result_pitch` to modulate its frequency of +- 6 semitones.
+The `this.modulator_amplitude` is a linear host control in -64..=63 semitones
+and defaults to 0. The `this.modulator_signal` is interpreted in semitones and
+is used to modulate another operator's pitch. For example, when
+`modulator_amplitude` is 6 and `base_signal` is in -1..=1,
+`modulator_signal` is in -6..=6 semitones. Since the weighted envelope/LFO
+shaping sum is not clamped, `base_signal` may exceed unit magnitude and the
+modulator signal may exceed that example range.
+
+Each destination sums its incoming `previous_sample(modulator_signal) *
+routing_amount` contributions. Route amounts are finite values in -1..=1;
+negative values invert a route's polarity. Keep the sum in semitones when
+calculating `result_pitch`. For frequency conversion, use
+`min(result_pitch, 135)` as the pitch input, then apply the specified pitch to
+frequency formula and the oscillator's 0..=0.49 times sample-rate frequency
+limit.
 
 The `this.carrier_signal` is used to produce the final output signal. The `this.carrier_amplitude` is a float in range 0 to 1.
 
