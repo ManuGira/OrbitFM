@@ -39,9 +39,10 @@ Released voices retire only after all assigned envelope tails have finished.
 flowchart LR
     note["MIDI note or operator reference"] --> basePitch["base_pitch = ref_pitch + tune_pitch"]
     basePitch --> resultPitch["result_pitch = base_pitch + incoming pitch modulation"]
-    history["Previous-sample modulator signals"] --> matrix["Operator routing matrix (0..1)"]
+    history["Previous-sample modulator signals"] --> matrix["Operator routing matrix (-1..1)"]
     matrix --> resultPitch
-    resultPitch --> hz["freq = 440 * 2^((result_pitch - 69) / 12)"]
+    resultPitch --> conversionPitch["frequency_pitch = min(result_pitch, 135)"]
+    conversionPitch --> hz["freq = 440 * 2^((frequency_pitch - 69) / 12)"]
     hz --> oscillators["Two related oscillators, one octave apart"]
     octave["octave_up (0..1)"] --> oscillators
     oscillators --> raw["raw_signal"]
@@ -61,6 +62,62 @@ operator's previous-sample `modulator_signal`. This gives every route the same
 one-sample delay and allows arbitrary cycles without recursive or
 order-dependent operator evaluation.
 
+### Increment 3.1 control and numerical contract
+
+- Each operator's `modulator_amplitude` is a linear host control in
+  -64..=63 semitones, default 0. A non-finite or out-of-range update is
+  rejected, and the last valid value remains active.
+- The routing matrix is indexed `[source][destination]`. Each amount is a
+  finite value in -1..=1 and defaults to 0. The sign controls route polarity;
+  the source `modulator_signal` is already signed.
+- Route and modulator-amplitude changes, including host automation, take
+  effect at the next audio block boundary for all active voices. They do not
+  reset voice history. A changed route uses the source's immediately preceding
+  sample on the first sample of the new block.
+- A matrix update is atomic. If any amount is non-finite or outside -1..=1,
+  reject the update with an error and retain the prior valid matrix; continue
+  rendering with that matrix rather than muting audio. GUI controls stay
+  within range, while engine validation protects other callers and invalid
+  state.
+- `tune_pitch` must be finite but has no fixed numeric range. Reject a pitch
+  configuration or voice pitch calculation if resolving `base_pitch` or
+  calculating `result_pitch` produces a non-finite value. There is no global
+  `result_pitch` bound.
+- Preserve the semitone sum in `result_pitch`. Before frequency conversion,
+  use `frequency_pitch = min(result_pitch, 135)`, then apply
+  `freq = 440 * 2^((frequency_pitch - 69) / 12)`. Pitch 135 is about 20 kHz;
+  the oscillator additionally limits frequency to 0..=0.49 times the sample
+  rate. Very low finite pitches may underflow to 0 Hz.
+- With four envelope/LFO assignments, each in -1..=1, and source outputs in
+  0..=1, the shaping sum is in -4..=4. Thus `base_signal` can exceed unit
+  magnitude, and `modulator_signal` can reach -256..=256 semitones at the
+  amplitude endpoints. Four signed incoming routes can sum to modulation in
+  -1024..=1024 semitones. These bounds describe modulation only; the
+  unbounded finite tuning range means there is no global `result_pitch`
+  bound.
+- Each voice initializes previous-sample history to zero. Clear it on
+  note-on/retrigger, voice stealing, voice retirement, reset, and sample-rate
+  reset. Preserve it through release and block boundaries. Every route,
+  including self-feedback, continues to use exactly one sample of delay.
+
+Representative acceptance examples:
+
+- `route[0][1]` is operator 0 to operator 1. A previous source signal of
+  +6 semitones routed at +0.5 contributes +3 semitones; a route of -0.5
+  contributes -3. Multiple contributions sum before being added to
+  `base_pitch`.
+- For destination 2, previous signals of +6 and -4 semitones with route
+  amounts `route[0][2] = 0.5` and `route[1][2] = 0.25` contribute +3 and -1,
+  respectively. The total modulation is +2 semitones.
+- A self-route reads zero history on the first sample after note-on. On each
+  later sample it uses the preceding sample's signal. A two-operator cycle
+  follows the same rule and does not depend on operator evaluation order.
+- An operator reference uses the referenced operator's `base_pitch`, not its
+  modulated `result_pitch`.
+- An invalid matrix update reports an error, retains the last valid matrix,
+  and does not silence otherwise valid audio. Extreme finite pitch conversion
+  follows the 135-semitone and oscillator-frequency limits above.
+
 ## Delivery increments
 
 ### 1. Polyphonic voice and operator-pitch foundation
@@ -78,9 +135,10 @@ accepted for now; it is not an Increment 1 deliverable.
   voice stealing work without allocation in the audio callback.
 - Each operator can reference the MIDI note, constant pitch 60, or another
   operator's `base_pitch`; tuning is expressed in semitones.
-- `freq = 440 * 2^((result_pitch - 69) / 12)` is used for pitch-to-frequency
-  conversion; pitch 69 produces 440 Hz and a 12-semitone change doubles or
-  halves frequency.
+- `frequency_pitch = min(result_pitch, 135)` is converted with
+  `freq = 440 * 2^((frequency_pitch - 69) / 12)`; pitch 69 produces 440 Hz and
+  a 12-semitone change below the upper cap doubles or halves frequency. The
+  oscillator then limits frequency to 0..=0.49 times the sample rate.
 - Reference dependencies have deterministic behavior; cyclic reference
   assignments are rejected rather than evaluated recursively.
 - Sample-rate changes, reset, and mono/stereo output are covered by tests.
@@ -249,14 +307,17 @@ envelope/LFO amplitude assignments.
 **Acceptance criteria**
 
 - Any operator can route to any operator, including itself; route amounts are
-  floats in the range 0..1.
+  finite floats in the range -1..=1.
 - `modulator_signal = base_signal * modulator_amplitude`; each destination's
   pitch modulation is the sum of incoming previous-sample modulator signals
   multiplied by their route amounts.
 - All routes use exactly one sample of delay, permitting arbitrary cycles and
   self-feedback with deterministic results.
-- Modulator amplitude is interpreted in semitones; tests verify route scaling,
-  pitch range, feedback, and cyclic routing.
+- Modulator amplitude is a host-controlled value in -64..=63 semitones,
+  default 0. `result_pitch` remains the semitone sum; frequency conversion
+  uses the approved upper pitch and oscillator limits above.
+- Tests verify signed route scaling and sums, pitch conversion limits,
+  feedback, and cyclic routing.
 - Routing and source history use preallocated storage and do not allocate or
   block in audio processing.
 
