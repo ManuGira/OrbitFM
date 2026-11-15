@@ -43,6 +43,8 @@ pub enum PitchConfigError {
     SelfReference { operator: usize },
     CyclicReference { operator: usize },
     NonFiniteTune { operator: usize },
+    NonFiniteMidiPitch,
+    NonFiniteBasePitch { operator: usize },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -96,6 +98,9 @@ impl OperatorPitchConfig {
         midi_pitch: f32,
     ) -> Result<[OperatorPitchState; OPERATOR_COUNT], PitchConfigError> {
         self.validate()?;
+        if !midi_pitch.is_finite() {
+            return Err(PitchConfigError::NonFiniteMidiPitch);
+        }
 
         let mut states = [OperatorPitchState::default(); OPERATOR_COUNT];
         let mut resolved = [false; OPERATOR_COUNT];
@@ -118,6 +123,9 @@ impl OperatorPitchConfig {
 
                 if let Some(reference_pitch) = reference_pitch {
                     let base_pitch = reference_pitch + setting.tune_pitch;
+                    if !base_pitch.is_finite() {
+                        return Err(PitchConfigError::NonFiniteBasePitch { operator });
+                    }
                     states[operator] = OperatorPitchState {
                         base_pitch,
                         result_pitch: base_pitch,
@@ -219,6 +227,33 @@ mod tests {
         assert_eq!(
             config.validate(),
             Err(PitchConfigError::NonFiniteTune { operator: 2 })
+        );
+    }
+
+    #[test]
+    fn rejects_non_finite_voice_pitch_calculations() {
+        let mut config = OperatorPitchConfig::default();
+        config.operators[0].tune_pitch = f32::INFINITY;
+        assert_eq!(
+            config.resolve(69.0),
+            Err(PitchConfigError::NonFiniteTune { operator: 0 })
+        );
+
+        config = OperatorPitchConfig::default();
+        config.operators[0].tune_pitch = f32::MAX;
+        config.operators[1].reference = PitchReference::Operator(0);
+        config.operators[1].tune_pitch = f32::MAX;
+        assert_eq!(
+            config.resolve(69.0),
+            Err(PitchConfigError::NonFiniteBasePitch { operator: 1 })
+        );
+    }
+
+    #[test]
+    fn rejects_non_finite_midi_pitch() {
+        assert_eq!(
+            OperatorPitchConfig::default().resolve(f32::NAN),
+            Err(PitchConfigError::NonFiniteMidiPitch)
         );
     }
 }
