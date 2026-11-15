@@ -2,7 +2,7 @@ use truce::prelude::{AudioConfig, EventBody};
 
 use crate::dsp::{
     envelope::{EnvParamError, EnvelopeState},
-    envelope_config::{ENVELOPE_COUNT, EnvelopeConfig, FALLBACK_ENVELOPE},
+    envelope_config::{ENVELOPE_COUNT, EnvelopeConfig},
     lfo::{LfoParamError, LfoState},
     lfo_config::{LFO_COUNT, LfoConfig},
     operator_pitch::{OPERATOR_COUNT, OperatorPitchConfig, OperatorPitchState, PitchConfigError},
@@ -31,8 +31,6 @@ struct Voice {
     // Fade-in applied only when a sounding voice is stolen.
     fade_gain: f32,
     envelopes: [EnvelopeState; ENVELOPE_COUNT],
-    // Shared by every operator without an assigned envelope.
-    fallback: EnvelopeState,
     lfos: [LfoState; LFO_COUNT],
 }
 
@@ -55,7 +53,6 @@ impl Voice {
         for envelope in &mut self.envelopes {
             envelope.note_on();
         }
-        self.fallback.note_on();
         for lfo in &mut self.lfos {
             lfo.reset();
         }
@@ -73,7 +70,6 @@ impl Voice {
         for envelope in &mut self.envelopes {
             envelope.note_off();
         }
-        self.fallback.note_off();
         self.retire_if_finished(config);
     }
 
@@ -82,9 +78,8 @@ impl Voice {
         if self.held {
             return;
         }
-        let finished = (!config.uses_fallback() || self.fallback.is_released())
-            && (0..ENVELOPE_COUNT)
-                .all(|index| !config.uses_envelope(index) || self.envelopes[index].is_released());
+        let finished = (0..ENVELOPE_COUNT)
+            .all(|index| !config.uses_envelope(index) || self.envelopes[index].is_released());
         if finished {
             self.note = None;
         }
@@ -119,13 +114,10 @@ impl Voice {
             envelope.advance(param, sample_rate_hz);
             *output = envelope.output();
         }
-        self.fallback.advance(&FALLBACK_ENVELOPE, sample_rate_hz);
-        let fallback_output = self.fallback.output();
-
         let mut carrier_signals = [0.0; OPERATOR_COUNT];
         for (index, oscillator) in self.oscillators.iter_mut().enumerate() {
             let raw_signal = oscillator.next_sample();
-            let amplitude = config.operator_amplitude(index, envelope_outputs, fallback_output)
+            let amplitude = config.operator_amplitude(index, envelope_outputs)
                 + lfo_config.operator_amplitude(index, lfo_outputs);
             let base_signal = shape_signal(raw_signal, amplitude);
             carrier_signals[index] = carrier_signal(base_signal, carrier_amplitudes[index]);
@@ -337,24 +329,44 @@ mod tests {
         }
     }
 
+    fn constant_envelope_config(release_s: f32) -> EnvelopeConfig {
+        let param = EnvParam {
+            attack_s: 0.0,
+            decay_s: 0.0,
+            sustain: 1.0,
+            release_s,
+        };
+        EnvelopeConfig {
+            params: [param; 2],
+            assignments: [[1.0, 0.0]; 4],
+        }
+    }
+
+    fn audible_engine(release_s: f32) -> SynthEngine {
+        let mut engine = SynthEngine::default();
+        engine
+            .set_envelope_config(constant_envelope_config(release_s))
+            .unwrap();
+        engine
+    }
+
     #[test]
     fn midi_notes_set_the_oscillator_frequency() {
         for (note, frequency_hz) in [(57, 220.0), (69, 440.0), (81, 880.0)] {
-            let mut engine = SynthEngine::default();
+            let mut engine = audible_engine(0.005);
             engine.handle_event(&note_on(0, 0, note, 127));
 
             assert_eq!(engine.next_sample(), 0.0);
-            let expected = (std::f32::consts::TAU * frequency_hz / engine.sample_rate_hz).sin()
-                * (2.0 * engine.fade_step);
+            let expected = (std::f32::consts::TAU * frequency_hz / engine.sample_rate_hz).sin();
             assert!((engine.next_sample() - expected).abs() < 1e-6);
         }
     }
 
     #[test]
     fn overlapping_notes_sum_and_release_independently() {
-        let mut both = SynthEngine::default();
-        let mut first = SynthEngine::default();
-        let mut second = SynthEngine::default();
+        let mut both = audible_engine(0.005);
+        let mut first = audible_engine(0.005);
+        let mut second = audible_engine(0.005);
         for engine in [&mut both, &mut first] {
             engine.handle_event(&note_on(0, 0, 60, 127));
         }
@@ -375,7 +387,7 @@ mod tests {
 
     #[test]
     fn repeated_notes_release_oldest_matching_group_and_channel() {
-        let mut engine = SynthEngine::default();
+        let mut engine = audible_engine(0.005);
         for (group, channel) in [(0, 0), (1, 0), (0, 1), (0, 0)] {
             engine.handle_event(&note_on(group, channel, 60, 127));
         }
@@ -394,7 +406,7 @@ mod tests {
 
     #[test]
     fn steals_oldest_release_tail_before_oldest_held_voice() {
-        let mut engine = SynthEngine::default();
+        let mut engine = audible_engine(0.005);
         for note in 0..VOICE_CAPACITY as u8 {
             engine.handle_event(&note_on(0, 0, note, 127));
         }
@@ -423,7 +435,7 @@ mod tests {
 
     #[test]
     fn idle_slots_are_reused_before_audible_release_tails() {
-        let mut engine = SynthEngine::default();
+        let mut engine = audible_engine(0.005);
         engine.handle_event(&note_on(0, 0, 60, 127));
         engine.handle_event(&note_on(0, 0, 61, 127));
         for _ in 0..100 {
@@ -450,15 +462,20 @@ mod tests {
         engine.reset(&AudioConfig::new(8_000.0, 64));
         assert_eq!(engine.next_sample(), 0.0);
         assert!(engine.voices.iter().all(|voice| voice.note.is_none()));
+        engine
+            .set_envelope_config(constant_envelope_config(0.005))
+            .unwrap();
         engine.handle_event(&note_on(0, 0, 127, 127));
         for _ in 0..1_000 {
             assert!(engine.next_sample().is_finite());
         }
         engine.reset(&AudioConfig::new(48_000.0, 128));
+        engine
+            .set_envelope_config(constant_envelope_config(0.005))
+            .unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
         assert_eq!(engine.next_sample(), 0.0);
-        let expected = (std::f32::consts::TAU * 440.0 / 48_000.0).sin()
-            * (2.0 / (48_000.0 * super::NOTE_FADE_SECONDS));
+        let expected = (std::f32::consts::TAU * 440.0 / 48_000.0).sin();
         assert!((engine.next_sample() - expected).abs() < 1e-6);
     }
 
@@ -468,7 +485,7 @@ mod tests {
         config.operators[0].tune_pitch = 2.5;
         config.operators[1].reference = PitchReference::Constant60;
         config.operators[1].tune_pitch = -1.25;
-        let mut engine = SynthEngine::default();
+        let mut engine = audible_engine(0.005);
         engine.set_pitch_config(config).unwrap();
         engine.handle_event(&note_on(0, 0, 60, 127));
         engine.handle_event(&note_on(0, 0, 72, 127));
@@ -528,7 +545,7 @@ mod tests {
     fn operators_keep_independent_pitch_and_oscillator_state() {
         let mut config = OperatorPitchConfig::default();
         config.operators[1].reference = PitchReference::Constant60;
-        let mut engine = SynthEngine::default();
+        let mut engine = audible_engine(0.005);
         engine.set_pitch_config(config).unwrap();
         engine.set_carrier_amplitudes([1.0, 1.0, 0.0, 0.0]).unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
@@ -542,9 +559,8 @@ mod tests {
 
         let expected = (std::f32::consts::TAU * 440.0 / engine.sample_rate_hz).sin()
             + (std::f32::consts::TAU * pitch_to_frequency(60.0) / engine.sample_rate_hz).sin();
-        let amplitude = 2.0 * engine.fade_step;
         assert_eq!(engine.next_sample(), 0.0);
-        assert!((engine.next_sample() - expected * amplitude).abs() < 1e-6);
+        assert!((engine.next_sample() - expected).abs() < 1e-6);
     }
 
     #[test]
@@ -570,20 +586,14 @@ mod tests {
     }
 
     #[test]
-    fn default_carrier_configuration_preserves_the_single_operator_output() {
+    fn unassigned_default_operator_has_zero_amplitude() {
         let mut engine = SynthEngine::default();
-        let mut reference_oscillator = SineOscillator::default();
-        reference_oscillator.reset(engine.sample_rate_hz);
-        reference_oscillator.set_frequency(440.0);
-        let mut reference_amplitude = 0.0;
         engine.handle_event(&note_on(0, 0, 69, 127));
 
-        for _ in 0..512 {
-            reference_amplitude = (reference_amplitude + engine.fade_step).min(1.0);
-            let expected = reference_oscillator.next_sample() * reference_amplitude;
-            assert!((engine.next_sample() - expected).abs() < 1e-5);
-            assert_eq!(engine.voices[0].operator_pitches[0].frequency_hz, 440.0);
-        }
+        assert!((0..512).all(|_| engine.next_sample() == 0.0));
+        assert_eq!(engine.voices[0].operator_pitches[0].frequency_hz, 440.0);
+        engine.handle_event(&note_off(0, 0, 69));
+        assert!(engine.voices[0].note.is_none());
     }
 
     fn envelope_config(assignments: [[f32; 2]; 4]) -> EnvelopeConfig {
@@ -609,7 +619,7 @@ mod tests {
     }
 
     #[test]
-    fn assigned_envelope_replaces_the_fallback_and_shapes_the_operator() {
+    fn assigned_envelope_shapes_the_operator() {
         let mut engine = SynthEngine::default();
         engine
             .set_envelope_config(envelope_config([[1.0, 0.0], [0.0; 2], [0.0; 2], [0.0; 2]]))
@@ -655,7 +665,7 @@ mod tests {
         }
         engine.handle_event(&note_off(0, 0, 69));
 
-        // The fallback finishes within 5 ms, but envelope 0 releases over 100 ms.
+        // Envelope 0 releases over 100 ms, keeping the voice active through its tail.
         for _ in 0..2_000 {
             engine.next_sample();
         }
@@ -733,8 +743,11 @@ mod tests {
 
     #[test]
     fn lfos_are_independent_per_voice_and_continue_during_release() {
-        let mut engine = SynthEngine::default();
+        let mut engine = audible_engine(0.25);
         engine.reset(&AudioConfig::new(4.0, 64));
+        engine
+            .set_envelope_config(constant_envelope_config(0.25))
+            .unwrap();
         let mut config = LfoConfig::default();
         config.params[0] = LfoParam {
             rate_hz: 1.0,
@@ -876,6 +889,9 @@ mod tests {
     fn changing_lfo_assignment_uses_existing_source_phase() {
         let mut engine = SynthEngine::default();
         engine.reset(&AudioConfig::new(4.0, 64));
+        engine
+            .set_envelope_config(constant_envelope_config(1.0))
+            .unwrap();
         let mut config = LfoConfig::default();
         config.params[0] = LfoParam {
             rate_hz: 1.0,

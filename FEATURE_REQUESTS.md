@@ -54,21 +54,18 @@ assignments from either source type to any of the four operators.
   parameters. A source contributes its output multiplied by its weight; a zero
   weight means unassigned.
 - Envelope outputs are in 0..1. Weighted envelope outputs add without
-  clamping. An operator with both envelope weights at zero uses a built-in
-  fallback envelope with A=0.005 s, D=0 s, S=1, R=0.005 s. The fallback is
-  shared by operators without envelope assignments in a voice and advances
-  once per sample. Assignment weights are bounded to -1..=1.
+  clamping. An operator with both envelope weights at zero has zero envelope
+  amplitude. Assignment weights are bounded to -1..=1.
 - Note-on starts envelope state at zero; note-off releases from its current
   level. Voice stealing and reset clear that voice's state. Envelope times
   remain time-based across sample-rate changes. Parameter and assignment
   changes take effect at the next audio block boundary without retriggering.
-- No envelopes are assigned by default. Preserve Increment 1 defaults:
-  operator 0 is the sole audible carrier, other carrier levels are zero,
-  and velocity scaling is unchanged. The fallback's 5 ms attack and release
-  preserve the existing fades for unassigned operators; assigned operators
-  use their assigned envelopes instead. Keep the separate 5 ms fade-in after
-  voice stealing. Retire a released voice only after every assigned or
-  fallback operator envelope tail has finished.
+- No envelopes are assigned by default, so the default instrument is silent
+  until an envelope or LFO is assigned. Operator 0 remains the sole audible
+  carrier by default, other carrier levels are zero, and velocity scaling is
+  unchanged. Keep the separate 5 ms fade-in after voice stealing. Retire a
+  released voice only after every assigned envelope tail has finished; if no
+  envelope is assigned, a released voice can retire immediately.
 - LFO sources, controls, and assignment behavior are not specified by this
   envelope contract; the separate approved LFO source contract below defines
   their output, controls, and lifecycle.
@@ -91,10 +88,10 @@ assignments from either source type to any of the four operators.
   Each LFO can feed multiple operators and is advanced once per voice per sample.
   A source contributes its output multiplied by its weight; a zero weight means
   unassigned.
-- The final amplitude source is the sum of weighted envelope outputs (or the
-  fallback envelope when both envelope weights are zero) and weighted LFO
-  outputs. The sum is not clamped. An unassigned LFO contributes zero; an
-  assigned depth-zero LFO contributes 1.0 times its weight.
+- The final amplitude source is the sum of weighted envelope outputs and
+  weighted LFO outputs. The sum is not clamped. An unassigned source
+  contributes zero; an assigned depth-zero LFO contributes 1.0 times its
+  weight.
 - Source parameters and assignments are shared host parameters. Changes apply
   at the next audio block boundary without resetting envelope or LFO state.
   Defaults have zero envelope and LFO weights. Assignment controls are float
@@ -107,11 +104,9 @@ The oscillator output of each operator ranges from -1 to 1. We call it the
 operator's `this.raw_signal` (this `this.raw_signal` is already modulated in
 frequency by routed previous-sample `other.modulator_signal` values, including
 self-feedback). Each source output is multiplied by its assignment weight before
-being added. An operator with both envelope weights at zero uses the built-in
-fallback envelope; LFO contribution is zero when both LFO weights are zero:
+being added. An unassigned source contributes zero:
  - `this.base_signal=this.raw_signal*(envelope_amplitude+lfo_amplitude)`
- - `envelope_amplitude = fallback_envelope` when no envelope is assigned,
-   otherwise `sum(envelope_output * assignment_weight)`
+ - `envelope_amplitude = sum(envelope_output * assignment_weight)`
  - `lfo_amplitude = sum(lfo_output * assignment_weight)`
 
 The `this.base_signal` is then used to create 2 other signals:

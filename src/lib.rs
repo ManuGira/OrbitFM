@@ -21,7 +21,7 @@ mod tests {
     use std::time::Duration;
 
     use super::Plugin;
-    use super::plugin::{OrbitFm, OrbitFmParams};
+    use super::plugin::{OrbitFm, OrbitFmParams, OrbitFmParamsParamId as P};
     use truce::prelude::{Event, EventBody, EventList};
     use truce_test::BlockRunner;
     use truce_test::{InputSource, assertions, driver};
@@ -39,6 +39,7 @@ mod tests {
     #[test]
     fn midi_note_renders_finite_audio() {
         let result = driver!(Plugin)
+            .set_param(P::Env0Op0, 1.0)
             .duration(Duration::from_millis(100))
             .input(InputSource::Constant(0.0))
             .script(|script| {
@@ -57,6 +58,7 @@ mod tests {
         for channels in [1, 2] {
             let render = |first: bool, second: bool| {
                 driver!(Plugin)
+                    .set_param(P::Env0Op0, 1.0)
                     .sample_rate(48_000.0)
                     .channels(channels)
                     .block_size(64)
@@ -148,6 +150,7 @@ mod tests {
         }
 
         let params = OrbitFmParams::default();
+        params.env0_op0.set_value(1.0);
         let single_note = render(false, &params);
         let overlapping_notes = render(true, &params);
         assert_eq!(single_note.len(), 360);
@@ -163,6 +166,7 @@ mod tests {
     fn full_voice_pool_processes_without_nonfinite_audio() {
         let result = truce_test::assert_realtime_clean(|| {
             driver!(Plugin)
+                .set_param(P::Env0Op0, 1.0)
                 .duration(Duration::from_millis(40))
                 .script(|script| {
                     for note in 48..64 {
@@ -214,14 +218,16 @@ mod tests {
             peak
         }
 
-        let default_params = OrbitFmParams::default();
+        let unassigned_params = OrbitFmParams::default();
+        let assigned_params = OrbitFmParams::default();
+        assigned_params.env0_op0.set_value(1.0);
         let slow_params = OrbitFmParams::default();
         slow_params.env0_attack.set_value(1.0);
         slow_params.env0_op0.set_value(1.0);
 
-        // About 46 ms in: the default fallback has finished its 5 ms attack,
-        // while a 1 s assigned attack is still near zero.
-        assert!(peak_of_first_blocks(&default_params) > 0.4);
+        assert_eq!(peak_of_first_blocks(&unassigned_params), 0.0);
+        assert!(peak_of_first_blocks(&assigned_params) > 0.4);
+        // About 46 ms in, a 1 s assigned attack is still near zero.
         assert!(peak_of_first_blocks(&slow_params) < 0.1);
     }
 
