@@ -96,8 +96,8 @@ final_signal = sum(operator.carrier_signal)
 ```
 
 An operator's `modulator_signal` is interpreted in semitones when it modulates
-another operator's pitch. `routing_amount` is a float in the range 0..1. Any
-operator may route to any operator, including itself.
+another operator's pitch. `routing_amount` is a finite float in the range
+-1..=1. Any operator may route to any operator, including itself.
 
 Use the previous sample's `modulator_signal` for every operator-to-operator
 route, including self-feedback. This one-sample delay is intentional: it
