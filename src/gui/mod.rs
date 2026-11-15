@@ -113,29 +113,33 @@ fn assignment_matrix(ui: &mut egui::Ui, state: &Ctx) {
 }
 
 pub fn editor(params: Arc<OrbitFmParams>) -> Box<dyn Editor> {
-    EguiEditor::new(params, (600, 520), |ui: &mut egui::Ui, state| {
-        ui.vertical_centered(|ui| {
-            ui.heading("OrbitFM");
-            param_knob(ui, state, P::MasterVolume, "Master");
+    EguiEditor::new(params, (520, 400), |ui: &mut egui::Ui, state| {
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.heading("OrbitFM");
+                param_knob(ui, state, P::MasterVolume, "Master");
+            });
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                envelope_group(
+                    ui,
+                    state,
+                    "Envelope 0",
+                    [P::Env0Attack, P::Env0Decay, P::Env0Sustain, P::Env0Release],
+                );
+                envelope_group(
+                    ui,
+                    state,
+                    "Envelope 1",
+                    [P::Env1Attack, P::Env1Decay, P::Env1Sustain, P::Env1Release],
+                );
+            });
+            ui.add_space(8.0);
+            assignment_matrix(ui, state);
         });
-        ui.separator();
-        ui.horizontal_wrapped(|ui| {
-            envelope_group(
-                ui,
-                state,
-                "Envelope 0",
-                [P::Env0Attack, P::Env0Decay, P::Env0Sustain, P::Env0Release],
-            );
-            envelope_group(
-                ui,
-                state,
-                "Envelope 1",
-                [P::Env1Attack, P::Env1Decay, P::Env1Sustain, P::Env1Release],
-            );
-        });
-        ui.add_space(8.0);
-        assignment_matrix(ui, state);
     })
+    .resizable(true)
+    .min_size((340, 240))
     .with_visuals(truce_egui::theme::dark())
     .into_editor()
 }
