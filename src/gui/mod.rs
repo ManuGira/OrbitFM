@@ -12,6 +12,18 @@ mod widgets;
 type Ctx = PluginContext<OrbitFmParams>;
 
 const KNOB_GAP: f32 = 8.0;
+const ROUTING_PARAMETER_IDS: [[P; 4]; 4] = [
+    [P::Route0To0, P::Route0To1, P::Route0To2, P::Route0To3],
+    [P::Route1To0, P::Route1To1, P::Route1To2, P::Route1To3],
+    [P::Route2To0, P::Route2To1, P::Route2To2, P::Route2To3],
+    [P::Route3To0, P::Route3To1, P::Route3To2, P::Route3To3],
+];
+const ASSIGNMENT_PARAMETER_IDS: [[P; 4]; 4] = [
+    [P::Env0Op0, P::Env0Op1, P::Env0Op2, P::Env0Op3],
+    [P::Env1Op0, P::Env1Op1, P::Env1Op2, P::Env1Op3],
+    [P::Lfo0Op0, P::Lfo0Op1, P::Lfo0Op2, P::Lfo0Op3],
+    [P::Lfo1Op0, P::Lfo1Op1, P::Lfo1Op2, P::Lfo1Op3],
+];
 
 fn envelope_group(ui: &mut egui::Ui, state: &Ctx, title: &str, ids: [P; 4]) {
     ui.group(|ui| {
@@ -32,37 +44,62 @@ fn envelope_group(ui: &mut egui::Ui, state: &Ctx, title: &str, ids: [P; 4]) {
     });
 }
 
-fn assignment_matrix(ui: &mut egui::Ui, state: &Ctx) {
+fn parameter_matrix(
+    ui: &mut egui::Ui,
+    state: &Ctx,
+    title: &str,
+    grid_id: &'static str,
+    row_labels: [&str; 4],
+    column_labels: [&str; 4],
+    parameter_ids: [[P; 4]; 4],
+) {
     ui.group(|ui| {
         ui.vertical(|ui| {
-            ui.label(egui::RichText::new("Amplitude Assignment").heading());
+            ui.label(egui::RichText::new(title).heading());
             egui::ScrollArea::vertical()
                 .max_height(240.0)
                 .show(ui, |ui| {
-                    egui::Grid::new("amplitude_assignment")
-                        .spacing([8.0, 4.0])
-                        .show(ui, |ui| {
-                            ui.label("");
-                            for operator in 0..4 {
-                                ui.label(format!("Op {operator}"));
+                    egui::Grid::new(grid_id).spacing([8.0, 4.0]).show(ui, |ui| {
+                        ui.label("");
+                        for label in column_labels {
+                            ui.label(label);
+                        }
+                        ui.end_row();
+                        for (label, ids) in row_labels.into_iter().zip(parameter_ids) {
+                            ui.label(label);
+                            for id in ids {
+                                widgets::knob(ui, state, id);
                             }
                             ui.end_row();
-                            for (label, ids) in [
-                                ("Env 0", [P::Env0Op0, P::Env0Op1, P::Env0Op2, P::Env0Op3]),
-                                ("Env 1", [P::Env1Op0, P::Env1Op1, P::Env1Op2, P::Env1Op3]),
-                                ("LFO 0", [P::Lfo0Op0, P::Lfo0Op1, P::Lfo0Op2, P::Lfo0Op3]),
-                                ("LFO 1", [P::Lfo1Op0, P::Lfo1Op1, P::Lfo1Op2, P::Lfo1Op3]),
-                            ] {
-                                ui.label(label);
-                                for id in ids {
-                                    widgets::knob(ui, state, id);
-                                }
-                                ui.end_row();
-                            }
-                        });
+                        }
+                    });
                 });
         });
     });
+}
+
+fn routing_matrix(ui: &mut egui::Ui, state: &Ctx) {
+    parameter_matrix(
+        ui,
+        state,
+        "Operator Routing (source rows -> destination columns)",
+        "operator_routing",
+        ["From Op 0", "From Op 1", "From Op 2", "From Op 3"],
+        ["To Op 0", "To Op 1", "To Op 2", "To Op 3"],
+        ROUTING_PARAMETER_IDS,
+    );
+}
+
+fn assignment_matrix(ui: &mut egui::Ui, state: &Ctx) {
+    parameter_matrix(
+        ui,
+        state,
+        "Amplitude Assignment",
+        "amplitude_assignment",
+        ["Env 0", "Env 1", "LFO 0", "LFO 1"],
+        ["Op 0", "Op 1", "Op 2", "Op 3"],
+        ASSIGNMENT_PARAMETER_IDS,
+    );
 }
 
 fn pitch_config_error_message(error: PitchConfigError) -> String {
@@ -157,6 +194,8 @@ pub fn editor(params: Arc<OrbitFmParams>) -> Box<dyn Editor> {
                 );
             });
             ui.add_space(8.0);
+            routing_matrix(ui, state);
+            ui.add_space(8.0);
             assignment_matrix(ui, state);
         });
     })
@@ -164,4 +203,35 @@ pub fn editor(params: Arc<OrbitFmParams>) -> Box<dyn Editor> {
     .min_size((340, 240))
     .with_visuals(truce_egui::theme::dark())
     .into_editor()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn routing_matrix_rows_are_sources_and_columns_are_destinations() {
+        assert_eq!(
+            ROUTING_PARAMETER_IDS,
+            [
+                [P::Route0To0, P::Route0To1, P::Route0To2, P::Route0To3],
+                [P::Route1To0, P::Route1To1, P::Route1To2, P::Route1To3],
+                [P::Route2To0, P::Route2To1, P::Route2To2, P::Route2To3],
+                [P::Route3To0, P::Route3To1, P::Route3To2, P::Route3To3],
+            ]
+        );
+    }
+
+    #[test]
+    fn assignment_matrix_rows_follow_source_order_and_operator_columns() {
+        assert_eq!(
+            ASSIGNMENT_PARAMETER_IDS,
+            [
+                [P::Env0Op0, P::Env0Op1, P::Env0Op2, P::Env0Op3],
+                [P::Env1Op0, P::Env1Op1, P::Env1Op2, P::Env1Op3],
+                [P::Lfo0Op0, P::Lfo0Op1, P::Lfo0Op2, P::Lfo0Op3],
+                [P::Lfo1Op0, P::Lfo1Op1, P::Lfo1Op2, P::Lfo1Op3],
+            ]
+        );
+    }
 }

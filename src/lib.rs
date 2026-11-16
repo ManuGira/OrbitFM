@@ -275,6 +275,49 @@ mod tests {
     }
 
     #[test]
+    fn host_assignment_changes_apply_at_the_next_block_for_active_voices() {
+        let changed_params = routed_params();
+        let baseline_params = routed_params();
+        changed_params.env0_op0.set_value(0.0);
+        baseline_params.env0_op0.set_value(0.0);
+        let mut changed = BlockRunner::<OrbitFm>::new(&changed_params).sample_rate(48_000.0);
+        let mut baseline = BlockRunner::<OrbitFm>::new(&baseline_params).sample_rate(48_000.0);
+        let mut note = EventList::with_capacity(1);
+        note.push(Event::new(
+            0,
+            EventBody::NoteOn {
+                group: 0,
+                channel: 0,
+                note: 69,
+                velocity: 127,
+            },
+        ));
+
+        let first = [0.0; 8];
+        let changed_first = changed.run(&changed_params, &[&first], &note);
+        let baseline_first = baseline.run(&baseline_params, &[&first], &note);
+        assert_eq!(changed_first.audio[0], baseline_first.audio[0]);
+        assert!(changed_first.audio[0].iter().all(|sample| *sample == 0.0));
+
+        changed_params.env0_op0.set_value(-1.0);
+        let empty_events = EventList::with_capacity(0);
+        let next = [0.0; 8];
+        let changed_next = changed.run(&changed_params, &[&next], &empty_events);
+        let baseline_next = baseline.run(&baseline_params, &[&next], &empty_events);
+        assert!(
+            changed_next.audio[0]
+                .iter()
+                .zip(&baseline_next.audio[0])
+                .any(|(changed, baseline)| (changed - baseline).abs() > 0.01)
+        );
+        assert!(
+            changed_next.audio[0]
+                .iter()
+                .all(|sample| sample.is_finite())
+        );
+    }
+
+    #[test]
     fn pitch_reference_tuning_and_carrier_host_changes_apply_at_block_boundaries() {
         let baseline_params = routed_params();
         let changed_params = routed_params();
@@ -834,6 +877,10 @@ mod tests {
         source.params().tune_pitch_3.set_value(63.0);
         source.params().carrier_amplitude_0.set_value(0.625);
         source.params().carrier_amplitude_3.set_value(1.0);
+        source.params().env0_op0.set_value(-1.0);
+        source.params().env1_op1.set_value(1.0);
+        source.params().lfo0_op2.set_value(-0.5);
+        source.params().lfo1_op3.set_value(0.75);
         let state = truce::core::state::snapshot_plugin(&source);
 
         let mut restored = Plugin::create();
@@ -857,5 +904,9 @@ mod tests {
         assert_eq!(restored.params().tune_pitch_3.read(), 63.0);
         assert_eq!(restored.params().carrier_amplitude_0.read(), 0.625);
         assert_eq!(restored.params().carrier_amplitude_3.read(), 1.0);
+        assert_eq!(restored.params().env0_op0.read(), -1.0);
+        assert_eq!(restored.params().env1_op1.read(), 1.0);
+        assert_eq!(restored.params().lfo0_op2.read(), -0.5);
+        assert_eq!(restored.params().lfo1_op3.read(), 0.75);
     }
 }

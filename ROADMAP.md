@@ -35,10 +35,10 @@ Released voices retire only after all assigned envelope tails have finished.
 
 The 16 operator-to-operator route amounts and four modulator amplitudes are
 host parameters. They are read at audio block boundaries and remain separate
-from each voice's derived `modulator_signal` and `result_pitch`. The editor now
-has four per-operator panels for pitch reference, tuning, carrier amplitude,
-modulator amplitude, and octave blend. The routing matrix remains for
-Increment 5.2.
+from each voice's derived `modulator_signal` and `result_pitch`. The editor has
+four per-operator panels and labeled routing and amplitude-assignment matrices.
+Both matrices edit signed values through normalized host parameters, so host
+automation and restored state remain visible without direct DSP-state access.
 Each operator also has a host `octave_up` parameter, defaulting to zero. Its
 two sine outputs share one per-voice phase; the upper output uses twice that
 phase. The shared lower frequency is capped at 0.245 times the sample rate,
@@ -115,7 +115,7 @@ the shared-phase upper output is exactly twice that frequency and limited to
 0..=0.49 times sample rate. The pitch-conversion cap is 123 semitones.
 Blend changes and pitch modulation update frequency or mix only; neither
 restarts phase nor clears the one-sample routing history. Operator editor
-controls remain Increment 5 work.
+controls are complete for Increment 5.
 
 ## Delivery increments
 
@@ -456,13 +456,22 @@ Extend the editor with controls for envelope/LFO assignments and operator
 routing. Keep GUI state access behind explicit parameter/control interfaces;
 do not expose mutable DSP state to the editor.
 
+**Status: Complete.**
+
 **Acceptance criteria**
 
-- The routing matrix visibly represents route amounts and permits editing
-  values in the supported range.
-- Envelope/LFO assignment matrices use -1..=1 knobs and remain synchronized
-  with host parameters and saved plugin state where applicable.
-- The editor stays component-based and does not execute audio processing.
+- [x] A labeled 4-by-4 routing matrix uses source rows and destination columns,
+  includes self-feedback routes, and displays signed values.
+- [x] The envelope/LFO assignment matrix has rows for both envelopes and LFOs
+  and columns for all operators. Its knobs cover -1..=1 through Truce's
+  normalized host-parameter interface.
+- [x] Route and assignment cells use host edit gestures, follow host changes,
+  and preserve signed values through available state round trips.
+- [x] Route and assignment changes are applied at process-block boundaries;
+  routing-history preservation and the one-sample delay remain covered by
+  plugin regressions.
+- [x] Both matrices remain usable in the resizable editor at its minimum size
+  through the existing scrollable layout; the editor does not process audio.
 
 ### 6. Pitch visualization and dataflow documentation
 
