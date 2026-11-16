@@ -1,8 +1,10 @@
 /// Converts semitone pitch to frequency in Hz, with pitch 69 at 440 Hz.
 ///
-/// The result is not limited to an oscillator's supported frequency range.
+/// Pitch conversion is capped at 135 semitones; oscillators apply their own
+/// sample-rate-dependent frequency limit.
 pub fn pitch_to_frequency(pitch: f32) -> f32 {
-    440.0 * 2.0_f32.powf((pitch - 69.0) / 12.0)
+    let frequency_pitch = pitch.min(135.0);
+    440.0 * 2.0_f32.powf((frequency_pitch - 69.0) / 12.0)
 }
 
 #[cfg(test)]
@@ -29,5 +31,11 @@ mod tests {
             (pitch_to_frequency(68.5) / reference_hz - 1.0 / half_semitone_ratio).abs()
                 < RATIO_TOLERANCE
         );
+    }
+
+    #[test]
+    fn frequency_conversion_is_capped_at_135_semitones() {
+        assert_eq!(pitch_to_frequency(200.0), pitch_to_frequency(135.0));
+        assert!(pitch_to_frequency(-f32::MAX).is_finite());
     }
 }

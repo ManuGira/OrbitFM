@@ -42,7 +42,7 @@ pub(super) fn knob(ui: &mut egui::Ui, state: &Ctx, id: P) {
             ui.visuals().widgets.inactive.bg_fill,
             ui.visuals().widgets.inactive.fg_stroke,
         );
-        let angle = std::f32::consts::TAU * (value+0.25);
+        let angle = std::f32::consts::TAU * (value + 0.25);
         let pointer = center + egui::vec2(angle.cos(), angle.sin()) * radius * 0.7;
         painter.line_segment([center, pointer], ui.visuals().widgets.active.fg_stroke);
         painter.text(
