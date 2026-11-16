@@ -182,21 +182,12 @@ mod tests {
         route_params.modulator_amplitude_0.set_value(12.0);
         changed_params.route_0_to_0.set_value(0.5);
         changed_params.modulator_amplitude_0.set_value(24.0);
-        let baseline_second = baseline.run(
-            &baseline_params,
-            &[&vec![0.0; 5]],
-            &EventList::with_capacity(0),
-        );
-        let route_second = route_only.run(
-            &route_params,
-            &[&vec![0.0; 5]],
-            &EventList::with_capacity(0),
-        );
-        let changed_second = changed.run(
-            &changed_params,
-            &[&vec![0.0; 5]],
-            &EventList::with_capacity(0),
-        );
+        let baseline_second =
+            baseline.run(&baseline_params, &[&[0.0; 5]], &EventList::with_capacity(0));
+        let route_second =
+            route_only.run(&route_params, &[&[0.0; 5]], &EventList::with_capacity(0));
+        let changed_second =
+            changed.run(&changed_params, &[&[0.0; 5]], &EventList::with_capacity(0));
         assert_eq!(route_second.audio[0][0], baseline_second.audio[0][0]);
         assert_ne!(route_second.audio[0][1], baseline_second.audio[0][1]);
         assert_eq!(changed_second.audio[0][0], route_second.audio[0][0]);
