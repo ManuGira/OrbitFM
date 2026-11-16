@@ -120,6 +120,23 @@ mod tests {
     }
 
     #[test]
+    fn octave_up_parameters_default_to_zero_and_keep_their_unit_ranges() {
+        let params = OrbitFmParams::default();
+        let octave_ups = [
+            &params.octave_up_0,
+            &params.octave_up_1,
+            &params.octave_up_2,
+            &params.octave_up_3,
+        ];
+        assert!(octave_ups.iter().all(|octave_up| octave_up.read() == 0.0));
+
+        params.octave_up_0.set_value(0.25);
+        params.octave_up_3.set_value(1.0);
+        assert_eq!(params.octave_up_0.read(), 0.25);
+        assert_eq!(params.octave_up_3.read(), 1.0);
+    }
+
+    #[test]
     fn host_route_amounts_change_audio_with_signed_and_summed_routes() {
         let unrouted = render_routes(0.0, 0.0);
         let positive = render_routes(0.5, 0.0);
@@ -208,6 +225,8 @@ mod tests {
                 params.route_0_to_1.set_value(1.0);
                 params.route_1_to_0.set_value(-0.5);
                 params.route_0_to_0.set_value(0.25);
+                params.octave_up_0.set_value(0.25);
+                params.octave_up_1.set_value(0.75);
             }
             let mut runner = BlockRunner::<OrbitFm>::new(&params).sample_rate(48_000.0);
             let mut output = Vec::new();
@@ -278,7 +297,9 @@ mod tests {
                     builder = builder
                         .set_param(P::Route0To1, normalize(1.0, -1.0, 1.0))
                         .set_param(P::Route1To0, normalize(-0.5, -1.0, 1.0))
-                        .set_param(P::Route0To0, normalize(0.25, -1.0, 1.0));
+                        .set_param(P::Route0To0, normalize(0.25, -1.0, 1.0))
+                        .set_param(P::OctaveUp0, 0.5)
+                        .set_param(P::OctaveUp1, 1.0);
                 }
                 builder
                     .script(|script| {
@@ -334,10 +355,10 @@ mod tests {
             .run()
             .output
             .remove(0);
-        let base_frequency = 440.0 * 2.0_f32.powf((127.0 - 69.0) / 12.0);
+        let base_frequency = 440.0 * 2.0_f32.powf((123.0 - 69.0) / 12.0);
         let output_gain =
             capped_audio[1] / (std::f32::consts::TAU * base_frequency / 48_000.0).sin();
-        let frequency_cap = 440.0 * 2.0_f32.powf((135.0 - 69.0) / 12.0);
+        let frequency_cap = 440.0 * 2.0_f32.powf((123.0 - 69.0) / 12.0);
         let capped_sample = output_gain
             * (std::f32::consts::TAU * (2.0 * base_frequency + frequency_cap) / 48_000.0).sin();
         assert!(
@@ -359,7 +380,7 @@ mod tests {
             .run()
             .output
             .remove(0);
-        let limited_phase = std::f32::consts::TAU * 0.49;
+        let limited_phase = std::f32::consts::TAU * 0.245;
         let expected_second_to_first_ratio = 2.0 * limited_phase.cos();
         assert!(
             (limited_audio[2] / limited_audio[1] - expected_second_to_first_ratio).abs() < 1e-4
@@ -503,6 +524,8 @@ mod tests {
                 .set_param(P::Route0To0, normalize(0.5, -1.0, 1.0))
                 .set_param(P::Route0To1, normalize(1.0, -1.0, 1.0))
                 .set_param(P::Route1To0, normalize(-0.5, -1.0, 1.0))
+                .set_param(P::OctaveUp0, 0.5)
+                .set_param(P::OctaveUp1, 1.0)
                 .duration(Duration::from_millis(40))
                 .script(|script| {
                     for note in 48..64 {
@@ -603,6 +626,58 @@ mod tests {
     }
 
     #[test]
+    fn octave_up_changes_at_block_boundary_without_resetting_phase() {
+        let configure = |params: &OrbitFmParams| {
+            params.master_volume.set_value(1.0);
+            params.env0_attack.set_value(0.0);
+            params.env0_decay.set_value(0.0);
+            params.env0_sustain.set_value(1.0);
+            params.env0_op0.set_value(1.0);
+        };
+        let params = OrbitFmParams::default();
+        let lower_params = OrbitFmParams::default();
+        configure(&params);
+        configure(&lower_params);
+        let mut runner = BlockRunner::<OrbitFm>::new(&params).sample_rate(48_000.0);
+        let mut lower_runner = BlockRunner::<OrbitFm>::new(&lower_params).sample_rate(48_000.0);
+        let mut note = EventList::with_capacity(2);
+        note.push(Event::new(
+            0,
+            EventBody::NoteOn {
+                group: 0,
+                channel: 0,
+                note: 69,
+                velocity: 127,
+            },
+        ));
+        note.push(Event::new(
+            1,
+            EventBody::NoteOn {
+                group: 0,
+                channel: 0,
+                note: 72,
+                velocity: 127,
+            },
+        ));
+        let first = runner.run(&params, &[&[0.0; 3]], &note);
+        let lower_first = lower_runner.run(&lower_params, &[&[0.0; 3]], &note);
+        assert_eq!(first.audio[0][0], 0.0);
+        assert_eq!(first.audio[0], lower_first.audio[0]);
+
+        params.octave_up_0.set_value(1.0);
+        let second = runner.run(&params, &[&[0.0; 4]], &EventList::with_capacity(0));
+        let lower_second =
+            lower_runner.run(&lower_params, &[&[0.0; 4]], &EventList::with_capacity(0));
+        assert!(
+            second.audio[0]
+                .iter()
+                .zip(&lower_second.audio[0])
+                .any(|(upper, lower)| (upper - lower).abs() > 0.01)
+        );
+        assert!(second.audio[0].iter().all(|sample| sample.is_finite()));
+    }
+
+    #[test]
     fn combined_amplitude_path_is_scaled_once_by_master_volume() {
         fn render(master_volume: f64) -> Vec<f32> {
             let params = OrbitFmParams::default();
@@ -649,6 +724,8 @@ mod tests {
         source.params().route_3_to_2.set_value(0.625);
         source.params().modulator_amplitude_0.set_value(-64.0);
         source.params().modulator_amplitude_3.set_value(63.0);
+        source.params().octave_up_0.set_value(0.25);
+        source.params().octave_up_3.set_value(1.0);
         let state = truce::core::state::snapshot_plugin(&source);
 
         let mut restored = Plugin::create();
@@ -658,5 +735,7 @@ mod tests {
         assert_eq!(restored.params().route_3_to_2.read(), 0.625);
         assert_eq!(restored.params().modulator_amplitude_0.read(), -64.0);
         assert_eq!(restored.params().modulator_amplitude_3.read(), 63.0);
+        assert_eq!(restored.params().octave_up_0.read(), 0.25);
+        assert_eq!(restored.params().octave_up_3.read(), 1.0);
     }
 }

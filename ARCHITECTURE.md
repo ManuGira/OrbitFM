@@ -5,8 +5,9 @@
 - `plugin/` owns the Truce plugin implementation and its host-visible
   parameters.
 - `engine/` owns per-instance, audio-thread synth state and MIDI note handling.
-- `dsp/` contains independent DSP primitives. The first is a sample-rate-aware
-  sine oscillator.
+- `dsp/` contains independent DSP primitives, including a sample-rate-aware
+  double-output sine oscillator. Each operator and voice stores one phase;
+  its lower and upper outputs use that phase and twice that phase respectively.
 - `gui/` owns the egui editor. It accesses host parameters through Truce's
   editor context and does not access engine or oscillator state.
 - `src/lib.rs` connects the modules to Truce's plugin export and validation
@@ -15,7 +16,9 @@
 Truce owns host automation synchronization and automatically serializes the
 parameter struct as plugin state. The oscillator, active note, and phase are
 runtime DSP state; they are reset when Truce resets the audio configuration.
-The audio callback uses pre-existing state and host-provided buffers only.
+The per-operator `octave_up` host control is applied at block boundaries and
+does not reset phase or routing history. The audio callback uses pre-existing
+state and host-provided buffers only.
 
 ## Planned synthesis systems
 

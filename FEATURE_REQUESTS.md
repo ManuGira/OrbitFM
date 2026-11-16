@@ -36,10 +36,11 @@ arbitrary routing cycles with a one-sample delay. The matrix is indexed
   or calculating `result_pitch` produces a non-finite value. No global
   `result_pitch` bound is specified.
 - Preserve the summed semitone value in `result_pitch`. For frequency
-  conversion only, use `frequency_pitch = min(result_pitch, 135)`, then
-  calculate `440 * 2^((frequency_pitch - 69) / 12)`. Pitch 135 is about
-  20 kHz. The oscillator also limits frequency to 0..=0.49 times the sample
-  rate; very low finite pitches may underflow to 0 Hz.
+  conversion only, use `frequency_pitch = min(result_pitch, 123)`, then
+  calculate `440 * 2^((frequency_pitch - 69) / 12)`. Limit the shared lower
+  frequency to 0..=0.245 times the sample rate; the octave-up output is twice
+  that frequency and remains at or below 0.49 times the sample rate. Very low
+  finite pitches may underflow to 0 Hz.
 - With the four envelope/LFO assignment weights in -1..=1 and their source
   outputs in 0..=1, the shaping sum is in -4..=4. `base_signal` can therefore
   exceed unit magnitude; with `modulator_amplitude` in -64..=63,
@@ -57,9 +58,10 @@ In the core of the vst, Operator frequencies are defined in Hz. But for the user
 
 #### Operator Effective Frequency
 - Preserve the semitone sum as `result_pitch`. For frequency conversion use
-  `frequency_pitch = min(result_pitch, 135)` and
+  `frequency_pitch = min(result_pitch, 123)` and
   `freq = 440 * 2^((frequency_pitch - 69) / 12)`. The oscillator additionally
-  limits frequency to 0..=0.49 times the sample rate. The effective frequency
+  limits the shared lower frequency to 0..=0.245 times the sample rate; the
+  upper output is exactly twice that lower frequency. The effective frequency
   is therefore calculated as follows:
  - `result_pitch=base_pitch+sum(previous_sample(other.modulator_signal) * routing_amount)`
    - `base_pitch=ref_pitch+tune_pitch`
@@ -163,10 +165,11 @@ modulator signal may exceed that example range.
 Each destination sums its incoming `previous_sample(modulator_signal) *
 routing_amount` contributions. Route amounts are finite values in -1..=1;
 negative values invert a route's polarity. Keep the sum in semitones when
-calculating `result_pitch`. For frequency conversion, use
-`min(result_pitch, 135)` as the pitch input, then apply the specified pitch to
-frequency formula and the oscillator's 0..=0.49 times sample-rate frequency
-limit.
+calculating `result_pitch`. For frequency conversion, use `min(result_pitch, 123)` as the pitch input,
+then apply the specified pitch-to-frequency formula. Limit the shared lower
+frequency to 0..=0.245 times the sample rate; the upper output is exactly twice
+the lower frequency and is consequently limited to 0..=0.49 times the sample
+rate.
 
 The `this.carrier_signal` is used to produce the final output signal. The `this.carrier_amplitude` is a float in range 0 to 1.
 
@@ -175,14 +178,34 @@ Each operators can contribute to the vst output. Each operators must have a volu
 
 `final_signal = sum(operator.carrier_signal for each operator)`
 
-### Double Oscillators
+### Double oscillators
 
-One of the particularity of this synthesizer is the use of double oscillators for each operator. This double oscillators generate 2 waveforms, similar in the shape, but with 1 octave difference between them. It receives an `octave_up` parameter in range 0-1 to fade between the lower and higher octave waveforms.
+Each operator generates lower and upper sine outputs from one shared phase:
+the lower output is `sin(phase)` and the upper output is `sin(2 * phase)`.
+There is one phase accumulator per operator and voice; both outputs advance
+from it even when the blend selects only one endpoint. Blend changes and
+pitch modulation change neither phase nor routing history.
+
+Each operator has a linear host parameter `octave_up` in 0..=1, default 0.
+Before envelope/LFO shaping, calculate
+`raw_signal = (1 - octave_up) * lower + octave_up * upper`. Endpoints select
+their respective sine output and intermediate values are a linear crossfade.
+The same blended raw signal feeds both carrier and modulator paths.
+
+Preserve the uncapped `result_pitch`. Convert using
+`frequency_pitch = min(result_pitch, 123)` and
+`frequency_hz = 440 * 2^((frequency_pitch - 69) / 12)`, then limit the shared
+lower frequency to 0..=0.245 times the sample rate. The upper output remains
+exactly twice the lower frequency and cannot exceed 0.49 times the sample
+rate. This lower limit intentionally changes high-pitch behavior even when
+`octave_up` is zero.
 
 ### Future improvements
 
-- Evaluate smoothing changes to the `octave_up` control.
-- Investigate anti-aliasing for the oscillator outputs.
+- Evaluate smoothing changes to the `octave_up` control; the current control
+  is unsmoothed.
+- Investigate anti-aliasing; the 0.245-times-sample-rate lower-frequency cap
+  is an initial safeguard, not a complete anti-aliasing system.
 - Consider a visual cue when pitch is clamped, such as a small LED that lights
   briefly. Define its trigger and timing before implementation.
 

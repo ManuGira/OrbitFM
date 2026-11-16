@@ -112,6 +112,15 @@ fn modulator_amplitudes(params: &OrbitFmParams) -> [f32; OPERATOR_COUNT] {
     ]
 }
 
+fn octave_ups(params: &OrbitFmParams) -> [f32; OPERATOR_COUNT] {
+    [
+        params.octave_up_0.read(),
+        params.octave_up_1.read(),
+        params.octave_up_2.read(),
+        params.octave_up_3.read(),
+    ]
+}
+
 impl PluginLogic for OrbitFm {
     type Params = OrbitFmParams;
     type DspState = SynthEngine;
@@ -135,6 +144,7 @@ impl PluginLogic for OrbitFm {
         let _ = state.set_lfo_config(lfo_config(params));
         let _ = state.set_routing_matrix(routing_matrix(params));
         let _ = state.set_modulator_amplitudes(modulator_amplitudes(params));
+        let _ = state.set_octave_ups(octave_ups(params));
 
         for sample_index in 0..num_samples {
             while let Some(event) = events.get(next_event) {

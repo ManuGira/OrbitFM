@@ -395,4 +395,33 @@ pub struct OrbitFmParams {
         default = 0.0
     )]
     pub route_3_to_3: FloatParam,
+
+    #[param(
+        name = "Operator 0 Octave Up",
+        short_name = "Op0 Oct",
+        range = "linear(0, 1)",
+        default = 0.0
+    )]
+    pub octave_up_0: FloatParam,
+    #[param(
+        name = "Operator 1 Octave Up",
+        short_name = "Op1 Oct",
+        range = "linear(0, 1)",
+        default = 0.0
+    )]
+    pub octave_up_1: FloatParam,
+    #[param(
+        name = "Operator 2 Octave Up",
+        short_name = "Op2 Oct",
+        range = "linear(0, 1)",
+        default = 0.0
+    )]
+    pub octave_up_2: FloatParam,
+    #[param(
+        name = "Operator 3 Octave Up",
+        short_name = "Op3 Oct",
+        range = "linear(0, 1)",
+        default = 0.0
+    )]
+    pub octave_up_3: FloatParam,
 }

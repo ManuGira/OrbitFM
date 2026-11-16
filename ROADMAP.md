@@ -37,6 +37,11 @@ The 16 operator-to-operator route amounts and four modulator amplitudes are
 host parameters. They are read at audio block boundaries and remain separate
 from each voice's derived `modulator_signal` and `result_pitch`. The current
 editor does not expose routing controls; that editor work is Increment 5.
+Each operator also has a host `octave_up` parameter, defaulting to zero. Its
+two sine outputs share one per-voice phase; the upper output uses twice that
+phase. The shared lower frequency is capped at 0.245 times the sample rate,
+so the upper output stays at or below 0.49 times the sample rate. This
+intentionally changes high-pitch behavior even at the lower-output endpoint.
 
 ## Signal-flow model
 
@@ -46,11 +51,15 @@ flowchart LR
     basePitch --> resultPitch["result_pitch = base_pitch + incoming pitch modulation"]
     history["Previous-sample modulator signals"] --> matrix["Operator routing matrix (-1..1)"]
     matrix --> resultPitch
-    resultPitch --> conversionPitch["frequency_pitch = min(result_pitch, 135)"]
+    resultPitch --> conversionPitch["frequency_pitch = min(result_pitch, 123)"]
     conversionPitch --> hz["freq = 440 * 2^((frequency_pitch - 69) / 12)"]
-    hz --> oscillator["One sine oscillator per operator"]
-    oscillator --> raw["raw_signal"]
-    raw --> amplitude["base_signal = raw_signal * amplitude"]
+    hz --> oscillator["One phase per operator and voice"]
+    oscillator --> lower["lower = sin(phase)"]
+    oscillator --> upper["upper = sin(2 * phase)"]
+    lower --> blend["raw_signal = (1 - octave_up) * lower + octave_up * upper"]
+    upper --> blend
+    octaveUp["octave_up host parameter (0..1, default 0)"] --> blend
+    blend --> amplitude["base_signal = raw_signal * amplitude"]
     env["Assigned envelope levels (sum; none = zero)"] --> amplitude
     lfo["Assigned LFO outputs (sum; none = zero)"] --> amplitude
     amplitude --> mod["modulator_signal = base_signal * modulator_amplitude"]
@@ -66,9 +75,12 @@ operator's previous-sample `modulator_signal`. This gives every route the same
 one-sample delay and allows arbitrary cycles without recursive or
 order-dependent operator evaluation.
 
-The diagram reflects the implemented single-oscillator signal path.
-Double oscillators, octave blending, and their editor controls are later
-Increment 4 work, not part of the current routing implementation.
+The lower oscillator frequency is limited to 0..=0.245 times sample rate;
+the shared-phase upper output is exactly twice that frequency and limited to
+0..=0.49 times sample rate. The pitch-conversion cap is 123 semitones.
+Blend changes and pitch modulation update frequency or mix only; neither
+restarts phase nor clears the one-sample routing history. Operator editor
+controls remain Increment 5 work.
 
 ## Delivery increments
 
@@ -87,10 +99,11 @@ accepted for now; it is not an Increment 1 deliverable.
   voice stealing work without allocation in the audio callback.
 - Each operator can reference the MIDI note, constant pitch 60, or another
   operator's `base_pitch`; tuning is expressed in semitones.
-- `frequency_pitch = min(result_pitch, 135)` is converted with
+- `frequency_pitch = min(result_pitch, 123)` is converted with
   `freq = 440 * 2^((frequency_pitch - 69) / 12)`; pitch 69 produces 440 Hz and
   a 12-semitone change below the upper cap doubles or halves frequency. The
-  oscillator then limits frequency to 0..=0.49 times the sample rate.
+  lower oscillator frequency is limited to 0..=0.245 times sample rate; its
+  upper output is twice that and limited to 0..=0.49 times sample rate.
 - Reference dependencies have deterministic behavior; cyclic reference
   assignments are rejected rather than evaluated recursively.
 - Sample-rate changes, reset, and mono/stereo output are covered by tests.
@@ -295,10 +308,10 @@ envelope/LFO amplitude assignments.
   calculating `result_pitch` produces a non-finite value. There is no global
   `result_pitch` bound.
 - Preserve the semitone sum in `result_pitch`. Before frequency conversion,
-  use `frequency_pitch = min(result_pitch, 135)`, then apply
-  `freq = 440 * 2^((frequency_pitch - 69) / 12)`. Pitch 135 is about 20 kHz;
-  the oscillator additionally limits frequency to 0..=0.49 times the sample
-  rate. Very low finite pitches may underflow to 0 Hz.
+  use `frequency_pitch = min(result_pitch, 123)`, then apply
+  `freq = 440 * 2^((frequency_pitch - 69) / 12)`. Limit the lower frequency to
+  0..=0.245 times sample rate; its upper octave output is limited to 0..=0.49
+  times sample rate. Very low finite pitches may underflow to 0 Hz.
 - With four envelope/LFO assignments, each in -1..=1, and source outputs in
   0..=1, the shaping sum is in -4..=4. Thus `base_signal` can exceed unit
   magnitude, and `modulator_signal` can reach -256..=256 semitones at the
@@ -327,7 +340,7 @@ Representative acceptance examples:
   modulated `result_pitch`.
 - An invalid matrix update reports an error, retains the last valid matrix,
   and does not silence otherwise valid audio. Extreme finite pitch conversion
-  follows the 135-semitone and oscillator-frequency limits above.
+  follows the 123-semitone and shared oscillator-frequency limits above.
 
 #### Increment 3.3 plugin integration evidence
 
@@ -339,8 +352,8 @@ Representative acceptance examples:
   positive, negative, and summed-route audio; change controls on active voices;
   and verify retained one-sample history through variable-sized blocks.
 - [x] Plugin tests exercise self-feedback and a two-operator cycle, nonzero
-  MIDI event offsets, overlapping voices, mono/stereo output, the 135-semitone
-  conversion cap, and the oscillator's 0.49×sample-rate limit.
+  MIDI event offsets, overlapping voices, mono/stereo output, the 123-semitone
+  conversion cap, and the 0.245× lower-frequency limit.
 - [x] Host-state tests restore non-default route and modulator-amplitude values.
   The routed 16-voice workload with stealing is covered by Truce's
   `assert_realtime_clean` when `rt-paranoid` is enabled.
@@ -350,16 +363,31 @@ Representative acceptance examples:
 
 ### 4. Double oscillators
 
-Give each operator two related oscillator outputs separated by one octave and
-provide an `octave_up` control to blend between them.
+Give every operator two sine outputs driven by one shared phase accumulator,
+and provide a per-operator `octave_up` host control to blend them.
+
+**Status: Complete.**
 
 **Acceptance criteria**
 
-- `octave_up` is in the range 0..1; its endpoints select the lower and upper
-  octave respectively, with a continuous blend between them.
-- Pitch modulation, phase behavior, and sample-rate changes behave
-  consistently for both oscillator outputs.
-- Frequency and blend behavior have independent DSP tests.
+- [x] Each operator and voice stores and advances only the lower oscillator's
+  phase. The upper sine uses twice that phase, regardless of the blend
+  endpoint. Blend and pitch changes do not reset phase; note-on, stealing,
+  engine reset, and sample-rate reset keep their established lifecycle.
+- [x] Preserve uncapped `result_pitch`; use
+  `frequency_pitch = min(result_pitch, 123)` for conversion and limit the
+  shared lower frequency to 0..=0.245 times sample rate. The upper output is
+  exactly twice the lower frequency and at most 0.49 times sample rate.
+- [x] Add one finite, bounded, linear host `octave_up` parameter per operator,
+  in 0..=1 with default 0. Blend before envelope/LFO shaping and use that raw
+  signal for both carrier and modulator paths.
+- [x] Apply valid host changes at block boundaries without smoothing or
+  resetting phase/history. Reject invalid engine updates atomically.
+- [x] DSP and engine/plugin tests cover frequency, shared phase, blending,
+  modulation continuity, limits, per-voice/operator state, routing delay,
+  control updates, reset/stealing, variable blocks, and host state.
+- [x] Update the signal-flow and feature/architecture documentation. The
+  unsmoothed control, anti-aliasing work, and clamp indicator remain deferred.
 
 ### 5. Operator and modulation editor
 
