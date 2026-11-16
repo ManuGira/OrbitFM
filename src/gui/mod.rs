@@ -5,6 +5,7 @@ use truce_egui::EguiEditor;
 use truce_egui::widgets::param_knob;
 
 use crate::plugin::{OrbitFmParams, OrbitFmParamsParamId as P};
+use crate::{dsp::operator_pitch::PitchConfigError, plugin::operator_pitch_config};
 
 mod widgets;
 
@@ -64,6 +65,27 @@ fn assignment_matrix(ui: &mut egui::Ui, state: &Ctx) {
     });
 }
 
+fn pitch_config_error_message(error: PitchConfigError) -> String {
+    match error {
+        PitchConfigError::OperatorOutOfRange { operator } => {
+            format!("Pitch reference targets unknown Operator {operator}.")
+        }
+        PitchConfigError::SelfReference { operator } => {
+            format!("Operator {operator} cannot reference itself.")
+        }
+        PitchConfigError::CyclicReference { operator } => {
+            format!("Pitch references form a cycle involving Operator {operator}.")
+        }
+        PitchConfigError::NonFiniteTune { operator } => {
+            format!("Operator {operator} tuning must be finite.")
+        }
+        PitchConfigError::NonFiniteMidiPitch => "The incoming MIDI pitch is not finite.".into(),
+        PitchConfigError::NonFiniteBasePitch { operator } => {
+            format!("Operator {operator} base pitch is not finite.")
+        }
+    }
+}
+
 pub fn editor(params: Arc<OrbitFmParams>) -> Box<dyn Editor> {
     EguiEditor::new(params, (520, 400), |ui: &mut egui::Ui, state| {
         egui::ScrollArea::vertical().show(ui, |ui| {
@@ -71,6 +93,54 @@ pub fn editor(params: Arc<OrbitFmParams>) -> Box<dyn Editor> {
                 ui.heading("OrbitFM");
                 param_knob(ui, state, P::MasterVolume, "Master");
             });
+            ui.separator();
+            ui.heading("Operator Controls");
+            ui.horizontal_wrapped(|ui| {
+                for (operator, ids) in [
+                    [
+                        P::PitchReference0,
+                        P::TunePitch0,
+                        P::CarrierAmplitude0,
+                        P::ModulatorAmplitude0,
+                        P::OctaveUp0,
+                    ],
+                    [
+                        P::PitchReference1,
+                        P::TunePitch1,
+                        P::CarrierAmplitude1,
+                        P::ModulatorAmplitude1,
+                        P::OctaveUp1,
+                    ],
+                    [
+                        P::PitchReference2,
+                        P::TunePitch2,
+                        P::CarrierAmplitude2,
+                        P::ModulatorAmplitude2,
+                        P::OctaveUp2,
+                    ],
+                    [
+                        P::PitchReference3,
+                        P::TunePitch3,
+                        P::CarrierAmplitude3,
+                        P::ModulatorAmplitude3,
+                        P::OctaveUp3,
+                    ],
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    widgets::operator_panel(ui, state, operator, ids);
+                }
+            });
+            if let Err(error) = operator_pitch_config(state.params().as_ref()).validate() {
+                ui.colored_label(
+                    ui.visuals().error_fg_color,
+                    format!(
+                        "Invalid pitch configuration: {} The last valid pitch settings remain active.",
+                        pitch_config_error_message(error)
+                    ),
+                );
+            }
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 envelope_group(

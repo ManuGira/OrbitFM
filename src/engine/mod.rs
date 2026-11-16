@@ -364,6 +364,10 @@ impl SynthEngine {
         &mut self,
         pitch_config: OperatorPitchConfig,
     ) -> Result<(), PitchConfigError> {
+        if pitch_config == self.pitch_config {
+            return Ok(());
+        }
+
         pitch_config.validate()?;
         for midi_pitch in u8::MIN..=u8::MAX {
             pitch_config.resolve(f32::from(midi_pitch))?;
@@ -409,8 +413,8 @@ pub enum OctaveUpError {
 mod tests {
     use super::{
         AudioConfig, CarrierAmplitudeError, EnvelopeConfig, EventBody, LfoConfig,
-        ModulatorAmplitudeError, Note, OctaveUpError, OperatorPitchConfig, OperatorRoutingError,
-        OperatorRoutingMatrix, PitchConfigError, SynthEngine, VOICE_CAPACITY,
+        ModulatorAmplitudeError, Note, OPERATOR_COUNT, OctaveUpError, OperatorPitchConfig,
+        OperatorRoutingError, OperatorRoutingMatrix, PitchConfigError, SynthEngine, VOICE_CAPACITY,
     };
     use crate::dsp::envelope::EnvParam;
     use crate::dsp::lfo::{LfoParam, LfoParamError, LfoState};
@@ -642,6 +646,16 @@ mod tests {
         assert_eq!(engine.pitch_config, previous_config);
         assert_eq!(engine.voices[0].operator_pitches, previous_pitch);
 
+        let mut cyclic_config = previous_config;
+        cyclic_config.operators[0].reference = PitchReference::Operator(1);
+        cyclic_config.operators[1].reference = PitchReference::Operator(0);
+        assert_eq!(
+            engine.set_pitch_config(cyclic_config),
+            Err(PitchConfigError::CyclicReference { operator: 0 })
+        );
+        assert_eq!(engine.pitch_config, previous_config);
+        assert_eq!(engine.voices[0].operator_pitches, previous_pitch);
+
         let mut overflow = OperatorPitchConfig::default();
         overflow.operators[0].tune_pitch = f32::MAX;
         overflow.operators[1].reference = PitchReference::Operator(0);
@@ -675,6 +689,33 @@ mod tests {
         for _ in 0..256 {
             assert!(engine.next_sample().is_finite());
         }
+    }
+
+    #[test]
+    fn pitch_and_carrier_updates_preserve_active_voice_phase_and_routing_history() {
+        let mut engine = audible_engine(0.005);
+        engine.handle_event(&note_on(0, 0, 69, 127));
+        engine.next_sample();
+        engine.voices[0].previous_modulator_signals = [1.0, -2.0, 3.0, -4.0];
+        let phases: [f32; OPERATOR_COUNT] =
+            std::array::from_fn(|index| engine.voices[0].oscillators[index].phase());
+        let history = engine.voices[0].previous_modulator_signals;
+
+        let mut config = OperatorPitchConfig::default();
+        config.operators[0].reference = PitchReference::Constant60;
+        config.operators[0].tune_pitch = 4.0;
+        engine.set_pitch_config(config).unwrap();
+        engine
+            .set_carrier_amplitudes([0.75, 0.5, 0.25, 1.0])
+            .unwrap();
+
+        assert_eq!(engine.voices[0].operator_pitches[0].base_pitch, 64.0);
+        assert_eq!(
+            std::array::from_fn(|index| engine.voices[0].oscillators[index].phase()),
+            phases
+        );
+        assert_eq!(engine.voices[0].previous_modulator_signals, history);
+        assert_eq!(engine.carrier_amplitudes, [0.75, 0.5, 0.25, 1.0]);
     }
 
     #[test]

@@ -1,10 +1,53 @@
 use truce::prelude::*;
+use truce_egui::widgets::param_knob;
 
-use crate::plugin::{OrbitFmParams, OrbitFmParamsParamId as P};
+use crate::plugin::{OperatorPitchReference, OrbitFmParams, OrbitFmParamsParamId as P};
 
 type Ctx = PluginContext<OrbitFmParams>;
 
 const KNOB_SIZE: egui::Vec2 = egui::vec2(38.0, 56.0);
+
+fn pitch_reference_dropdown(ui: &mut egui::Ui, state: &Ctx, operator: usize, id: P) {
+    const NORMALIZED_VALUES: [f64; 6] = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0];
+    let id: u32 = id.into();
+    let value = state.get_param(id);
+    egui::ComboBox::from_id_salt(("orbit-fm:pitch-reference", id))
+        .selected_text(state.format_param(id))
+        .width(156.0)
+        .show_ui(ui, |ui| {
+            for (index, (normalized, label)) in NORMALIZED_VALUES
+                .into_iter()
+                .zip(OperatorPitchReference::variant_names())
+                .enumerate()
+            {
+                let selected = (f64::from(value) - normalized).abs() < 1e-4;
+                let is_self_reference = index == operator + 2;
+                ui.add_enabled_ui(!is_self_reference, |ui| {
+                    if ui.selectable_label(selected, *label).clicked() {
+                        state.automate(id, normalized);
+                    }
+                });
+            }
+        });
+    ui.label(egui::RichText::new("Reference").small());
+}
+
+pub(super) fn operator_panel(ui: &mut egui::Ui, state: &Ctx, operator: usize, ids: [P; 5]) {
+    let [reference, tune, carrier, modulator, octave] = ids;
+    ui.group(|ui| {
+        ui.vertical(|ui| {
+            ui.label(egui::RichText::new(format!("Operator {operator}")).heading());
+            pitch_reference_dropdown(ui, state, operator, reference);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                param_knob(ui, state, tune, "Tune");
+                param_knob(ui, state, carrier, "Carrier");
+                param_knob(ui, state, modulator, "Mod");
+                param_knob(ui, state, octave, "Octave");
+            });
+        });
+    });
+}
 
 pub(super) fn knob(ui: &mut egui::Ui, state: &Ctx, id: P) {
     let id: u32 = id.into();

@@ -35,13 +35,17 @@ Released voices retire only after all assigned envelope tails have finished.
 
 The 16 operator-to-operator route amounts and four modulator amplitudes are
 host parameters. They are read at audio block boundaries and remain separate
-from each voice's derived `modulator_signal` and `result_pitch`. The current
-editor does not expose routing controls; that editor work is Increment 5.
+from each voice's derived `modulator_signal` and `result_pitch`. The editor now
+has four per-operator panels for pitch reference, tuning, carrier amplitude,
+modulator amplitude, and octave blend. The routing matrix remains for
+Increment 5.2.
 Each operator also has a host `octave_up` parameter, defaulting to zero. Its
 two sine outputs share one per-voice phase; the upper output uses twice that
 phase. The shared lower frequency is capped at 0.245 times the sample rate,
 so the upper output stays at or below 0.49 times the sample rate. This
 intentionally changes high-pitch behavior even at the lower-output endpoint.
+The host tuning controls use the agreed -64..=63 semitone range; the engine's
+pitch configuration continues to accept any finite tuning value.
 
 ## Signal-flow model
 
@@ -420,12 +424,37 @@ and provide a per-operator `octave_up` host control to blend them.
 - [x] Update the signal-flow and feature/architecture documentation. The
   unsmoothed control, anti-aliasing work, and clamp indicator remain deferred.
 
-### 5. Operator and modulation editor
+### 5.1 Per-operator controls
 
-Extend the editor with clear controls for operators, pitch references, tuning,
-carrier and modulator amplitudes, envelope/LFO assignments, and routing.
-Keep GUI state access behind explicit parameter/control interfaces; do not
-expose mutable DSP state to the editor.
+Add component-based controls for the four operators while keeping host
+parameters as the editor's only control interface.
+
+**Status: Complete.**
+
+**Acceptance criteria**
+
+- [x] Each operator panel exposes its pitch reference (MIDI note, constant 60,
+  or another operator's base pitch), semitone tuning, carrier amplitude,
+  modulator amplitude, and octave blend.
+- [x] Reference and tuning controls and carrier amplitudes are host parameters;
+  existing modulator-amplitude and octave-blend parameters are reused.
+  Defaults preserve the existing sound, and new parameter values round-trip
+  through the available host-state facilities.
+- [x] The host tuning controls use the agreed -64..=63 semitone range. The
+  engine-side tune contract remains any finite semitone value, without a fixed
+  numeric bound.
+- [x] Valid reference, tuning, and carrier changes apply to active voices at
+  the next block boundary without resetting phase or routing history. Invalid
+  or cyclic reference configurations retain the last valid engine setting and
+  display editor feedback.
+- [x] The resizable editor keeps all four operator panels accessible, and the
+  controls follow host parameter changes and restored values.
+
+### 5.2 Routing and assignment editor
+
+Extend the editor with controls for envelope/LFO assignments and operator
+routing. Keep GUI state access behind explicit parameter/control interfaces;
+do not expose mutable DSP state to the editor.
 
 **Acceptance criteria**
 

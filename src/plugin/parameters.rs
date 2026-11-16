@@ -1,4 +1,20 @@
-use truce::prelude::{FloatParam, Params};
+use truce::prelude::{EnumParam, FloatParam, ParamEnum, Params};
+
+#[derive(Debug, ParamEnum)]
+pub enum OperatorPitchReference {
+    #[name = "MIDI note"]
+    MidiNote,
+    #[name = "Constant 60"]
+    Constant60,
+    #[name = "Operator 0"]
+    Operator0,
+    #[name = "Operator 1"]
+    Operator1,
+    #[name = "Operator 2"]
+    Operator2,
+    #[name = "Operator 3"]
+    Operator3,
+}
 
 #[derive(Params)]
 pub struct OrbitFmParams {
@@ -424,4 +440,91 @@ pub struct OrbitFmParams {
         default = 0.0
     )]
     pub octave_up_3: FloatParam,
+
+    #[param(
+        name = "Operator 0 Pitch Reference",
+        short_name = "Op0 Ref",
+        default = 0
+    )]
+    pub pitch_reference_0: EnumParam<OperatorPitchReference>,
+    #[param(
+        name = "Operator 1 Pitch Reference",
+        short_name = "Op1 Ref",
+        default = 0
+    )]
+    pub pitch_reference_1: EnumParam<OperatorPitchReference>,
+    #[param(
+        name = "Operator 2 Pitch Reference",
+        short_name = "Op2 Ref",
+        default = 0
+    )]
+    pub pitch_reference_2: EnumParam<OperatorPitchReference>,
+    #[param(
+        name = "Operator 3 Pitch Reference",
+        short_name = "Op3 Ref",
+        default = 0
+    )]
+    pub pitch_reference_3: EnumParam<OperatorPitchReference>,
+
+    #[param(
+        name = "Operator 0 Tuning",
+        short_name = "Op0 Tune",
+        range = "linear(-64, 63)",
+        default = 0.0,
+        unit = "st"
+    )]
+    pub tune_pitch_0: FloatParam,
+    #[param(
+        name = "Operator 1 Tuning",
+        short_name = "Op1 Tune",
+        range = "linear(-64, 63)",
+        default = 0.0,
+        unit = "st"
+    )]
+    pub tune_pitch_1: FloatParam,
+    #[param(
+        name = "Operator 2 Tuning",
+        short_name = "Op2 Tune",
+        range = "linear(-64, 63)",
+        default = 0.0,
+        unit = "st"
+    )]
+    pub tune_pitch_2: FloatParam,
+    #[param(
+        name = "Operator 3 Tuning",
+        short_name = "Op3 Tune",
+        range = "linear(-64, 63)",
+        default = 0.0,
+        unit = "st"
+    )]
+    pub tune_pitch_3: FloatParam,
+
+    #[param(
+        name = "Operator 0 Carrier Amplitude",
+        short_name = "Op0 Carrier",
+        range = "linear(0, 1)",
+        default = 1.0
+    )]
+    pub carrier_amplitude_0: FloatParam,
+    #[param(
+        name = "Operator 1 Carrier Amplitude",
+        short_name = "Op1 Carrier",
+        range = "linear(0, 1)",
+        default = 0.0
+    )]
+    pub carrier_amplitude_1: FloatParam,
+    #[param(
+        name = "Operator 2 Carrier Amplitude",
+        short_name = "Op2 Carrier",
+        range = "linear(0, 1)",
+        default = 0.0
+    )]
+    pub carrier_amplitude_2: FloatParam,
+    #[param(
+        name = "Operator 3 Carrier Amplitude",
+        short_name = "Op3 Carrier",
+        range = "linear(0, 1)",
+        default = 0.0
+    )]
+    pub carrier_amplitude_3: FloatParam,
 }

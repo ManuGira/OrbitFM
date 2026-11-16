@@ -21,7 +21,9 @@ mod tests {
     use std::time::Duration;
 
     use super::Plugin;
-    use super::plugin::{OrbitFm, OrbitFmParams, OrbitFmParamsParamId as P};
+    use super::plugin::{
+        OperatorPitchReference, OrbitFm, OrbitFmParams, OrbitFmParamsParamId as P,
+    };
     use truce::params::FloatParamReadF32;
     use truce::prelude::PluginExport;
     use truce::prelude::{Event, EventBody, EventList};
@@ -137,6 +139,61 @@ mod tests {
     }
 
     #[test]
+    fn operator_control_parameters_have_expected_defaults_and_ranges() {
+        let params = OrbitFmParams::default();
+        assert_eq!(
+            [
+                params.pitch_reference_0.value(),
+                params.pitch_reference_1.value(),
+                params.pitch_reference_2.value(),
+                params.pitch_reference_3.value(),
+            ],
+            [OperatorPitchReference::MidiNote; 4]
+        );
+        assert_eq!(
+            [
+                params.tune_pitch_0.read(),
+                params.tune_pitch_1.read(),
+                params.tune_pitch_2.read(),
+                params.tune_pitch_3.read(),
+            ],
+            [0.0; 4]
+        );
+        assert_eq!(
+            [
+                params.carrier_amplitude_0.read(),
+                params.carrier_amplitude_1.read(),
+                params.carrier_amplitude_2.read(),
+                params.carrier_amplitude_3.read(),
+            ],
+            [1.0, 0.0, 0.0, 0.0]
+        );
+        for tune in [
+            &params.tune_pitch_0,
+            &params.tune_pitch_1,
+            &params.tune_pitch_2,
+            &params.tune_pitch_3,
+        ] {
+            assert_eq!(tune.info.range.min(), -64.0);
+            assert_eq!(tune.info.range.max(), 63.0);
+        }
+
+        params
+            .pitch_reference_0
+            .set_value(OperatorPitchReference::Operator3);
+        params.tune_pitch_0.set_value(-64.0);
+        params.tune_pitch_3.set_value(63.0);
+        params.carrier_amplitude_2.set_value(0.75);
+        assert_eq!(
+            params.pitch_reference_0.value(),
+            OperatorPitchReference::Operator3
+        );
+        assert_eq!(params.tune_pitch_0.read(), -64.0);
+        assert_eq!(params.tune_pitch_3.read(), 63.0);
+        assert_eq!(params.carrier_amplitude_2.read(), 0.75);
+    }
+
+    #[test]
     fn host_route_amounts_change_audio_with_signed_and_summed_routes() {
         let unrouted = render_routes(0.0, 0.0);
         let positive = render_routes(0.5, 0.0);
@@ -214,6 +271,45 @@ mod tests {
             changed_second.audio[0]
                 .iter()
                 .all(|sample| sample.is_finite())
+        );
+    }
+
+    #[test]
+    fn pitch_reference_tuning_and_carrier_host_changes_apply_at_block_boundaries() {
+        let baseline_params = routed_params();
+        let changed_params = routed_params();
+        let mut baseline = BlockRunner::<OrbitFm>::new(&baseline_params).sample_rate(48_000.0);
+        let mut changed = BlockRunner::<OrbitFm>::new(&changed_params).sample_rate(48_000.0);
+        let mut events = EventList::with_capacity(1);
+        events.push(Event::new(
+            0,
+            EventBody::NoteOn {
+                group: 0,
+                channel: 0,
+                note: 69,
+                velocity: 127,
+            },
+        ));
+        let first_input = [0.0; 8];
+        let baseline_first = baseline.run(&baseline_params, &[&first_input], &events);
+        let changed_first = changed.run(&changed_params, &[&first_input], &events);
+        assert_eq!(baseline_first.audio[0], changed_first.audio[0]);
+
+        changed_params
+            .pitch_reference_0
+            .set_value(OperatorPitchReference::Constant60);
+        changed_params.tune_pitch_0.set_value(12.0);
+        changed_params.carrier_amplitude_0.set_value(0.5);
+        let empty_events = EventList::with_capacity(0);
+        let next_input = [0.0; 32];
+        let baseline_next = baseline.run(&baseline_params, &[&next_input], &empty_events);
+        let changed_next = changed.run(&changed_params, &[&next_input], &empty_events);
+
+        assert!(
+            baseline_next.audio[0]
+                .iter()
+                .zip(&changed_next.audio[0])
+                .any(|(baseline, changed)| (baseline - changed).abs() > 0.01)
         );
     }
 
@@ -718,7 +814,7 @@ mod tests {
     }
 
     #[test]
-    fn routing_parameter_values_round_trip_through_host_state() {
+    fn operator_and_routing_parameters_round_trip_through_host_state() {
         let source = Plugin::create();
         source.params().route_0_to_1.set_value(-0.75);
         source.params().route_3_to_2.set_value(0.625);
@@ -726,6 +822,18 @@ mod tests {
         source.params().modulator_amplitude_3.set_value(63.0);
         source.params().octave_up_0.set_value(0.25);
         source.params().octave_up_3.set_value(1.0);
+        source
+            .params()
+            .pitch_reference_0
+            .set_value(OperatorPitchReference::Constant60);
+        source
+            .params()
+            .pitch_reference_3
+            .set_value(OperatorPitchReference::Operator1);
+        source.params().tune_pitch_0.set_value(-17.25);
+        source.params().tune_pitch_3.set_value(63.0);
+        source.params().carrier_amplitude_0.set_value(0.625);
+        source.params().carrier_amplitude_3.set_value(1.0);
         let state = truce::core::state::snapshot_plugin(&source);
 
         let mut restored = Plugin::create();
@@ -737,5 +845,17 @@ mod tests {
         assert_eq!(restored.params().modulator_amplitude_3.read(), 63.0);
         assert_eq!(restored.params().octave_up_0.read(), 0.25);
         assert_eq!(restored.params().octave_up_3.read(), 1.0);
+        assert_eq!(
+            restored.params().pitch_reference_0.value(),
+            OperatorPitchReference::Constant60
+        );
+        assert_eq!(
+            restored.params().pitch_reference_3.value(),
+            OperatorPitchReference::Operator1
+        );
+        assert_eq!(restored.params().tune_pitch_0.read(), -17.25);
+        assert_eq!(restored.params().tune_pitch_3.read(), 63.0);
+        assert_eq!(restored.params().carrier_amplitude_0.read(), 0.625);
+        assert_eq!(restored.params().carrier_amplitude_3.read(), 1.0);
     }
 }
