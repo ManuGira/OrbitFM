@@ -33,6 +33,11 @@ take effect at the block boundary. Each voice owns independent envelope and LFO
 state, with envelopes retriggering on note-on and LFO phase resetting on note-on.
 Released voices retire only after all assigned envelope tails have finished.
 
+The 16 operator-to-operator route amounts and four modulator amplitudes are
+host parameters. They are read at audio block boundaries and remain separate
+from each voice's derived `modulator_signal` and `result_pitch`. The current
+editor does not expose routing controls; that editor work is Increment 5.
+
 ## Signal-flow model
 
 ```mermaid
@@ -43,9 +48,8 @@ flowchart LR
     matrix --> resultPitch
     resultPitch --> conversionPitch["frequency_pitch = min(result_pitch, 135)"]
     conversionPitch --> hz["freq = 440 * 2^((frequency_pitch - 69) / 12)"]
-    hz --> oscillators["Two related oscillators, one octave apart"]
-    octave["octave_up (0..1)"] --> oscillators
-    oscillators --> raw["raw_signal"]
+    hz --> oscillator["One sine oscillator per operator"]
+    oscillator --> raw["raw_signal"]
     raw --> amplitude["base_signal = raw_signal * amplitude"]
     env["Assigned envelope levels (sum; none = zero)"] --> amplitude
     lfo["Assigned LFO outputs (sum; none = zero)"] --> amplitude
@@ -61,6 +65,10 @@ Every operator-to-operator route, including self-feedback, reads the source
 operator's previous-sample `modulator_signal`. This gives every route the same
 one-sample delay and allows arbitrary cycles without recursive or
 order-dependent operator evaluation.
+
+The diagram reflects the implemented single-oscillator signal path.
+Double oscillators, octave blending, and their editor controls are later
+Increment 4 work, not part of the current routing implementation.
 
 ## Delivery increments
 
@@ -320,6 +328,25 @@ Representative acceptance examples:
 - An invalid matrix update reports an error, retains the last valid matrix,
   and does not silence otherwise valid audio. Extreme finite pitch conversion
   follows the 135-semitone and oscillator-frequency limits above.
+
+#### Increment 3.3 plugin integration evidence
+
+- [x] Exposed all 16 route amounts in -1..=1 and four modulator amplitudes in
+  -64..=63 as host parameters, defaulting to zero without renaming existing
+  parameter fields.
+- [x] Plugin processing reads and validates the complete matrix and
+  modulator-amplitude array at each block boundary. Tests compare route-off,
+  positive, negative, and summed-route audio; change controls on active voices;
+  and verify retained one-sample history through variable-sized blocks.
+- [x] Plugin tests exercise self-feedback and a two-operator cycle, nonzero
+  MIDI event offsets, overlapping voices, mono/stereo output, the 135-semitone
+  conversion cap, and the oscillator's 0.49×sample-rate limit.
+- [x] Host-state tests restore non-default route and modulator-amplitude values.
+  The routed 16-voice workload with stealing is covered by Truce's
+  `assert_realtime_clean` when `rt-paranoid` is enabled.
+- [ ] Native CLAP/VST3 host automation and host-specific state behavior remain
+  unverified by these plugin test facilities. Sample-accurate route
+  automation is not required.
 
 ### 4. Double oscillators
 
