@@ -12,6 +12,7 @@ use truce::prelude::{
 
 use crate::dsp::{envelope::EnvParam, envelope_config::EnvelopeConfig};
 use crate::dsp::{lfo::LfoParam, lfo_config::LfoConfig};
+use crate::dsp::{operator_pitch::OPERATOR_COUNT, operator_routing::OperatorRoutingMatrix};
 use crate::engine::SynthEngine;
 
 pub struct OrbitFm;
@@ -71,6 +72,46 @@ fn lfo_config(params: &OrbitFmParams) -> LfoConfig {
     }
 }
 
+fn routing_matrix(params: &OrbitFmParams) -> OperatorRoutingMatrix {
+    OperatorRoutingMatrix {
+        routes: [
+            [
+                params.route_0_to_0.read(),
+                params.route_0_to_1.read(),
+                params.route_0_to_2.read(),
+                params.route_0_to_3.read(),
+            ],
+            [
+                params.route_1_to_0.read(),
+                params.route_1_to_1.read(),
+                params.route_1_to_2.read(),
+                params.route_1_to_3.read(),
+            ],
+            [
+                params.route_2_to_0.read(),
+                params.route_2_to_1.read(),
+                params.route_2_to_2.read(),
+                params.route_2_to_3.read(),
+            ],
+            [
+                params.route_3_to_0.read(),
+                params.route_3_to_1.read(),
+                params.route_3_to_2.read(),
+                params.route_3_to_3.read(),
+            ],
+        ],
+    }
+}
+
+fn modulator_amplitudes(params: &OrbitFmParams) -> [f32; OPERATOR_COUNT] {
+    [
+        params.modulator_amplitude_0.read(),
+        params.modulator_amplitude_1.read(),
+        params.modulator_amplitude_2.read(),
+        params.modulator_amplitude_3.read(),
+    ]
+}
+
 impl PluginLogic for OrbitFm {
     type Params = OrbitFmParams;
     type DspState = SynthEngine;
@@ -92,6 +133,8 @@ impl PluginLogic for OrbitFm {
         // Settings and assignments change only at block boundaries.
         let _ = state.set_envelope_config(envelope_config(params));
         let _ = state.set_lfo_config(lfo_config(params));
+        let _ = state.set_routing_matrix(routing_matrix(params));
+        let _ = state.set_modulator_amplitudes(modulator_amplitudes(params));
 
         for sample_index in 0..num_samples {
             while let Some(event) = events.get(next_event) {

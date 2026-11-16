@@ -246,4 +246,153 @@ pub struct OrbitFmParams {
         default = 0.0
     )]
     pub lfo1_op3: FloatParam,
+
+    #[param(
+        name = "Operator 0 Modulator Amplitude",
+        short_name = "Op0 Mod",
+        range = "linear(-64, 63)",
+        default = 0.0,
+        unit = "st"
+    )]
+    pub modulator_amplitude_0: FloatParam,
+
+    #[param(
+        name = "Operator 1 Modulator Amplitude",
+        short_name = "Op1 Mod",
+        range = "linear(-64, 63)",
+        default = 0.0,
+        unit = "st"
+    )]
+    pub modulator_amplitude_1: FloatParam,
+
+    #[param(
+        name = "Operator 2 Modulator Amplitude",
+        short_name = "Op2 Mod",
+        range = "linear(-64, 63)",
+        default = 0.0,
+        unit = "st"
+    )]
+    pub modulator_amplitude_2: FloatParam,
+
+    #[param(
+        name = "Operator 3 Modulator Amplitude",
+        short_name = "Op3 Mod",
+        range = "linear(-64, 63)",
+        default = 0.0,
+        unit = "st"
+    )]
+    pub modulator_amplitude_3: FloatParam,
+
+    #[param(
+        name = "Operator 0 to Operator 0",
+        short_name = "Op0>Op0",
+        range = "linear(-1, 1)",
+        default = 0.0
+    )]
+    pub route_0_to_0: FloatParam,
+    #[param(
+        name = "Operator 0 to Operator 1",
+        short_name = "Op0>Op1",
+        range = "linear(-1, 1)",
+        default = 0.0
+    )]
+    pub route_0_to_1: FloatParam,
+    #[param(
+        name = "Operator 0 to Operator 2",
+        short_name = "Op0>Op2",
+        range = "linear(-1, 1)",
+        default = 0.0
+    )]
+    pub route_0_to_2: FloatParam,
+    #[param(
+        name = "Operator 0 to Operator 3",
+        short_name = "Op0>Op3",
+        range = "linear(-1, 1)",
+        default = 0.0
+    )]
+    pub route_0_to_3: FloatParam,
+    #[param(
+        name = "Operator 1 to Operator 0",
+        short_name = "Op1>Op0",
+        range = "linear(-1, 1)",
+        default = 0.0
+    )]
+    pub route_1_to_0: FloatParam,
+    #[param(
+        name = "Operator 1 to Operator 1",
+        short_name = "Op1>Op1",
+        range = "linear(-1, 1)",
+        default = 0.0
+    )]
+    pub route_1_to_1: FloatParam,
+    #[param(
+        name = "Operator 1 to Operator 2",
+        short_name = "Op1>Op2",
+        range = "linear(-1, 1)",
+        default = 0.0
+    )]
+    pub route_1_to_2: FloatParam,
+    #[param(
+        name = "Operator 1 to Operator 3",
+        short_name = "Op1>Op3",
+        range = "linear(-1, 1)",
+        default = 0.0
+    )]
+    pub route_1_to_3: FloatParam,
+    #[param(
+        name = "Operator 2 to Operator 0",
+        short_name = "Op2>Op0",
+        range = "linear(-1, 1)",
+        default = 0.0
+    )]
+    pub route_2_to_0: FloatParam,
+    #[param(
+        name = "Operator 2 to Operator 1",
+        short_name = "Op2>Op1",
+        range = "linear(-1, 1)",
+        default = 0.0
+    )]
+    pub route_2_to_1: FloatParam,
+    #[param(
+        name = "Operator 2 to Operator 2",
+        short_name = "Op2>Op2",
+        range = "linear(-1, 1)",
+        default = 0.0
+    )]
+    pub route_2_to_2: FloatParam,
+    #[param(
+        name = "Operator 2 to Operator 3",
+        short_name = "Op2>Op3",
+        range = "linear(-1, 1)",
+        default = 0.0
+    )]
+    pub route_2_to_3: FloatParam,
+    #[param(
+        name = "Operator 3 to Operator 0",
+        short_name = "Op3>Op0",
+        range = "linear(-1, 1)",
+        default = 0.0
+    )]
+    pub route_3_to_0: FloatParam,
+    #[param(
+        name = "Operator 3 to Operator 1",
+        short_name = "Op3>Op1",
+        range = "linear(-1, 1)",
+        default = 0.0
+    )]
+    pub route_3_to_1: FloatParam,
+    #[param(
+        name = "Operator 3 to Operator 2",
+        short_name = "Op3>Op2",
+        range = "linear(-1, 1)",
+        default = 0.0
+    )]
+    pub route_3_to_2: FloatParam,
+    #[param(
+        name = "Operator 3 to Operator 3",
+        short_name = "Op3>Op3",
+        range = "linear(-1, 1)",
+        default = 0.0
+    )]
+    pub route_3_to_3: FloatParam,
 }

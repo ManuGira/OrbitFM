@@ -22,9 +22,47 @@ mod tests {
 
     use super::Plugin;
     use super::plugin::{OrbitFm, OrbitFmParams, OrbitFmParamsParamId as P};
+    use truce::params::FloatParamReadF32;
+    use truce::prelude::PluginExport;
     use truce::prelude::{Event, EventBody, EventList};
     use truce_test::BlockRunner;
     use truce_test::{InputSource, assertions, driver};
+
+    fn routed_params() -> OrbitFmParams {
+        let params = OrbitFmParams::default();
+        params.master_volume.set_value(1.0);
+        params.env0_attack.set_value(0.0);
+        params.env0_decay.set_value(0.0);
+        params.env0_sustain.set_value(1.0);
+        params.env0_op0.set_value(1.0);
+        params.env0_op1.set_value(1.0);
+        params.modulator_amplitude_0.set_value(12.0);
+        params.modulator_amplitude_1.set_value(12.0);
+        params
+    }
+
+    fn normalize(value: f64, min: f64, max: f64) -> f64 {
+        (value - min) / (max - min)
+    }
+
+    fn render_routes(route_0_to_0: f64, route_1_to_0: f64) -> Vec<f32> {
+        let params = routed_params();
+        params.route_0_to_0.set_value(route_0_to_0);
+        params.route_1_to_0.set_value(route_1_to_0);
+        let mut runner = BlockRunner::<OrbitFm>::new(&params).sample_rate(48_000.0);
+        let mut events = EventList::with_capacity(1);
+        events.push(Event::new(
+            7,
+            EventBody::NoteOn {
+                group: 0,
+                channel: 0,
+                note: 69,
+                velocity: 127,
+            },
+        ));
+        let input = vec![0.0; 1_024];
+        runner.run(&params, &[&input], &events).audio[0].clone()
+    }
 
     #[test]
     fn plugin_metadata_is_valid() {
@@ -34,6 +72,298 @@ mod tests {
     #[test]
     fn plugin_has_editor() {
         truce_test::assert_has_editor::<Plugin>();
+    }
+
+    #[test]
+    fn routing_parameters_default_to_zero_and_keep_their_full_ranges() {
+        let params = OrbitFmParams::default();
+        let routes = [
+            &params.route_0_to_0,
+            &params.route_0_to_1,
+            &params.route_0_to_2,
+            &params.route_0_to_3,
+            &params.route_1_to_0,
+            &params.route_1_to_1,
+            &params.route_1_to_2,
+            &params.route_1_to_3,
+            &params.route_2_to_0,
+            &params.route_2_to_1,
+            &params.route_2_to_2,
+            &params.route_2_to_3,
+            &params.route_3_to_0,
+            &params.route_3_to_1,
+            &params.route_3_to_2,
+            &params.route_3_to_3,
+        ];
+        let modulator_amplitudes = [
+            &params.modulator_amplitude_0,
+            &params.modulator_amplitude_1,
+            &params.modulator_amplitude_2,
+            &params.modulator_amplitude_3,
+        ];
+
+        assert!(routes.iter().all(|route| route.read() == 0.0));
+        assert!(
+            modulator_amplitudes
+                .iter()
+                .all(|amplitude| amplitude.read() == 0.0)
+        );
+
+        params.route_0_to_0.set_value(-1.0);
+        params.route_3_to_3.set_value(1.0);
+        params.modulator_amplitude_0.set_value(-64.0);
+        params.modulator_amplitude_3.set_value(63.0);
+        assert_eq!(params.route_0_to_0.read(), -1.0);
+        assert_eq!(params.route_3_to_3.read(), 1.0);
+        assert_eq!(params.modulator_amplitude_0.read(), -64.0);
+        assert_eq!(params.modulator_amplitude_3.read(), 63.0);
+    }
+
+    #[test]
+    fn host_route_amounts_change_audio_with_signed_and_summed_routes() {
+        let unrouted = render_routes(0.0, 0.0);
+        let positive = render_routes(0.5, 0.0);
+        let negative = render_routes(-0.5, 0.0);
+        let summed = render_routes(0.25, 0.25);
+
+        assert!(
+            positive
+                .iter()
+                .zip(&unrouted)
+                .any(|(a, b)| (a - b).abs() > 0.01)
+        );
+        assert!(
+            negative
+                .iter()
+                .zip(&unrouted)
+                .any(|(a, b)| (a - b).abs() > 0.01)
+        );
+        assert!(
+            summed
+                .iter()
+                .zip(&unrouted)
+                .any(|(a, b)| (a - b).abs() > 0.01)
+        );
+        assert!(
+            positive
+                .iter()
+                .zip(&negative)
+                .any(|(a, b)| (a - b).abs() > 0.01)
+        );
+    }
+
+    #[test]
+    fn route_and_amplitude_updates_take_effect_at_block_boundaries_with_history() {
+        let baseline_params = routed_params();
+        let route_params = routed_params();
+        let changed_params = routed_params();
+        let mut baseline = BlockRunner::<OrbitFm>::new(&baseline_params).sample_rate(48_000.0);
+        let mut route_only = BlockRunner::<OrbitFm>::new(&route_params).sample_rate(48_000.0);
+        let mut changed = BlockRunner::<OrbitFm>::new(&changed_params).sample_rate(48_000.0);
+
+        let mut note = EventList::with_capacity(1);
+        note.push(Event::new(
+            1,
+            EventBody::NoteOn {
+                group: 0,
+                channel: 0,
+                note: 69,
+                velocity: 127,
+            },
+        ));
+        let first_input = vec![0.0; 3];
+        let baseline_first = baseline.run(&baseline_params, &[&first_input], &note);
+        let route_first = route_only.run(&route_params, &[&first_input], &note);
+        let changed_first = changed.run(&changed_params, &[&first_input], &note);
+        assert_eq!(baseline_first.audio[0], changed_first.audio[0]);
+        assert_eq!(baseline_first.audio[0], route_first.audio[0]);
+
+        route_params.route_0_to_0.set_value(0.5);
+        route_params.modulator_amplitude_0.set_value(12.0);
+        changed_params.route_0_to_0.set_value(0.5);
+        changed_params.modulator_amplitude_0.set_value(24.0);
+        let baseline_second =
+            baseline.run(&baseline_params, &[&[0.0; 5]], &EventList::with_capacity(0));
+        let route_second =
+            route_only.run(&route_params, &[&[0.0; 5]], &EventList::with_capacity(0));
+        let changed_second =
+            changed.run(&changed_params, &[&[0.0; 5]], &EventList::with_capacity(0));
+        assert_eq!(route_second.audio[0][0], baseline_second.audio[0][0]);
+        assert_ne!(route_second.audio[0][1], baseline_second.audio[0][1]);
+        assert_eq!(changed_second.audio[0][0], route_second.audio[0][0]);
+        assert_eq!(changed_second.audio[0][1], route_second.audio[0][1]);
+        assert_ne!(changed_second.audio[0][2], route_second.audio[0][2]);
+        assert!(
+            changed_second.audio[0]
+                .iter()
+                .all(|sample| sample.is_finite())
+        );
+    }
+
+    #[test]
+    fn routed_overlapping_voices_preserve_offsets_across_variable_blocks() {
+        let render = |routed: bool| {
+            let params = routed_params();
+            if routed {
+                params.route_0_to_1.set_value(1.0);
+                params.route_1_to_0.set_value(-0.5);
+                params.route_0_to_0.set_value(0.25);
+            }
+            let mut runner = BlockRunner::<OrbitFm>::new(&params).sample_rate(48_000.0);
+            let mut output = Vec::new();
+
+            for (block_index, frames) in [19, 73, 11, 257].into_iter().enumerate() {
+                let mut events = EventList::with_capacity(2);
+                if block_index == 0 {
+                    events.push(Event::new(
+                        7,
+                        EventBody::NoteOn {
+                            group: 0,
+                            channel: 0,
+                            note: 60,
+                            velocity: 127,
+                        },
+                    ));
+                }
+                if block_index == 1 {
+                    events.push(Event::new(
+                        41,
+                        EventBody::NoteOn {
+                            group: 0,
+                            channel: 0,
+                            note: 67,
+                            velocity: 127,
+                        },
+                    ));
+                }
+                let input = vec![0.0; frames];
+                let block = runner.run(&params, &[&input], &events);
+                assert!(block.audio[0].iter().all(|sample| sample.is_finite()));
+                output.extend_from_slice(&block.audio[0]);
+            }
+
+            output
+        };
+
+        let unrouted = render(false);
+        let routed = render(true);
+        assert_eq!(routed.len(), 360);
+        assert!(routed[..7].iter().all(|sample| *sample == 0.0));
+        assert!(
+            routed
+                .iter()
+                .zip(unrouted)
+                .any(|(a, b)| (a - b).abs() > 0.01)
+        );
+    }
+
+    #[test]
+    fn routed_cycles_process_offsets_and_stereo_voices() {
+        for channels in [1, 2] {
+            let render = |routed: bool| {
+                let mut builder = driver!(Plugin)
+                    .set_param(P::MasterVolume, 1.0)
+                    .set_param(P::Env0Attack, 0.0)
+                    .set_param(P::Env0Decay, 0.0)
+                    .set_param(P::Env0Sustain, 1.0)
+                    .set_param(P::Env0Op0, 1.0)
+                    .set_param(P::Env0Op1, 1.0)
+                    .set_param(P::ModulatorAmplitude0, normalize(12.0, -64.0, 63.0))
+                    .set_param(P::ModulatorAmplitude1, normalize(12.0, -64.0, 63.0))
+                    .sample_rate(48_000.0)
+                    .channels(channels)
+                    .block_size(37)
+                    .duration(Duration::from_millis(20));
+                if routed {
+                    builder = builder
+                        .set_param(P::Route0To1, normalize(1.0, -1.0, 1.0))
+                        .set_param(P::Route1To0, normalize(-0.5, -1.0, 1.0))
+                        .set_param(P::Route0To0, normalize(0.25, -1.0, 1.0));
+                }
+                builder
+                    .script(|script| {
+                        script.wait_samples(7);
+                        script.note_on(60, 1.0);
+                        script.wait_samples(13);
+                        script.note_on(67, 0.8);
+                        script.wait_samples(200);
+                        script.note_off(60);
+                    })
+                    .run()
+            };
+
+            let routed = render(true);
+            let unrouted = render(false);
+            assertions::assert_nonzero(&routed);
+            assertions::assert_no_nans(&routed);
+            assert!(
+                routed
+                    .output
+                    .iter()
+                    .flatten()
+                    .all(|sample| sample.is_finite())
+            );
+            assert!(routed.output[0][..7].iter().all(|sample| *sample == 0.0));
+            assert!(
+                routed.output[0]
+                    .iter()
+                    .zip(&unrouted.output[0])
+                    .any(|(a, b)| (a - b).abs() > 0.01)
+            );
+            assert_eq!(routed.output.len(), channels);
+            if channels == 2 {
+                assert_eq!(routed.output[0], routed.output[1]);
+            }
+        }
+    }
+
+    #[test]
+    fn plugin_routing_observes_frequency_and_oscillator_limits() {
+        let capped_audio = driver!(Plugin)
+            .set_param(P::Env0Attack, 0.0)
+            .set_param(P::Env0Decay, 0.0)
+            .set_param(P::Env0Sustain, 1.0)
+            .set_param(P::Env0Op0, 1.0)
+            .set_param(P::ModulatorAmplitude0, normalize(63.0, -64.0, 63.0))
+            .set_param(P::Route0To0, normalize(1.0, -1.0, 1.0))
+            .sample_rate(48_000.0)
+            .channels(1)
+            .block_size(64)
+            .duration(Duration::from_millis(1))
+            .script(|script| script.note_on(127, 1.0))
+            .run()
+            .output
+            .remove(0);
+        let base_frequency = 440.0 * 2.0_f32.powf((127.0 - 69.0) / 12.0);
+        let output_gain =
+            capped_audio[1] / (std::f32::consts::TAU * base_frequency / 48_000.0).sin();
+        let frequency_cap = 440.0 * 2.0_f32.powf((135.0 - 69.0) / 12.0);
+        let capped_sample = output_gain
+            * (std::f32::consts::TAU * (2.0 * base_frequency + frequency_cap) / 48_000.0).sin();
+        assert!(
+            (capped_audio[3] - capped_sample).abs() < 1e-4,
+            "got {}, expected {capped_sample}",
+            capped_audio[3]
+        );
+
+        let limited_audio = driver!(Plugin)
+            .set_param(P::Env0Attack, 0.0)
+            .set_param(P::Env0Decay, 0.0)
+            .set_param(P::Env0Sustain, 1.0)
+            .set_param(P::Env0Op0, 1.0)
+            .sample_rate(8_000.0)
+            .channels(1)
+            .block_size(64)
+            .duration(Duration::from_millis(1))
+            .script(|script| script.note_on(127, 1.0))
+            .run()
+            .output
+            .remove(0);
+        let limited_phase = std::f32::consts::TAU * 0.49;
+        let expected_second_to_first_ratio = 2.0 * limited_phase.cos();
+        assert!(
+            (limited_audio[2] / limited_audio[1] - expected_second_to_first_ratio).abs() < 1e-4
+        );
     }
 
     #[test]
@@ -167,6 +497,12 @@ mod tests {
         let result = truce_test::assert_realtime_clean(|| {
             driver!(Plugin)
                 .set_param(P::Env0Op0, 1.0)
+                .set_param(P::Env0Op1, 1.0)
+                .set_param(P::ModulatorAmplitude0, normalize(12.0, -64.0, 63.0))
+                .set_param(P::ModulatorAmplitude1, normalize(-12.0, -64.0, 63.0))
+                .set_param(P::Route0To0, normalize(0.5, -1.0, 1.0))
+                .set_param(P::Route0To1, normalize(1.0, -1.0, 1.0))
+                .set_param(P::Route1To0, normalize(-0.5, -1.0, 1.0))
                 .duration(Duration::from_millis(40))
                 .script(|script| {
                     for note in 48..64 {
@@ -304,5 +640,23 @@ mod tests {
     #[test]
     fn plugin_state_round_trips() {
         truce_test::assert_state_round_trip::<Plugin>();
+    }
+
+    #[test]
+    fn routing_parameter_values_round_trip_through_host_state() {
+        let source = Plugin::create();
+        source.params().route_0_to_1.set_value(-0.75);
+        source.params().route_3_to_2.set_value(0.625);
+        source.params().modulator_amplitude_0.set_value(-64.0);
+        source.params().modulator_amplitude_3.set_value(63.0);
+        let state = truce::core::state::snapshot_plugin(&source);
+
+        let mut restored = Plugin::create();
+        truce::core::state::restore_plugin(&mut restored, &state).unwrap();
+
+        assert_eq!(restored.params().route_0_to_1.read(), -0.75);
+        assert_eq!(restored.params().route_3_to_2.read(), 0.625);
+        assert_eq!(restored.params().modulator_amplitude_0.read(), -64.0);
+        assert_eq!(restored.params().modulator_amplitude_3.read(), 63.0);
     }
 }
