@@ -46,29 +46,60 @@ intentionally changes high-pitch behavior even at the lower-output endpoint.
 ## Signal-flow model
 
 ```mermaid
-flowchart LR
-    note["MIDI note or operator reference"] --> basePitch["base_pitch = ref_pitch + tune_pitch"]
-    basePitch --> resultPitch["result_pitch = base_pitch + incoming pitch modulation"]
-    history["Previous-sample modulator signals"] --> matrix["Operator routing matrix (-1..1)"]
-    matrix --> resultPitch
-    resultPitch --> conversionPitch["frequency_pitch = min(result_pitch, 123)"]
-    conversionPitch --> hz["freq = 440 * 2^((frequency_pitch - 69) / 12)"]
-    hz --> oscillator["One phase per operator and voice"]
-    oscillator --> lower["lower = sin(phase)"]
-    oscillator --> upper["upper = sin(2 * phase)"]
-    lower --> blend["raw_signal = (1 - octave_up) * lower + octave_up * upper"]
-    upper --> blend
-    octaveUp["octave_up host parameter (0..1, default 0)"] --> blend
-    blend --> amplitude["base_signal = raw_signal * amplitude"]
-    env["Assigned envelope levels (sum; none = zero)"] --> amplitude
-    lfo["Assigned LFO outputs (sum; none = zero)"] --> amplitude
-    amplitude --> mod["modulator_signal = base_signal * modulator_amplitude"]
-    mod --> history
-    amplitude --> carrier["carrier_signal = base_signal * carrier_amplitude"]
-    carrier --> sum["Sum carrier signals"]
-    sum --> master["Master volume"]
-    master --> output["Plugin output"]
+flowchart TB
+    reference["Pitch reference"] -->|"ref_pitch_j"| basePitch["+"]
+    tuning["Operator tuning"] -->|"tune_pitch_j"| basePitch
+    basePitch -->|"base_pitch_j"| resultPitch["+"]
+
+    modulator["*"] -->|"modulator_signal_j"| history["One-sample delay"]
+    history -->|"previous_modulator_signal_i"| route["*"]
+    routing["Routing matrix"] -->|"routing_amount_i_j"| route
+    route -->|"routed_pitch_i_j"| routeSum["sum over i"]
+    routeSum -->|"pitch_modulation_j"| resultPitch
+
+    resultPitch -->|"result_pitch_j"| conversionPitch["min with 123"]
+    conversionPitch -->|"frequency_pitch_j"| hz["pitch to Hz"]
+    hz -->|"frequency_hz_j"| limit["clamp to 0..0.245 * sample rate"]
+    sampleRate["Audio configuration"] -->|"sample_rate_hz"| limit
+    limit -->|"lower_frequency_hz_j"| oscillator["Shared phase accumulator"]
+    sampleRate -->|"sample_rate_hz"| oscillator
+    oscillator -->|"phase_cycles_j"| lower["sin(2 * pi * input)"]
+    oscillator -->|"phase_cycles_j"| upper["sin(4 * pi * input)"]
+    lower -->|"lower_signal_j"| blend["linear crossfade"]
+    upper -->|"upper_signal_j"| blend
+    octaveUp["Octave blend control"] -->|"octave_up_j"| blend
+
+    envelopes["Envelope sources"] -->|"envelope_output_e"| envWeight["*"]
+    envAssignments["Envelope assignments"] -->|"envelope_weight_e_j"| envWeight
+    envWeight -->|"weighted_envelope_e_j"| envSum["sum over e"]
+    lfos["LFO sources"] -->|"lfo_output_l"| lfoWeight["*"]
+    lfoAssignments["LFO assignments"] -->|"lfo_weight_l_j"| lfoWeight
+    lfoWeight -->|"weighted_lfo_l_j"| lfoSum["sum over l"]
+    envSum -->|"envelope_amplitude_j"| sourceSum["+"]
+    lfoSum -->|"lfo_amplitude_j"| sourceSum
+    sourceSum -->|"amplitude_j"| shape["*"]
+    blend -->|"raw_signal_j"| shape
+    shape -->|"base_signal_j"| modulator
+    modAmplitude["Modulator control"] -->|"modulator_amplitude_j"| modulator
+    shape -->|"base_signal_j"| carrier["*"]
+    carrierAmplitude["Carrier control"] -->|"carrier_amplitude_j"| carrier
+    carrier -->|"carrier_signal_j"| carrierSum["sum over j"]
+    carrierSum -->|"carrier_sum_per_voice"| velocity["*"]
+    velocityControl["Note velocity"] -->|"velocity_gain"| velocity
+    velocity -->|"velocity_scaled_voice_signal"| fade["*"]
+    fadeControl["Voice-stealing fade"] -->|"fade_gain"| fade
+    fade -->|"voice_signal"| voiceSum["sum over voices"]
+    voiceSum -->|"summed_voice_signal"| master["*"]
+    masterControl["Master volume control"] -->|"master_volume"| master
+    master -->|"plugin_output_signal"| output["Plugin output"]
 ```
+
+The diagram shows the operator processing repeated for each operator `j` in one
+voice. Each operator's delayed modulator output can be a source `i` for any
+destination `j`; envelope `e` and LFO `l` contributions are likewise summed
+over their respective sources. The shared phase is measured in cycles and
+used before it advances. The pitch reference can be the MIDI note, constant
+pitch 60, or another operator's `base_pitch`.
 
 Every operator-to-operator route, including self-feedback, reads the source
 operator's previous-sample `modulator_signal`. This gives every route the same
