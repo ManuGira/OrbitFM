@@ -179,6 +179,13 @@ Each operators can contribute to the vst output. Each operators must have a volu
 
 One of the particularity of this synthesizer is the use of double oscillators for each operator. This double oscillators generate 2 waveforms, similar in the shape, but with 1 octave difference between them. It receives an `octave_up` parameter in range 0-1 to fade between the lower and higher octave waveforms.
 
+### Future improvements
+
+- Evaluate smoothing changes to the `octave_up` control.
+- Investigate anti-aliasing for the oscillator outputs.
+- Consider a visual cue when pitch is clamped, such as a small LED that lights
+  briefly. Define its trigger and timing before implementation.
+
 ### Dataflow Diagram
 Create a dataflow diagram illustrating how the oscillator outputs, envelopes, LFO, and modulation matrix interact to produce the final operator amplitudes and frequencies.
 
