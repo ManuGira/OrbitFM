@@ -16,6 +16,13 @@ envelopes, LFOs, and modulation are intentionally deferred.
   CLAP/VST3/standalone formats
 - egui through `truce-egui` for the plugin editor
 
+## Editor layout
+
+Operators, envelopes, and the pitch spiral appear in three columns. The routing
+and amplitude-assignment matrices follow below, with master volume at the
+bottom. The editor scrolls horizontally and vertically when the window is too
+small to show all controls.
+
 ## Install VST3 for the current Windows user
 
 From the project directory in a Visual Studio developer shell, build and install

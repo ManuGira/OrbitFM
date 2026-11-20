@@ -103,7 +103,7 @@ pub(super) fn knob(ui: &mut egui::Ui, state: &Ctx, id: P) -> egui::Response {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::{Arc, Mutex};
 
     use truce::core::editor::EditorBridge;
@@ -188,6 +188,10 @@ mod tests {
         });
         let state = PluginContext::new(bridge.clone(), Arc::clone(&params));
         (params, state, bridge)
+    }
+
+    pub(in crate::gui) fn layout_test_context() -> Ctx {
+        test_context().1
     }
 
     fn render_knob(
