@@ -7,6 +7,7 @@ use truce_egui::widgets::param_knob;
 use crate::plugin::{OrbitFmParams, OrbitFmParamsParamId as P};
 use crate::{dsp::operator_pitch::PitchConfigError, plugin::operator_pitch_config};
 
+mod pitch_spiral;
 mod widgets;
 
 type Ctx = PluginContext<OrbitFmParams>;
@@ -124,12 +125,15 @@ fn pitch_config_error_message(error: PitchConfigError) -> String {
 }
 
 pub fn editor(params: Arc<OrbitFmParams>) -> Box<dyn Editor> {
-    EguiEditor::new(params, (520, 400), |ui: &mut egui::Ui, state| {
+    let pitch_snapshot = Arc::clone(&params.pitch_snapshot);
+    EguiEditor::new(params, (520, 400), move |ui: &mut egui::Ui, state| {
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.vertical_centered(|ui| {
                 ui.heading("OrbitFM");
                 param_knob(ui, state, P::MasterVolume, "Master");
             });
+            ui.separator();
+            pitch_spiral::show(ui, &pitch_snapshot);
             ui.separator();
             ui.heading("Operator Controls");
             ui.horizontal_wrapped(|ui| {

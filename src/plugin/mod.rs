@@ -159,8 +159,9 @@ impl PluginLogic for OrbitFm {
     type Params = OrbitFmParams;
     type DspState = SynthEngine;
 
-    fn reset(state: &mut Self::DspState, _params: &Self::Params, config: &AudioConfig) {
+    fn reset(state: &mut Self::DspState, params: &Self::Params, config: &AudioConfig) {
         state.reset(config);
+        params.pitch_snapshot.clear();
     }
 
     fn process(
@@ -202,6 +203,7 @@ impl PluginLogic for OrbitFm {
             next_event += 1;
         }
 
+        state.publish_pitch_snapshot(&params.pitch_snapshot);
         ProcessStatus::Normal
     }
 

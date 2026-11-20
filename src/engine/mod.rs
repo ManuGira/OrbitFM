@@ -14,6 +14,7 @@ use crate::dsp::{
     oscillator::SineOscillator,
     pitch::pitch_to_frequency,
 };
+use crate::visualization::{PitchSnapshot, PitchSnapshotFrame};
 
 const NOTE_FADE_SECONDS: f32 = 0.005;
 const VOICE_CAPACITY: usize = 16;
@@ -194,6 +195,22 @@ impl Default for SynthEngine {
 }
 
 impl SynthEngine {
+    pub(crate) fn publish_pitch_snapshot(&self, snapshot: &PitchSnapshot) {
+        let mut frame = PitchSnapshotFrame {
+            octave_ups: self.octave_ups,
+            ..PitchSnapshotFrame::default()
+        };
+        for (index, voice) in self.voices.iter().enumerate() {
+            if voice.note.is_some() {
+                frame.active_voices[index] = true;
+                for (operator, pitch) in voice.operator_pitches.iter().enumerate() {
+                    frame.result_pitches[index][operator] = pitch.result_pitch;
+                }
+            }
+        }
+        snapshot.publish(&frame);
+    }
+
     pub fn reset(&mut self, config: &AudioConfig) {
         self.sample_rate_hz = (config.sample_rate as f32).max(1.0);
         self.voices = [Voice::default(); VOICE_CAPACITY];
@@ -421,6 +438,7 @@ mod tests {
     use crate::dsp::operator_pitch::PitchReference;
     use crate::dsp::oscillator::SineOscillator;
     use crate::dsp::pitch::pitch_to_frequency;
+    use crate::visualization::{PitchSnapshot, PitchSnapshotFrame};
 
     fn note_on(group: u8, channel: u8, note: u8, velocity: u8) -> EventBody {
         EventBody::NoteOn {
@@ -627,6 +645,64 @@ mod tests {
                 .frequency_hz
                 .is_finite()
         );
+    }
+
+    #[test]
+    fn pitch_snapshots_follow_modulation_voice_lifecycle_and_reset() {
+        let mut engine = audible_engine(0.001);
+        engine
+            .set_modulator_amplitudes([12.0, 0.0, 0.0, 0.0])
+            .unwrap();
+        let mut routes = OperatorRoutingMatrix::default();
+        routes.routes[0][0] = 0.5;
+        engine.set_routing_matrix(routes).unwrap();
+        engine.handle_event(&note_on(0, 0, 60, 127));
+        engine.handle_event(&note_on(0, 0, 67, 127));
+        for _ in 0..20 {
+            engine.next_sample();
+        }
+
+        let snapshot = PitchSnapshot::default();
+        engine.publish_pitch_snapshot(&snapshot);
+        let frame = snapshot.read_latest().unwrap();
+        assert!(frame.active_voices[0]);
+        assert!(frame.active_voices[1]);
+        assert_eq!(
+            frame.result_pitches[0][0],
+            engine.voices[0].operator_pitches[0].result_pitch
+        );
+        assert!(frame.result_pitches[0][0] > 60.0);
+
+        engine.handle_event(&note_off(0, 0, 60));
+        engine.publish_pitch_snapshot(&snapshot);
+        assert!(snapshot.read_latest().unwrap().active_voices[0]);
+        for _ in 0..64 {
+            engine.next_sample();
+        }
+        engine.publish_pitch_snapshot(&snapshot);
+        let frame = snapshot.read_latest().unwrap();
+        assert!(!frame.active_voices[0]);
+        assert!(frame.active_voices[1]);
+        assert_eq!(frame.result_pitches[0], [0.0; OPERATOR_COUNT]);
+
+        let mut full_engine = SynthEngine::default();
+        for note in 0..VOICE_CAPACITY as u8 {
+            full_engine.handle_event(&note_on(0, 0, note, 127));
+        }
+        full_engine.handle_event(&note_on(0, 0, 100, 127));
+        full_engine.publish_pitch_snapshot(&snapshot);
+        let stolen_frame = snapshot.read_latest().unwrap();
+        assert!(stolen_frame.active_voices.into_iter().all(|active| active));
+        assert!(
+            stolen_frame
+                .result_pitches
+                .iter()
+                .any(|pitches| pitches[0] == 100.0)
+        );
+
+        full_engine.reset(&AudioConfig::new(48_000.0, 64));
+        full_engine.publish_pitch_snapshot(&snapshot);
+        assert_eq!(snapshot.read_latest(), Some(PitchSnapshotFrame::default()));
     }
 
     #[test]

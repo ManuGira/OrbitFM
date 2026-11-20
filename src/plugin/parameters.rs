@@ -1,4 +1,8 @@
+use std::sync::Arc;
+
 use truce::prelude::{EnumParam, FloatParam, ParamEnum, Params};
+
+use crate::visualization::PitchSnapshot;
 
 #[derive(Debug, ParamEnum)]
 pub enum OperatorPitchReference {
@@ -18,6 +22,9 @@ pub enum OperatorPitchReference {
 
 #[derive(Params)]
 pub struct OrbitFmParams {
+    #[skip]
+    pub pitch_snapshot: Arc<PitchSnapshot>,
+
     #[param(
         name = "Master Volume",
         short_name = "Volume",

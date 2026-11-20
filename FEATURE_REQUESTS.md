@@ -222,29 +222,43 @@ rate. This lower limit intentionally changes high-pitch behavior even when
 Create a dataflow diagram illustrating how the oscillator outputs, envelopes, LFO, and modulation matrix interact to produce the final operator amplitudes and frequencies.
 
 ### Live visualization
-The operators pitch are visualized on a spiral. Each spire correspond to 1 octave (12 semitones). The distance from the center represents the  The position of each operator on the spiral reflects its current `result_pitch`.
+
+Show one point for each operator of every active voice, including voices in
+release. The plotted pitch is the voice's current, un-clamped `result_pitch`,
+including pitch modulation; it is not the host base pitch or the
+frequency-conversion pitch. The editor receives bounded, read-only snapshots
+through an explicit control interface and never reads or mutates DSP voice
+state.
+
+Each spiral turn represents 12 semitones. Use the fixed displayed pitch range
+-64..=190 semitones. Pitches outside this range retain their actual DSP value
+and are shown with a clear below-range or above-range indicator rather than
+being clamped into the spiral. Non-finite values must not produce invalid UI
+geometry.
+
+The coordinates follow the example below: X increases right, Y increases up,
+and `octave_up` adds a radial offset for display only. It does not change DSP
+pitch, oscillator frequency, or sound.
 
 Here is some javascript code as an example:
 ```javascript
 var TURN = 12; // 1 spire turn is 12 semitones (1 octave)
-var T_MIN = -64; // range of t, relative to its ref_pitch
-var T_MAX = 63;
-var REF_MIN = 0; // range of ref_pitch
-var REF_MAX = 127; // range of ref_pitch
-var PITCH_MIN = REF_MIN + T_MIN; // pitch at the center of the spiral
-var PITCH_MAX = REF_MAX + T_MAX; // pitch at the outer end of the spiral
-var RADIUS_MAX = PITCH_MAX - PITCH_MIN; // spiral radius at the outer end, in spiral space
+var PITCH_MIN = -64; // displayed pitch at the spiral center
+var PITCH_MAX = 190; // displayed pitch at the outer end
+var RADIUS_MAX = PITCH_MAX - PITCH_MIN + 1; // includes octave_up's maximum display offset
 var RAD_PER_PITCH = 2 * Math.PI / TURN;
 
 /*
 Spaces:
-	spiral space: origin at the spiral center, x right, y up, ranging from -RADIUS_MAX to RADIUS_MAX;
+	spiral space: origin at the spiral center, x right, y up;
 	pitch space: 1d position along the spiral, ranging from PITCH_MIN to PITCH_MAX
 */
 
 // pitch space -> spiral space: [dx, dy]. The radius grows with the pitch from PITCH_MIN.
 function pitch2Spiral(result_pitch, octave_up)
 {
+	if (result_pitch < PITCH_MIN || result_pitch > PITCH_MAX)
+		return null; // display an off-scale indicator; never clamp result_pitch
 	var rad = Math.PI/2 - result_pitch * RAD_PER_PITCH;
 	var radius = result_pitch - PITCH_MIN + octave_up;
 	return [radius * Math.cos(rad), radius * Math.sin(rad)];

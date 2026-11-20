@@ -6,6 +6,7 @@ mod dsp;
 mod engine;
 mod gui;
 mod plugin;
+mod visualization;
 
 pub use plugin::{OrbitFm, OrbitFmParams};
 
@@ -413,6 +414,86 @@ mod tests {
                 .zip(unrouted)
                 .any(|(a, b)| (a - b).abs() > 0.01)
         );
+    }
+
+    #[test]
+    fn pitch_snapshots_track_modulated_voices_and_release_across_variable_blocks() {
+        let make_params = || {
+            let params = routed_params();
+            params.route_0_to_0.set_value(0.5);
+            params.env0_release.set_value(0.001);
+            params.octave_up_0.set_value(0.25);
+            params
+        };
+        let params = make_params();
+        let reference_params = make_params();
+        let mut runner = BlockRunner::<OrbitFm>::new(&params).sample_rate(48_000.0);
+        let mut reference_runner =
+            BlockRunner::<OrbitFm>::new(&reference_params).sample_rate(48_000.0);
+
+        let mut note_ons = EventList::with_capacity(2);
+        note_ons.push(Event::new(
+            0,
+            EventBody::NoteOn {
+                group: 0,
+                channel: 0,
+                note: 60,
+                velocity: 127,
+            },
+        ));
+        note_ons.push(Event::new(
+            7,
+            EventBody::NoteOn {
+                group: 0,
+                channel: 0,
+                note: 67,
+                velocity: 127,
+            },
+        ));
+        let first = [0.0; 19];
+        let rendered = runner.run(&params, &[&first], &note_ons);
+        let reference = reference_runner.run(&reference_params, &[&first], &note_ons);
+        assert_eq!(rendered.audio, reference.audio);
+
+        let frame = params.pitch_snapshot.read_latest().unwrap();
+        assert!(frame.active_voices[0]);
+        assert!(frame.active_voices[1]);
+        assert!(frame.result_pitches[0][0] > 60.0);
+        assert_eq!(frame.octave_ups[0], 0.25);
+
+        let mut note_off = EventList::with_capacity(1);
+        note_off.push(Event::new(
+            0,
+            EventBody::NoteOff {
+                group: 0,
+                channel: 0,
+                note: 60,
+                velocity: 0,
+            },
+        ));
+        let release = [0.0; 11];
+        let rendered = runner.run(&params, &[&release], &note_off);
+        let reference = reference_runner.run(&reference_params, &[&release], &note_off);
+        assert_eq!(rendered.audio, reference.audio);
+        let release_frame = params.pitch_snapshot.read_latest().unwrap();
+        assert!(release_frame.active_voices[0]);
+        assert!(release_frame.active_voices[1]);
+
+        for frames in [37, 73] {
+            let input = vec![0.0; frames];
+            let rendered = runner.run(&params, &[&input], &EventList::with_capacity(0));
+            let reference =
+                reference_runner.run(&reference_params, &[&input], &EventList::with_capacity(0));
+            assert_eq!(rendered.audio, reference.audio);
+        }
+        let final_frame = params.pitch_snapshot.read_latest().unwrap();
+        assert!(!final_frame.active_voices[0]);
+        assert!(final_frame.active_voices[1]);
+        assert_eq!(final_frame.result_pitches[0], [0.0; 4]);
+
+        assert_eq!(params.route_0_to_0.read(), 0.5);
+        assert_eq!(params.modulator_amplitude_0.read(), 12.0);
+        assert_eq!(params.octave_up_0.read(), 0.25);
     }
 
     #[test]
