@@ -229,7 +229,8 @@ until a newer note starts. The plotted pitch is the voice's current,
 un-clamped `result_pitch`, including pitch modulation; it is not the host base
 pitch or the frequency-conversion pitch. The editor receives bounded,
 read-only snapshots through an explicit control interface and never reads or
-mutates DSP voice state.
+mutates DSP voice state. The display refreshes without mouse interaction as
+MIDI and pitch modulation change the snapshot.
 
 Each spiral turn represents 12 semitones. Use the fixed displayed pitch range
 -64..=190 semitones. Pitches outside this range retain their actual DSP value
@@ -238,15 +239,16 @@ being clamped into the spiral. Non-finite values must not produce invalid UI
 geometry.
 
 The coordinates follow the example below: X increases right, Y increases up,
-and `octave_up` adds a radial offset for display only. It does not change DSP
-pitch, oscillator frequency, or sound.
+and `octave_up` adds a radial offset of up to one spiral turn without changing
+the angle. At 0.5 the point lies halfway between turns. This display offset
+does not change DSP pitch, oscillator frequency, or sound.
 
 Here is some javascript code as an example:
 ```javascript
 var TURN = 12; // 1 spire turn is 12 semitones (1 octave)
 var PITCH_MIN = -64; // displayed pitch at the spiral center
 var PITCH_MAX = 190; // displayed pitch at the outer end
-var RADIUS_MAX = PITCH_MAX - PITCH_MIN + 1; // includes octave_up's maximum display offset
+var RADIUS_MAX = PITCH_MAX - PITCH_MIN + TURN; // includes octave_up's maximum display offset
 var RAD_PER_PITCH = 2 * Math.PI / TURN;
 
 /*
@@ -261,7 +263,7 @@ function pitch2Spiral(result_pitch, octave_up)
 	if (result_pitch < PITCH_MIN || result_pitch > PITCH_MAX)
 		return null; // display an off-scale indicator; never clamp result_pitch
 	var rad = Math.PI/2 - result_pitch * RAD_PER_PITCH;
-	var radius = result_pitch - PITCH_MIN + octave_up;
+	var radius = result_pitch - PITCH_MIN + octave_up * TURN;
 	return [radius * Math.cos(rad), radius * Math.sin(rad)];
 }
 ```

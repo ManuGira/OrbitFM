@@ -567,14 +567,15 @@ reference for review.
 
 **Acceptance criteria**
 
-- Show one point for each of the four operators of every active voice,
-  including release tails, using the current per-voice `result_pitch` and its
-  pitch modulation. Publish bounded, read-only snapshots at process-block
-  boundaries through an explicit control interface.
+- Show one point for each of the four operators of the most recently started
+  voice, using its current `result_pitch` and pitch modulation through its
+  release, and retain its final pitch after it ends. Publish bounded,
+  read-only snapshots at process-block boundaries through an explicit control
+  interface.
 - Map in-range pitches with
   `angle = pi/2 - result_pitch * 2*pi/12` and
-  `radius = result_pitch - (-64) + octave_up`; X increases right and Y up.
-  `octave_up` is a visualization-only radial offset.
+  `radius = result_pitch - (-64) + 12 * octave_up`; X increases right and Y up.
+  `octave_up` is a visualization-only radial offset of up to one turn.
 - Keep the displayed pitch range fixed at -64..=190 semitones. Preserve actual
   DSP pitches outside that range and show clear off-scale indicators; finite
   extreme values must never create invalid geometry.

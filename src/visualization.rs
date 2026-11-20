@@ -4,6 +4,7 @@ pub const VOICE_CAPACITY: usize = 16;
 pub const OPERATOR_COUNT: usize = 4;
 pub const DISPLAY_PITCH_MIN: f32 = -64.0;
 pub const DISPLAY_PITCH_MAX: f32 = 190.0;
+pub const SPIRAL_TURN_PITCH: f32 = 12.0;
 
 const SNAPSHOT_READ_RETRIES: usize = 8;
 
@@ -151,7 +152,7 @@ pub fn classify_pitch(pitch: f32) -> PitchDisplayRange {
 }
 
 /// Maps an in-range result pitch to spiral space. `octave_up` is a
-/// visualization-only radial offset and does not alter DSP pitch.
+/// visualization-only radial offset of up to one turn and does not alter DSP pitch.
 #[must_use]
 pub fn pitch_to_spiral(pitch: f32, octave_up: f32) -> Option<SpiralPoint> {
     if classify_pitch(pitch) != PitchDisplayRange::InRange
@@ -162,8 +163,10 @@ pub fn pitch_to_spiral(pitch: f32, octave_up: f32) -> Option<SpiralPoint> {
     }
 
     let pitch = f64::from(pitch);
-    let angle = std::f64::consts::FRAC_PI_2 - pitch * std::f64::consts::TAU / 12.0;
-    let radius = pitch - f64::from(DISPLAY_PITCH_MIN) + f64::from(octave_up);
+    let angle =
+        std::f64::consts::FRAC_PI_2 - pitch * std::f64::consts::TAU / f64::from(SPIRAL_TURN_PITCH);
+    let radius =
+        pitch - f64::from(DISPLAY_PITCH_MIN) + f64::from(octave_up) * f64::from(SPIRAL_TURN_PITCH);
     let point = SpiralPoint {
         x: (radius * angle.cos()) as f32,
         y: (radius * angle.sin()) as f32,
@@ -194,12 +197,24 @@ mod tests {
     }
 
     #[test]
-    fn octave_up_adds_only_a_radial_display_offset() {
+    fn octave_up_moves_between_turns_without_changing_angle() {
         let base = pitch_to_spiral(69.0, 0.0).unwrap();
+        let halfway = pitch_to_spiral(69.0, 0.5).unwrap();
         let raised = pitch_to_spiral(69.0, 1.0).unwrap();
+        let next_octave = pitch_to_spiral(81.0, 0.0).unwrap();
 
-        assert!((radius(raised) - radius(base) - 1.0).abs() < 1e-4);
-        assert!((base.x * raised.y - base.y * raised.x).abs() < 1e-3);
+        assert!((radius(halfway) - radius(base) - 6.0).abs() < 1e-4);
+        assert!((radius(raised) - radius(base) - 12.0).abs() < 1e-4);
+        for point in [halfway, raised] {
+            assert!((base.x * point.y - base.y * point.x).abs() < 1e-3);
+        }
+        assert!((halfway.x - (base.x + raised.x) * 0.5).abs() < 1e-4);
+        assert!((halfway.y - (base.y + raised.y) * 0.5).abs() < 1e-4);
+        assert!((raised.x - next_octave.x).abs() < 1e-4);
+        assert!((raised.y - next_octave.y).abs() < 1e-4);
+
+        let upper_edge = pitch_to_spiral(DISPLAY_PITCH_MAX, 1.0).unwrap();
+        assert!((radius(upper_edge) - (DISPLAY_PITCH_MAX - DISPLAY_PITCH_MIN + 12.0)).abs() < 1e-4);
     }
 
     #[test]
