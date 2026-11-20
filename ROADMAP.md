@@ -546,17 +546,16 @@ do not expose mutable DSP state to the editor.
 
 **Acceptance criteria**
 
-- [x] A labeled 4-by-4 routing matrix uses source rows and destination columns,
-  includes self-feedback routes, and displays signed values.
-- [x] The envelope/LFO assignment matrix has rows for both envelopes and LFOs
-  and columns for all operators. Its knobs cover -1..=1 through Truce's
-  normalized host-parameter interface.
+- [x] A labeled modulation matrix has operator, envelope, and LFO source rows,
+  and frequency and amplitude columns for each operator. Operator-to-frequency
+  cells include self-feedback; envelope/LFO-to-amplitude cells use the existing
+  signed assignments. Unsupported cells remain empty.
 - [x] Route and assignment cells use host edit gestures, follow host changes,
   and preserve signed values through available state round trips.
 - [x] Route and assignment changes are applied at process-block boundaries;
   routing-history preservation and the one-sample delay remain covered by
   plugin regressions.
-- [x] Both matrices remain usable in the resizable editor at its minimum size
+- [x] The matrix remains usable in the resizable editor at its minimum size
   through the existing scrollable layout; the editor does not process audio.
 
 ### 6. Pitch visualization and dataflow documentation
@@ -567,12 +566,27 @@ reference for review.
 
 **Acceptance criteria**
 
-- Each operator is positioned from its current `result_pitch`; each spiral
-  turn represents 12 semitones.
-- Visualization handles the documented pitch range and octave blend without
-  accessing or mutating DSP state directly.
+- Show one point for each of the four operators of the most recently started
+  voice, using its current `result_pitch` and pitch modulation through its
+  release, and retain its final pitch after it ends. Publish bounded,
+  read-only snapshots at process-block boundaries through an explicit control
+  interface.
+- Map in-range pitches with
+  `angle = pi/2 - result_pitch * 2*pi/12` and
+  `radius = result_pitch - (-64) + 12 * octave_up`; X increases right and Y up.
+  `octave_up` is a visualization-only radial offset of up to one turn.
+- Keep the displayed pitch range fixed at -64..=190 semitones. Preserve actual
+  DSP pitches outside that range and show clear off-scale indicators; finite
+  extreme values must never create invalid geometry.
 - The dataflow diagram reflects the actual routing delay, envelope/LFO
   amplitude shaping, oscillator blend, carrier summing, and final output path.
+
+The current diagram was checked against the engine, oscillator, operator
+signal, and plugin processing code. It already matches the one-sample routing
+delay (including self-feedback), shared-phase lower/upper oscillator blend,
+unclamped envelope/LFO shaping, carrier sum, velocity and voice-stealing fade,
+voice sum, and per-sample master gain, so no signal-flow edit is needed for
+this increment.
 
 ## Iteration and completion rules
 

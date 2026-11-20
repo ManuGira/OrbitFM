@@ -16,6 +16,16 @@ envelopes, LFOs, and modulation are intentionally deferred.
   CLAP/VST3/standalone formats
 - egui through `truce-egui` for the plugin editor
 
+## Editor layout
+
+The Main tab shows operators, envelopes, and the pitch spiral in three columns,
+with carrier levels and master volume below. Each operator panel contains Mod,
+Tune, and Octave controls. The Matrix tab shows the modulation matrix: rows are
+sources and each operator has frequency and amplitude columns. Only
+operator-to-frequency and envelope/LFO-to-amplitude routes are currently
+available; the other cells are empty. Each tab scrolls horizontally and
+vertically when the window is too small to show all controls.
+
 ## Install VST3 for the current Windows user
 
 From the project directory in a Visual Studio developer shell, build and install
