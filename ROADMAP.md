@@ -546,17 +546,16 @@ do not expose mutable DSP state to the editor.
 
 **Acceptance criteria**
 
-- [x] A labeled 4-by-4 routing matrix uses source rows and destination columns,
-  includes self-feedback routes, and displays signed values.
-- [x] The envelope/LFO assignment matrix has rows for both envelopes and LFOs
-  and columns for all operators. Its knobs cover -1..=1 through Truce's
-  normalized host-parameter interface.
+- [x] A labeled modulation matrix has operator, envelope, and LFO source rows,
+  and frequency and amplitude columns for each operator. Operator-to-frequency
+  cells include self-feedback; envelope/LFO-to-amplitude cells use the existing
+  signed assignments. Unsupported cells remain empty.
 - [x] Route and assignment cells use host edit gestures, follow host changes,
   and preserve signed values through available state round trips.
 - [x] Route and assignment changes are applied at process-block boundaries;
   routing-history preservation and the one-sample delay remain covered by
   plugin regressions.
-- [x] Both matrices remain usable in the resizable editor at its minimum size
+- [x] The matrix remains usable in the resizable editor at its minimum size
   through the existing scrollable layout; the editor does not process audio.
 
 ### 6. Pitch visualization and dataflow documentation

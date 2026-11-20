@@ -14,17 +14,111 @@ mod widgets;
 type Ctx = PluginContext<OrbitFmParams>;
 
 const KNOB_GAP: f32 = 8.0;
-const ROUTING_PARAMETER_IDS: [[P; 4]; 4] = [
-    [P::Route0To0, P::Route0To1, P::Route0To2, P::Route0To3],
-    [P::Route1To0, P::Route1To1, P::Route1To2, P::Route1To3],
-    [P::Route2To0, P::Route2To1, P::Route2To2, P::Route2To3],
-    [P::Route3To0, P::Route3To1, P::Route3To2, P::Route3To3],
-];
-const ASSIGNMENT_PARAMETER_IDS: [[P; 4]; 4] = [
-    [P::Env0Op0, P::Env0Op1, P::Env0Op2, P::Env0Op3],
-    [P::Env1Op0, P::Env1Op1, P::Env1Op2, P::Env1Op3],
-    [P::Lfo0Op0, P::Lfo0Op1, P::Lfo0Op2, P::Lfo0Op3],
-    [P::Lfo1Op0, P::Lfo1Op1, P::Lfo1Op2, P::Lfo1Op3],
+const MODULATION_ROWS: [(&str, [Option<P>; 8]); 8] = [
+    (
+        "Op 0",
+        [
+            Some(P::Route0To0),
+            None,
+            Some(P::Route0To1),
+            None,
+            Some(P::Route0To2),
+            None,
+            Some(P::Route0To3),
+            None,
+        ],
+    ),
+    (
+        "Op 1",
+        [
+            Some(P::Route1To0),
+            None,
+            Some(P::Route1To1),
+            None,
+            Some(P::Route1To2),
+            None,
+            Some(P::Route1To3),
+            None,
+        ],
+    ),
+    (
+        "Op 2",
+        [
+            Some(P::Route2To0),
+            None,
+            Some(P::Route2To1),
+            None,
+            Some(P::Route2To2),
+            None,
+            Some(P::Route2To3),
+            None,
+        ],
+    ),
+    (
+        "Op 3",
+        [
+            Some(P::Route3To0),
+            None,
+            Some(P::Route3To1),
+            None,
+            Some(P::Route3To2),
+            None,
+            Some(P::Route3To3),
+            None,
+        ],
+    ),
+    (
+        "Env 0",
+        [
+            None,
+            Some(P::Env0Op0),
+            None,
+            Some(P::Env0Op1),
+            None,
+            Some(P::Env0Op2),
+            None,
+            Some(P::Env0Op3),
+        ],
+    ),
+    (
+        "Env 1",
+        [
+            None,
+            Some(P::Env1Op0),
+            None,
+            Some(P::Env1Op1),
+            None,
+            Some(P::Env1Op2),
+            None,
+            Some(P::Env1Op3),
+        ],
+    ),
+    (
+        "LFO 0",
+        [
+            None,
+            Some(P::Lfo0Op0),
+            None,
+            Some(P::Lfo0Op1),
+            None,
+            Some(P::Lfo0Op2),
+            None,
+            Some(P::Lfo0Op3),
+        ],
+    ),
+    (
+        "LFO 1",
+        [
+            None,
+            Some(P::Lfo1Op0),
+            None,
+            Some(P::Lfo1Op1),
+            None,
+            Some(P::Lfo1Op2),
+            None,
+            Some(P::Lfo1Op3),
+        ],
+    ),
 ];
 
 fn envelope_group(ui: &mut egui::Ui, state: &Ctx, title: &str, ids: [P; 4]) {
@@ -46,63 +140,33 @@ fn envelope_group(ui: &mut egui::Ui, state: &Ctx, title: &str, ids: [P; 4]) {
     });
 }
 
-fn parameter_matrix(
-    ui: &mut egui::Ui,
-    state: &Ctx,
-    title: &str,
-    grid_id: &'static str,
-    row_labels: [&str; 4],
-    column_labels: [&str; 4],
-    parameter_ids: [[P; 4]; 4],
-) {
+fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
     ui.group(|ui| {
         ui.vertical(|ui| {
-            ui.label(egui::RichText::new(title).heading());
-            egui::ScrollArea::vertical()
-                .id_salt(grid_id)
-                .max_height(240.0)
+            ui.label(egui::RichText::new("Modulation Matrix").heading());
+            egui::Grid::new("modulation_matrix")
+                .spacing([8.0, 4.0])
                 .show(ui, |ui| {
-                    egui::Grid::new(grid_id).spacing([8.0, 4.0]).show(ui, |ui| {
-                        ui.label("");
-                        for label in column_labels {
-                            ui.label(label);
+                    ui.label("Source");
+                    for operator in 0..4 {
+                        ui.label(format!("Op {operator}\nFreq"));
+                        ui.label(format!("Op {operator}\nAmp"));
+                    }
+                    ui.end_row();
+                    for (label, ids) in MODULATION_ROWS {
+                        ui.label(label);
+                        for id in ids {
+                            if let Some(id) = id {
+                                widgets::knob(ui, state, id);
+                            } else {
+                                ui.label("");
+                            }
                         }
                         ui.end_row();
-                        for (label, ids) in row_labels.into_iter().zip(parameter_ids) {
-                            ui.label(label);
-                            for id in ids {
-                                widgets::knob(ui, state, id);
-                            }
-                            ui.end_row();
-                        }
-                    });
+                    }
                 });
         });
     });
-}
-
-fn routing_matrix(ui: &mut egui::Ui, state: &Ctx) {
-    parameter_matrix(
-        ui,
-        state,
-        "Operator Routing (source rows -> destination columns)",
-        "operator_routing",
-        ["From Op 0", "From Op 1", "From Op 2", "From Op 3"],
-        ["To Op 0", "To Op 1", "To Op 2", "To Op 3"],
-        ROUTING_PARAMETER_IDS,
-    );
-}
-
-fn assignment_matrix(ui: &mut egui::Ui, state: &Ctx) {
-    parameter_matrix(
-        ui,
-        state,
-        "Amplitude Assignment",
-        "amplitude_assignment",
-        ["Env 0", "Env 1", "LFO 0", "LFO 1"],
-        ["Op 0", "Op 1", "Op 2", "Op 3"],
-        ASSIGNMENT_PARAMETER_IDS,
-    );
 }
 
 fn pitch_config_error_message(error: PitchConfigError) -> String {
@@ -211,9 +275,7 @@ fn editor_contents(ui: &mut egui::Ui, state: &Ctx, pitch_snapshot: &PitchSnapsho
             });
             ui.separator();
             ui.add_space(8.0);
-            routing_matrix(ui, state);
-            ui.add_space(8.0);
-            assignment_matrix(ui, state);
+            modulation_matrix(ui, state);
             ui.separator();
             ui.vertical(|ui| {
                 ui.heading("OrbitFM");
@@ -256,8 +318,43 @@ mod tests {
         (output, scroll_id.unwrap())
     }
 
+    fn render_matrix(
+        context: &egui::Context,
+        state: &Ctx,
+        events: Vec<egui::Event>,
+    ) -> egui::FullOutput {
+        context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 800.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| modulation_matrix(ui, state),
+        )
+    }
+
+    fn drag_matrix_cell(context: &egui::Context, state: &Ctx, start: egui::Pos2) {
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        render_matrix(
+            context,
+            state,
+            vec![egui::Event::PointerMoved(start), button(start, true)],
+        );
+        let end = start - egui::vec2(0.0, 25.0);
+        render_matrix(context, state, vec![egui::Event::PointerMoved(end)]);
+        render_matrix(context, state, vec![button(end, false)]);
+    }
+
     #[test]
-    fn editor_places_columns_above_matrices_and_master() {
+    fn editor_places_columns_above_matrix_and_master() {
         let context = egui::Context::default();
         let state = widgets::tests::layout_test_context();
         let (output, _) = render_layout(&context, &state, egui::vec2(1040.0, 1800.0));
@@ -268,18 +365,14 @@ mod tests {
         let env0 = text_position(&output, "Envelope 0");
         let env1 = text_position(&output, "Envelope 1");
         let spiral = text_position(&output, "Live Operator Pitch Spiral");
-        let routing = text_position(
-            &output,
-            "Operator Routing (source rows -> destination columns)",
-        );
-        let assignment = text_position(&output, "Amplitude Assignment");
+        let matrix = text_position(&output, "Modulation Matrix");
         let master = text_position(&output, "Master");
 
         assert!(op0.x < env0.x && env0.x < spiral.x);
         assert!(op0.y < op1.y && op1.y < op3.y);
         assert!(env0.y < env1.y);
-        assert!(routing.y > op3.y && routing.y > env1.y && routing.y > spiral.y);
-        assert!(routing.y < assignment.y && assignment.y < master.y);
+        assert!(matrix.y > op3.y && matrix.y > env1.y && matrix.y > spiral.y);
+        assert!(matrix.y < master.y);
         assert!(output.shapes.iter().all(|clipped| match &clipped.shape {
             egui::Shape::Text(shape) =>
                 !shape.galley.job.text.contains("use of Widget ID")
@@ -310,6 +403,14 @@ mod tests {
 
         let mut scroll = egui::scroll_area::State::load(&context, scroll_id).unwrap();
         assert!(scroll.offset.x > 0.0);
+        scroll.offset = egui::vec2(200.0, 640.0);
+        scroll.store(&context, scroll_id);
+        let (matrix_output, _) = render_layout(&context, &state, size);
+        let far_column = text_position(&matrix_output, "Op 3\nAmp");
+        assert!((0.0..size.x).contains(&far_column.x));
+        assert!((0.0..size.y).contains(&far_column.y));
+
+        let mut scroll = egui::scroll_area::State::load(&context, scroll_id).unwrap();
         scroll.offset = egui::vec2(0.0, 5000.0);
         scroll.store(&context, scroll_id);
         render_layout(&context, &state, size);
@@ -319,28 +420,81 @@ mod tests {
     }
 
     #[test]
-    fn routing_matrix_rows_are_sources_and_columns_are_destinations() {
-        assert_eq!(
-            ROUTING_PARAMETER_IDS,
-            [
-                [P::Route0To0, P::Route0To1, P::Route0To2, P::Route0To3],
-                [P::Route1To0, P::Route1To1, P::Route1To2, P::Route1To3],
-                [P::Route2To0, P::Route2To1, P::Route2To2, P::Route2To3],
-                [P::Route3To0, P::Route3To1, P::Route3To2, P::Route3To3],
-            ]
-        );
+    fn modulation_matrix_maps_only_existing_controls_to_their_destinations() {
+        let routing = [
+            [P::Route0To0, P::Route0To1, P::Route0To2, P::Route0To3],
+            [P::Route1To0, P::Route1To1, P::Route1To2, P::Route1To3],
+            [P::Route2To0, P::Route2To1, P::Route2To2, P::Route2To3],
+            [P::Route3To0, P::Route3To1, P::Route3To2, P::Route3To3],
+        ];
+        let assignments = [
+            [P::Env0Op0, P::Env0Op1, P::Env0Op2, P::Env0Op3],
+            [P::Env1Op0, P::Env1Op1, P::Env1Op2, P::Env1Op3],
+            [P::Lfo0Op0, P::Lfo0Op1, P::Lfo0Op2, P::Lfo0Op3],
+            [P::Lfo1Op0, P::Lfo1Op1, P::Lfo1Op2, P::Lfo1Op3],
+        ];
+        for (row, (_, cells)) in MODULATION_ROWS.iter().enumerate() {
+            for operator in 0..4 {
+                if row < 4 {
+                    assert_eq!(cells[2 * operator], Some(routing[row][operator]));
+                    assert_eq!(cells[2 * operator + 1], None);
+                } else {
+                    assert_eq!(cells[2 * operator], None);
+                    assert_eq!(
+                        cells[2 * operator + 1],
+                        Some(assignments[row - 4][operator])
+                    );
+                }
+            }
+        }
     }
 
     #[test]
-    fn assignment_matrix_rows_follow_source_order_and_operator_columns() {
+    fn matrix_renders_32_knobs_and_edits_only_supported_cells() {
+        let context = egui::Context::default();
+        let state = widgets::tests::layout_test_context();
+        render_matrix(&context, &state, Vec::new());
+        let output = render_matrix(&context, &state, Vec::new());
+        let points: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Circle(circle) if circle.radius == 14.0 => Some(circle.center),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(points.len(), 32);
+
+        for operator in 0..4 {
+            assert!(points[operator].x < points[16 + operator].x);
+            assert!(points[16 + operator].y > points[operator].y);
+            if operator < 3 {
+                assert!(points[16 + operator].x < points[operator + 1].x);
+            }
+        }
+
+        let ids: Vec<_> = MODULATION_ROWS
+            .iter()
+            .flat_map(|(_, cells)| cells.iter().flatten().copied())
+            .collect();
+        let before: Vec<_> = ids.iter().map(|id| state.get_param(*id)).collect();
+        drag_matrix_cell(&context, &state, egui::pos2(points[16].x, points[0].y));
         assert_eq!(
-            ASSIGNMENT_PARAMETER_IDS,
-            [
-                [P::Env0Op0, P::Env0Op1, P::Env0Op2, P::Env0Op3],
-                [P::Env1Op0, P::Env1Op1, P::Env1Op2, P::Env1Op3],
-                [P::Lfo0Op0, P::Lfo0Op1, P::Lfo0Op2, P::Lfo0Op3],
-                [P::Lfo1Op0, P::Lfo1Op1, P::Lfo1Op2, P::Lfo1Op3],
-            ]
+            before,
+            ids.iter()
+                .map(|id| state.get_param(*id))
+                .collect::<Vec<_>>()
         );
+
+        drag_matrix_cell(&context, &state, points[6]);
+        drag_matrix_cell(&context, &state, points[17]);
+        for (index, id) in ids.iter().copied().enumerate() {
+            let current = state.get_param(id);
+            if id == P::Route1To2 || id == P::Env0Op1 {
+                assert_ne!(current, before[index], "{id:?}");
+            } else {
+                assert_eq!(current, before[index]);
+            }
+        }
     }
 }
