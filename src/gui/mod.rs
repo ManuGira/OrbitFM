@@ -192,8 +192,9 @@ fn pitch_config_error_message(error: PitchConfigError) -> String {
 
 pub fn editor(params: Arc<OrbitFmParams>) -> Box<dyn Editor> {
     let pitch_snapshot = Arc::clone(&params.pitch_snapshot);
-    EguiEditor::new(params, (1040, 760), move |ui: &mut egui::Ui, state| {
-        editor_contents(ui, state, &pitch_snapshot);
+    let mut tab = EditorTab::Main;
+    EguiEditor::new(params, (1040, 820), move |ui: &mut egui::Ui, state| {
+        editor_contents(ui, state, &pitch_snapshot, &mut tab);
     })
     .resizable(true)
     .min_size((340, 240))
@@ -201,11 +202,36 @@ pub fn editor(params: Arc<OrbitFmParams>) -> Box<dyn Editor> {
     .into_editor()
 }
 
-fn editor_contents(ui: &mut egui::Ui, state: &Ctx, pitch_snapshot: &PitchSnapshot) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EditorTab {
+    Main,
+    Matrix,
+}
+
+fn editor_contents(
+    ui: &mut egui::Ui,
+    state: &Ctx,
+    pitch_snapshot: &PitchSnapshot,
+    tab: &mut EditorTab,
+) {
+    ui.horizontal(|ui| {
+        ui.selectable_value(tab, EditorTab::Main, "Main");
+        ui.selectable_value(tab, EditorTab::Matrix, "Matrix");
+    });
+    ui.separator();
+
+    let scroll_id = match tab {
+        EditorTab::Main => "orbitfm.main.scroll",
+        EditorTab::Matrix => "orbitfm.matrix.scroll",
+    };
     egui::ScrollArea::both()
-        .id_salt("orbitfm.editor.scroll")
+        .id_salt(scroll_id)
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            if *tab == EditorTab::Matrix {
+                modulation_matrix(ui, state);
+                return;
+            }
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.heading("Operator Controls");
@@ -274,9 +300,6 @@ fn editor_contents(ui: &mut egui::Ui, state: &Ctx, pitch_snapshot: &PitchSnapsho
                 });
             });
             ui.separator();
-            ui.add_space(8.0);
-            modulation_matrix(ui, state);
-            ui.separator();
             ui.vertical(|ui| {
                 ui.heading("OrbitFM");
                 param_knob(ui, state, P::MasterVolume, "Master");
@@ -287,6 +310,12 @@ fn editor_contents(ui: &mut egui::Ui, state: &Ctx, pitch_snapshot: &PitchSnapsho
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn has_text(output: &egui::FullOutput, text: &str) -> bool {
+        output.shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Text(shape) if shape.galley.job.text == text)
+        })
+    }
 
     fn text_position(output: &egui::FullOutput, text: &str) -> egui::Pos2 {
         output
@@ -303,19 +332,49 @@ mod tests {
         context: &egui::Context,
         state: &Ctx,
         size: egui::Vec2,
+        tab: &mut EditorTab,
+        events: Vec<egui::Event>,
     ) -> (egui::FullOutput, egui::Id) {
         let mut scroll_id = None;
         let output = context.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events,
                 ..Default::default()
             },
             |ui| {
-                scroll_id = Some(ui.make_persistent_id(egui::Id::new("orbitfm.editor.scroll")));
-                editor_contents(ui, state, &state.params().pitch_snapshot);
+                editor_contents(ui, state, &state.params().pitch_snapshot, tab);
+                let id = match tab {
+                    EditorTab::Main => "orbitfm.main.scroll",
+                    EditorTab::Matrix => "orbitfm.matrix.scroll",
+                };
+                scroll_id = Some(ui.make_persistent_id(egui::Id::new(id)));
             },
         );
         (output, scroll_id.unwrap())
+    }
+
+    fn click_tab(
+        context: &egui::Context,
+        state: &Ctx,
+        size: egui::Vec2,
+        tab: &mut EditorTab,
+        pos: egui::Pos2,
+    ) -> egui::FullOutput {
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        render_layout(
+            context,
+            state,
+            size,
+            tab,
+            vec![egui::Event::PointerMoved(pos), button(true)],
+        );
+        render_layout(context, state, size, tab, vec![button(false)]).0
     }
 
     fn render_matrix(
@@ -354,10 +413,12 @@ mod tests {
     }
 
     #[test]
-    fn editor_places_columns_above_matrix_and_master() {
+    fn tabs_show_their_controls_and_switch_back() {
         let context = egui::Context::default();
         let state = widgets::tests::layout_test_context();
-        let (output, _) = render_layout(&context, &state, egui::vec2(1040.0, 1800.0));
+        let size = egui::vec2(1040.0, 900.0);
+        let mut tab = EditorTab::Main;
+        let (output, _) = render_layout(&context, &state, size, &mut tab, Vec::new());
 
         let op0 = text_position(&output, "Operator 0");
         let op1 = text_position(&output, "Operator 1");
@@ -365,14 +426,28 @@ mod tests {
         let env0 = text_position(&output, "Envelope 0");
         let env1 = text_position(&output, "Envelope 1");
         let spiral = text_position(&output, "Live Operator Pitch Spiral");
-        let matrix = text_position(&output, "Modulation Matrix");
         let master = text_position(&output, "Master");
 
         assert!(op0.x < env0.x && env0.x < spiral.x);
         assert!(op0.y < op1.y && op1.y < op3.y);
         assert!(env0.y < env1.y);
-        assert!(matrix.y > op3.y && matrix.y > env1.y && matrix.y > spiral.y);
-        assert!(matrix.y < master.y);
+        assert!(master.y > op3.y && master.y > env1.y && master.y > spiral.y);
+        assert!(!has_text(&output, "Modulation Matrix"));
+
+        let matrix_button = text_position(&output, "Matrix") + egui::vec2(4.0, 4.0);
+        let matrix_output = click_tab(&context, &state, size, &mut tab, matrix_button);
+        assert_eq!(tab, EditorTab::Matrix);
+        assert!(has_text(&matrix_output, "Modulation Matrix"));
+        assert!(!has_text(&matrix_output, "Operator Controls"));
+        assert!(!has_text(&matrix_output, "Master"));
+        assert!(!has_text(&matrix_output, "Live Operator Pitch Spiral"));
+
+        let main_button = text_position(&matrix_output, "Main") + egui::vec2(4.0, 4.0);
+        let main_output = click_tab(&context, &state, size, &mut tab, main_button);
+        assert_eq!(tab, EditorTab::Main);
+        assert!(has_text(&main_output, "Operator Controls"));
+        assert!(has_text(&main_output, "Master"));
+        assert!(!has_text(&main_output, "Modulation Matrix"));
         assert!(output.shapes.iter().all(|clipped| match &clipped.shape {
             egui::Shape::Text(shape) =>
                 !shape.galley.job.text.contains("use of Widget ID")
@@ -386,11 +461,12 @@ mod tests {
         let context = egui::Context::default();
         let state = widgets::tests::layout_test_context();
         let size = egui::vec2(340.0, 240.0);
-        let (_, scroll_id) = render_layout(&context, &state, size);
+        let mut tab = EditorTab::Main;
+        let (_, scroll_id) = render_layout(&context, &state, size, &mut tab, Vec::new());
         let mut scroll = egui::scroll_area::State::load(&context, scroll_id).unwrap();
         scroll.offset = egui::vec2(500.0, 0.0);
         scroll.store(&context, scroll_id);
-        let (spiral_output, _) = render_layout(&context, &state, size);
+        let (spiral_output, _) = render_layout(&context, &state, size, &mut tab, Vec::new());
         let spiral = text_position(&spiral_output, "Live Operator Pitch Spiral");
         assert!(
             (0.0..size.x).contains(&spiral.x),
@@ -403,20 +479,23 @@ mod tests {
 
         let mut scroll = egui::scroll_area::State::load(&context, scroll_id).unwrap();
         assert!(scroll.offset.x > 0.0);
-        scroll.offset = egui::vec2(200.0, 640.0);
+        scroll.offset = egui::vec2(0.0, 5000.0);
         scroll.store(&context, scroll_id);
-        let (matrix_output, _) = render_layout(&context, &state, size);
+        render_layout(&context, &state, size, &mut tab, Vec::new());
+        let (bottom_output, _) = render_layout(&context, &state, size, &mut tab, Vec::new());
+        let master = text_position(&bottom_output, "Master");
+        assert!((0.0..size.y).contains(&master.y));
+
+        tab = EditorTab::Matrix;
+        let (_, matrix_scroll_id) = render_layout(&context, &state, size, &mut tab, Vec::new());
+        assert_ne!(scroll_id, matrix_scroll_id);
+        let mut matrix_scroll = egui::scroll_area::State::load(&context, matrix_scroll_id).unwrap();
+        matrix_scroll.offset = egui::vec2(200.0, 0.0);
+        matrix_scroll.store(&context, matrix_scroll_id);
+        let (matrix_output, _) = render_layout(&context, &state, size, &mut tab, Vec::new());
         let far_column = text_position(&matrix_output, "Op 3\nAmp");
         assert!((0.0..size.x).contains(&far_column.x));
         assert!((0.0..size.y).contains(&far_column.y));
-
-        let mut scroll = egui::scroll_area::State::load(&context, scroll_id).unwrap();
-        scroll.offset = egui::vec2(0.0, 5000.0);
-        scroll.store(&context, scroll_id);
-        render_layout(&context, &state, size);
-        let (bottom_output, _) = render_layout(&context, &state, size);
-        let master = text_position(&bottom_output, "Master");
-        assert!((0.0..size.y).contains(&master.y));
     }
 
     #[test]

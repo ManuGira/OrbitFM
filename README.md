@@ -18,11 +18,11 @@ envelopes, LFOs, and modulation are intentionally deferred.
 
 ## Editor layout
 
-Operators, envelopes, and the pitch spiral appear in three columns. The
-modulation matrix follows below, with master volume at the bottom. Matrix rows
-are sources and each operator has frequency and amplitude columns. Only
+The Main tab shows operators, envelopes, and the pitch spiral in three columns,
+with master volume below. The Matrix tab shows the modulation matrix: rows are
+sources and each operator has frequency and amplitude columns. Only
 operator-to-frequency and envelope/LFO-to-amplitude routes are currently
-available; the other cells are empty. The editor scrolls horizontally and
+available; the other cells are empty. Each tab scrolls horizontally and
 vertically when the window is too small to show all controls.
 
 ## Install VST3 for the current Windows user
