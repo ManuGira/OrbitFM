@@ -32,17 +32,16 @@ fn pitch_reference_dropdown(ui: &mut egui::Ui, state: &Ctx, operator: usize, id:
     ui.label(egui::RichText::new("Reference").small());
 }
 
-pub(super) fn operator_panel(ui: &mut egui::Ui, state: &Ctx, operator: usize, ids: [P; 5]) {
-    let [reference, tune, carrier, modulator, octave] = ids;
+pub(super) fn operator_panel(ui: &mut egui::Ui, state: &Ctx, operator: usize, ids: [P; 4]) {
+    let [reference, modulator, tune, octave] = ids;
     ui.group(|ui| {
         ui.vertical(|ui| {
             ui.label(egui::RichText::new(format!("Operator {operator}")).heading());
             pitch_reference_dropdown(ui, state, operator, reference);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                param_knob(ui, state, tune, "Tune");
-                param_knob(ui, state, carrier, "Carrier");
                 param_knob(ui, state, modulator, "Mod");
+                param_knob(ui, state, tune, "Tune");
                 param_knob(ui, state, octave, "Octave");
             });
         });

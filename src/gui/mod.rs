@@ -238,30 +238,26 @@ fn editor_contents(
                 for (operator, ids) in [
                     [
                         P::PitchReference0,
-                        P::TunePitch0,
-                        P::CarrierAmplitude0,
                         P::ModulatorAmplitude0,
+                        P::TunePitch0,
                         P::OctaveUp0,
                     ],
                     [
                         P::PitchReference1,
-                        P::TunePitch1,
-                        P::CarrierAmplitude1,
                         P::ModulatorAmplitude1,
+                        P::TunePitch1,
                         P::OctaveUp1,
                     ],
                     [
                         P::PitchReference2,
-                        P::TunePitch2,
-                        P::CarrierAmplitude2,
                         P::ModulatorAmplitude2,
+                        P::TunePitch2,
                         P::OctaveUp2,
                     ],
                     [
                         P::PitchReference3,
-                        P::TunePitch3,
-                        P::CarrierAmplitude3,
                         P::ModulatorAmplitude3,
+                        P::TunePitch3,
                         P::OctaveUp3,
                     ],
                 ]
@@ -302,7 +298,17 @@ fn editor_contents(
             ui.separator();
             ui.vertical(|ui| {
                 ui.heading("OrbitFM");
-                param_knob(ui, state, P::MasterVolume, "Master");
+                ui.horizontal(|ui| {
+                    for (id, label) in [
+                        (P::CarrierAmplitude0, "Carrier 0"),
+                        (P::CarrierAmplitude1, "Carrier 1"),
+                        (P::CarrierAmplitude2, "Carrier 2"),
+                        (P::CarrierAmplitude3, "Carrier 3"),
+                        (P::MasterVolume, "Master"),
+                    ] {
+                        param_knob(ui, state, id, label);
+                    }
+                });
             });
         });
 }
@@ -454,6 +460,120 @@ mod tests {
                     && !shape.galley.job.text.contains("use of ScrollArea ID"),
             _ => true,
         }));
+    }
+
+    #[test]
+    fn operator_and_carrier_knobs_are_ordered_and_edit_their_own_parameters() {
+        let context = egui::Context::default();
+        let state = widgets::tests::layout_test_context();
+        let size = egui::vec2(1040.0, 900.0);
+        let mut tab = EditorTab::Main;
+        render_layout(&context, &state, size, &mut tab, Vec::new());
+        let (output, _) = render_layout(&context, &state, size, &mut tab, Vec::new());
+        let positions = |label: &str| -> Vec<egui::Pos2> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(shape) if shape.galley.job.text == label => Some(shape.pos),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mods = positions("Mod");
+        let tunes = positions("Tune");
+        let octaves = positions("Octave");
+        assert_eq!((mods.len(), tunes.len(), octaves.len()), (4, 4, 4));
+        let operator_ids = [
+            [P::ModulatorAmplitude0, P::TunePitch0, P::OctaveUp0],
+            [P::ModulatorAmplitude1, P::TunePitch1, P::OctaveUp1],
+            [P::ModulatorAmplitude2, P::TunePitch2, P::OctaveUp2],
+            [P::ModulatorAmplitude3, P::TunePitch3, P::OctaveUp3],
+        ];
+        let mut controls = Vec::new();
+        for operator in 0..4 {
+            assert!(mods[operator].x < tunes[operator].x);
+            assert!(tunes[operator].x < octaves[operator].x);
+            assert!((mods[operator].y - tunes[operator].y).abs() < 1.0);
+            assert!((mods[operator].y - octaves[operator].y).abs() < 1.0);
+            for (position, id) in [mods[operator], tunes[operator], octaves[operator]]
+                .into_iter()
+                .zip(operator_ids[operator])
+            {
+                controls.push((position, id));
+            }
+        }
+        let carriers = [
+            ("Carrier 0", P::CarrierAmplitude0),
+            ("Carrier 1", P::CarrierAmplitude1),
+            ("Carrier 2", P::CarrierAmplitude2),
+            ("Carrier 3", P::CarrierAmplitude3),
+            ("Master", P::MasterVolume),
+        ];
+        let mut previous_x = f32::NEG_INFINITY;
+        for (label, id) in carriers {
+            let position = text_position(&output, label);
+            assert!(position.x > previous_x);
+            assert!(position.y > mods[3].y);
+            previous_x = position.x;
+            controls.push((position, id));
+        }
+
+        for (position, target) in &controls {
+            let before: Vec<_> = controls
+                .iter()
+                .map(|(_, id)| state.get_param(*id))
+                .collect();
+            let start = *position + egui::vec2(5.0, -40.0);
+            let end = start
+                + egui::vec2(
+                    0.0,
+                    if state.get_param(*target) >= 0.9 {
+                        25.0
+                    } else {
+                        -25.0
+                    },
+                );
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            };
+            render_layout(
+                &context,
+                &state,
+                size,
+                &mut tab,
+                vec![egui::Event::PointerMoved(start)],
+            );
+            render_layout(&context, &state, size, &mut tab, vec![button(start, true)]);
+            render_layout(
+                &context,
+                &state,
+                size,
+                &mut tab,
+                vec![egui::Event::PointerMoved(end)],
+            );
+            render_layout(&context, &state, size, &mut tab, vec![button(end, false)]);
+            for (index, (_, id)) in controls.iter().enumerate() {
+                if id == target {
+                    assert_ne!(
+                        state.get_param(*id),
+                        before[index],
+                        "{id:?}: start {start:?}, changed {:?}",
+                        controls
+                            .iter()
+                            .zip(&before)
+                            .filter(|((_, id), old)| state.get_param(*id) != **old)
+                            .map(|((_, id), _)| *id)
+                            .collect::<Vec<_>>()
+                    );
+                } else {
+                    assert_eq!(state.get_param(*id), before[index], "{id:?}");
+                }
+            }
+        }
     }
 
     #[test]
