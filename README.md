@@ -26,6 +26,10 @@ operator-to-frequency and envelope/LFO-to-amplitude routes are currently
 available; the other cells are empty. Each tab scrolls horizontally and
 vertically when the window is too small to show all controls.
 
+Matrix knobs can be dragged vertically; hold Shift for finer adjustment.
+Double-click to reset a knob, or focus it and use the up and down arrow keys
+to adjust it by 0.02.
+
 ## Install VST3 for the current Windows user
 
 From the project directory in a Visual Studio developer shell, build and install

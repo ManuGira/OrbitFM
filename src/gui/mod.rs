@@ -157,7 +157,7 @@ fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
                         ui.label(label);
                         for id in ids {
                             if let Some(id) = id {
-                                widgets::knob(ui, state, id);
+                                widgets::knob(ui, state, id, None);
                             } else {
                                 ui.label("");
                             }
