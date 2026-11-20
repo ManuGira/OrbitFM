@@ -223,12 +223,13 @@ Create a dataflow diagram illustrating how the oscillator outputs, envelopes, LF
 
 ### Live visualization
 
-Show one point for each operator of every active voice, including voices in
-release. The plotted pitch is the voice's current, un-clamped `result_pitch`,
-including pitch modulation; it is not the host base pitch or the
-frequency-conversion pitch. The editor receives bounded, read-only snapshots
-through an explicit control interface and never reads or mutates DSP voice
-state.
+Show one point for each operator of the most recently started voice, including
+while it is in release. Keep its last pitch displayed after the voice ends
+until a newer note starts. The plotted pitch is the voice's current,
+un-clamped `result_pitch`, including pitch modulation; it is not the host base
+pitch or the frequency-conversion pitch. The editor receives bounded,
+read-only snapshots through an explicit control interface and never reads or
+mutates DSP voice state.
 
 Each spiral turn represents 12 semitones. Use the fixed displayed pitch range
 -64..=190 semitones. Pitches outside this range retain their actual DSP value

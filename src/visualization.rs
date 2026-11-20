@@ -12,6 +12,7 @@ pub struct PitchSnapshotFrame {
     pub active_voices: [bool; VOICE_CAPACITY],
     pub result_pitches: [[f32; OPERATOR_COUNT]; VOICE_CAPACITY],
     pub octave_ups: [f32; OPERATOR_COUNT],
+    pub displayed_voice: Option<usize>,
 }
 
 impl Default for PitchSnapshotFrame {
@@ -20,6 +21,7 @@ impl Default for PitchSnapshotFrame {
             active_voices: [false; VOICE_CAPACITY],
             result_pitches: [[0.0; OPERATOR_COUNT]; VOICE_CAPACITY],
             octave_ups: [0.0; OPERATOR_COUNT],
+            displayed_voice: None,
         }
     }
 }
@@ -34,6 +36,7 @@ pub struct PitchSnapshot {
     active_voices: AtomicU32,
     result_pitches: [[AtomicU32; OPERATOR_COUNT]; VOICE_CAPACITY],
     octave_ups: [AtomicU32; OPERATOR_COUNT],
+    displayed_voice: AtomicU32,
 }
 
 impl Default for PitchSnapshot {
@@ -45,6 +48,7 @@ impl Default for PitchSnapshot {
                 std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits()))
             }),
             octave_ups: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
+            displayed_voice: AtomicU32::new(VOICE_CAPACITY as u32),
         }
     }
 }
@@ -69,6 +73,13 @@ impl PitchSnapshot {
         for (slot, octave_up) in self.octave_ups.iter().zip(frame.octave_ups) {
             slot.store(octave_up.to_bits(), Ordering::SeqCst);
         }
+        self.displayed_voice.store(
+            frame
+                .displayed_voice
+                .filter(|voice| *voice < VOICE_CAPACITY)
+                .map_or(VOICE_CAPACITY as u32, |voice| voice as u32),
+            Ordering::SeqCst,
+        );
 
         self.sequence.fetch_add(1, Ordering::SeqCst);
     }
@@ -100,6 +111,8 @@ impl PitchSnapshot {
             for (octave_up, slot) in frame.octave_ups.iter_mut().zip(&self.octave_ups) {
                 *octave_up = f32::from_bits(slot.load(Ordering::SeqCst));
             }
+            let displayed_voice = self.displayed_voice.load(Ordering::SeqCst) as usize;
+            frame.displayed_voice = (displayed_voice < VOICE_CAPACITY).then_some(displayed_voice);
 
             let after = self.sequence.load(Ordering::SeqCst);
             if before == after {
@@ -235,6 +248,7 @@ mod tests {
         let mut frame = PitchSnapshotFrame::default();
         frame.active_voices[0] = true;
         frame.active_voices[VOICE_CAPACITY - 1] = true;
+        frame.displayed_voice = Some(VOICE_CAPACITY - 1);
         frame.result_pitches[0] = [60.0, 72.5, -64.0, 190.0];
         frame.result_pitches[VOICE_CAPACITY - 1] = [127.0; OPERATOR_COUNT];
         frame.octave_ups = [0.0, 0.25, 0.5, 1.0];

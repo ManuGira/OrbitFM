@@ -34,7 +34,7 @@ pub(super) fn show(ui: &mut egui::Ui, snapshot: &PitchSnapshot) {
 
     ui.group(|ui| {
         ui.label(egui::RichText::new("Live Operator Pitch Spiral").heading());
-        ui.label("One turn = 12 semitones; active release tails remain visible.");
+        ui.label("Only the most recent note is shown; its pitch remains after release.");
 
         let side = ui.available_width().clamp(220.0, 360.0);
         let (rect, _) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
@@ -69,13 +69,8 @@ pub(super) fn show(ui: &mut egui::Ui, snapshot: &PitchSnapshot) {
             egui::Stroke::new(1.0_f32, ui.visuals().weak_text_color()),
         );
 
-        let mut active_count = 0;
         let mut off_scale = Vec::new();
-        for voice in 0..frame.active_voices.len() {
-            if !frame.active_voices[voice] {
-                continue;
-            }
-            active_count += 1;
+        if let Some(voice) = frame.displayed_voice {
             for (operator, color) in OPERATOR_COLORS.iter().copied().enumerate() {
                 let pitch = frame.result_pitches[voice][operator];
                 let octave_up = frame.octave_ups[operator];
@@ -130,8 +125,19 @@ pub(super) fn show(ui: &mut egui::Ui, snapshot: &PitchSnapshot) {
         ui.label(format!(
             "Displayed range: {DISPLAY_PITCH_MIN:.0}..={DISPLAY_PITCH_MAX:.0} st"
         ));
-        if active_count == 0 {
-            ui.label("No active voices.");
+        match frame.displayed_voice {
+            Some(voice) if frame.active_voices[voice] => {
+                ui.label(format!("Most recent voice: {}", voice + 1));
+            }
+            Some(voice) => {
+                ui.label(format!(
+                    "Most recent voice: {} (ended; pitch held)",
+                    voice + 1
+                ));
+            }
+            None => {
+                ui.label("No voice received.");
+            }
         }
         for (voice, operator, pitch, range) in off_scale {
             let description = match range {

@@ -172,6 +172,7 @@ pub struct SynthEngine {
     routing_matrix: OperatorRoutingMatrix,
     // Voice indices in allocation order, oldest first.
     order: [usize; VOICE_CAPACITY],
+    last_started_voice: Option<usize>,
     sample_rate_hz: f32,
     fade_step: f32,
 }
@@ -188,6 +189,7 @@ impl Default for SynthEngine {
             octave_ups: DEFAULT_OCTAVE_UPS,
             routing_matrix: OperatorRoutingMatrix::default(),
             order: std::array::from_fn(|index| index),
+            last_started_voice: None,
             sample_rate_hz: 44_100.0,
             fade_step: 1.0 / (44_100.0 * NOTE_FADE_SECONDS),
         }
@@ -198,6 +200,7 @@ impl SynthEngine {
     pub(crate) fn publish_pitch_snapshot(&self, snapshot: &PitchSnapshot) {
         let mut frame = PitchSnapshotFrame {
             octave_ups: self.octave_ups,
+            displayed_voice: self.last_started_voice,
             ..PitchSnapshotFrame::default()
         };
         for (index, voice) in self.voices.iter().enumerate() {
@@ -206,6 +209,11 @@ impl SynthEngine {
                 for (operator, pitch) in voice.operator_pitches.iter().enumerate() {
                     frame.result_pitches[index][operator] = pitch.result_pitch;
                 }
+            }
+        }
+        if let Some(index) = self.last_started_voice {
+            for (operator, pitch) in self.voices[index].operator_pitches.iter().enumerate() {
+                frame.result_pitches[index][operator] = pitch.result_pitch;
             }
         }
         snapshot.publish(&frame);
@@ -222,6 +230,7 @@ impl SynthEngine {
         self.octave_ups = DEFAULT_OCTAVE_UPS;
         self.routing_matrix = OperatorRoutingMatrix::default();
         self.order = std::array::from_fn(|index| index);
+        self.last_started_voice = None;
         self.fade_step = 1.0 / (self.sample_rate_hz * NOTE_FADE_SECONDS);
     }
 
@@ -253,6 +262,7 @@ impl SynthEngine {
                 };
                 if let Ok(operator_pitches) = self.pitch_config.resolve(f32::from(note.pitch)) {
                     self.voices[index].start(note, velocity, self.sample_rate_hz, operator_pitches);
+                    self.last_started_voice = Some(index);
                 }
             }
             EventBody::NoteOn {
@@ -667,13 +677,14 @@ mod tests {
         let frame = snapshot.read_latest().unwrap();
         assert!(frame.active_voices[0]);
         assert!(frame.active_voices[1]);
+        assert_eq!(frame.displayed_voice, Some(1));
         assert_eq!(
             frame.result_pitches[0][0],
             engine.voices[0].operator_pitches[0].result_pitch
         );
         assert!(frame.result_pitches[0][0] > 60.0);
 
-        engine.handle_event(&note_off(0, 0, 60));
+        engine.handle_event(&note_off(0, 0, 67));
         engine.publish_pitch_snapshot(&snapshot);
         assert!(snapshot.read_latest().unwrap().active_voices[0]);
         for _ in 0..64 {
@@ -681,9 +692,27 @@ mod tests {
         }
         engine.publish_pitch_snapshot(&snapshot);
         let frame = snapshot.read_latest().unwrap();
+        assert!(frame.active_voices[0]);
+        assert!(!frame.active_voices[1]);
+        assert_eq!(frame.displayed_voice, Some(1));
+        assert_eq!(
+            frame.result_pitches[1][0],
+            engine.voices[1].operator_pitches[0].result_pitch
+        );
+        assert_ne!(frame.result_pitches[1], [0.0; OPERATOR_COUNT]);
+
+        engine.handle_event(&note_off(0, 0, 60));
+        for _ in 0..64 {
+            engine.next_sample();
+        }
+        engine.publish_pitch_snapshot(&snapshot);
+        let frame = snapshot.read_latest().unwrap();
         assert!(!frame.active_voices[0]);
-        assert!(frame.active_voices[1]);
-        assert_eq!(frame.result_pitches[0], [0.0; OPERATOR_COUNT]);
+        assert_eq!(frame.displayed_voice, Some(1));
+        assert_eq!(
+            frame.result_pitches[1][0],
+            engine.voices[1].operator_pitches[0].result_pitch
+        );
 
         let mut full_engine = SynthEngine::default();
         for note in 0..VOICE_CAPACITY as u8 {
@@ -693,6 +722,7 @@ mod tests {
         full_engine.publish_pitch_snapshot(&snapshot);
         let stolen_frame = snapshot.read_latest().unwrap();
         assert!(stolen_frame.active_voices.into_iter().all(|active| active));
+        assert_eq!(stolen_frame.displayed_voice, Some(0));
         assert!(
             stolen_frame
                 .result_pitches
