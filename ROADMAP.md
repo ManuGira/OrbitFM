@@ -49,66 +49,152 @@ pitch configuration continues to accept any finite tuning value.
 
 ## Signal-flow model
 
+Arrow lines and their labels use the same category colors: pitch is dark yellow,
+frequency in Hz is blue, envelope/LFO amplitudes are dark red, modulator
+signals are yellow-green, and all other signal flows are dark green.
+
+### Two-operator overview (two of four shown)
+
 ```mermaid
+%%{init: {'themeVariables': {'fontSize': '18px'}, 'themeCSS': '.nodeLabel, .edgeLabel { font-weight: bold; }'}}%%
 flowchart TB
-    reference["Pitch reference"] -->|"ref_pitch_j"| basePitch["+"]
-    tuning["Operator tuning"] -->|"tune_pitch_j"| basePitch
-    basePitch -->|"base_pitch_j"| resultPitch["+"]
+    operatorInputs["Pitch, envelope/LFO, octave, and amplitude inputs"] --> inputSplit(( ))
+    previousModulators["Previous-sample modulator signals"] --> routingMix["Routing matrix and per-destination pitch sums"]
+    routingControls["Routing matrix controls"] --> routingMix
+    routingMix -->|"pitch_modulation_1"| op1["Operator 1"]
+    routingMix -->|"pitch_modulation_2"| op2["Operator 2"]
+    inputSplit --> op1
+    inputSplit --> op2
 
-    modulator["*"] -->|"modulator_signal_j"| history["One-sample delay"]
-    history -->|"previous_modulator_signal_i"| route["*"]
-    routing["Routing matrix"] -->|"routing_amount_i_j"| route
-    route -->|"routed_pitch_i_j"| routeSum["sum over i"]
-    routeSum -->|"pitch_modulation_j"| resultPitch
+    op1 -->|"modulator_signal_1"| storeModulators["Store current modulator signals for next sample"]
+    op2 -->|"modulator_signal_2"| storeModulators
 
-    resultPitch -->|"result_pitch_j"| conversionPitch["min with 123"]
-    conversionPitch -->|"frequency_pitch_j"| hz["pitch to Hz"]
-    hz -->|"frequency_hz_j"| limit["clamp to 0..0.245 * sample rate"]
-    sampleRate["Audio configuration"] -->|"sample_rate_hz"| limit
-    limit -->|"lower_frequency_hz_j"| oscillator["Shared phase accumulator"]
-    sampleRate -->|"sample_rate_hz"| oscillator
-    oscillator -->|"phase_cycles_j"| lower["sin(2 * pi * input)"]
-    oscillator -->|"phase_cycles_j"| upper["sin(4 * pi * input)"]
-    lower -->|"lower_signal_j"| blend["linear crossfade"]
-    upper -->|"upper_signal_j"| blend
-    octaveUp["Octave blend control"] -->|"octave_up_j"| blend
-
-    envelopes["Envelope sources"] -->|"envelope_output_e"| envWeight["*"]
-    envAssignments["Envelope assignments"] -->|"envelope_weight_e_j"| envWeight
-    envWeight -->|"weighted_envelope_e_j"| envSum["sum over e"]
-    lfos["LFO sources"] -->|"lfo_output_l"| lfoWeight["*"]
-    lfoAssignments["LFO assignments"] -->|"lfo_weight_l_j"| lfoWeight
-    lfoWeight -->|"weighted_lfo_l_j"| lfoSum["sum over l"]
-    envSum -->|"envelope_amplitude_j"| sourceSum["+"]
-    lfoSum -->|"lfo_amplitude_j"| sourceSum
-    sourceSum -->|"amplitude_j"| shape["*"]
-    blend -->|"raw_signal_j"| shape
-    shape -->|"base_signal_j"| modulator
-    modAmplitude["Modulator control"] -->|"modulator_amplitude_j"| modulator
-    shape -->|"base_signal_j"| carrier["*"]
-    carrierAmplitude["Carrier control"] -->|"carrier_amplitude_j"| carrier
-    carrier -->|"carrier_signal_j"| carrierSum["sum over j"]
-    carrierSum -->|"carrier_sum_per_voice"| velocity["*"]
-    velocityControl["Note velocity"] -->|"velocity_gain"| velocity
-    velocity -->|"velocity_scaled_voice_signal"| fade["*"]
+    op1 -->|"carrier_signal_1"| carrierSum(("Σⱼ"))
+    op2 -->|"carrier_signal_2"| carrierSum
+    carrierSum -->|"carrier_sum_per_voice"| velocity(("×"))
+    noteVelocity["Note velocity"] -->|"velocity_gain"| velocity
+    velocity -->|"velocity_scaled_voice_signal"| fade(("×"))
     fadeControl["Voice-stealing fade"] -->|"fade_gain"| fade
-    fade -->|"voice_signal"| voiceSum["sum over voices"]
-    voiceSum -->|"summed_voice_signal"| master["*"]
+    fade -->|"voice_signal"| voiceSum(("Σᵥ"))
+    voiceSum -->|"summed_voice_signal"| master(("×"))
     masterControl["Master volume control"] -->|"master_volume"| master
     master -->|"plugin_output_signal"| output["Plugin output"]
+
+    classDef operator fill:#eaf2ff,stroke:#4a6fa5,stroke-width:2px,color:#1f2937;
+    class op1,op2 operator;
+    linkStyle 0,2,5,6,9,10,11,12,13,14,15,16,17,18 stroke:#006400,stroke-width:2px,color:#006400
+
+    linkStyle 1,7,8 stroke:#6B8E23,stroke-width:2px,color:#6B8E23
+
+    linkStyle 3,4 stroke:#8B7500,stroke-width:2px,color:#8B7500
 ```
 
-The diagram shows the operator processing repeated for each operator `j` in one
-voice. Each operator's delayed modulator output can be a source `i` for any
-destination `j`; envelope `e` and LFO `l` contributions are likewise summed
-over their respective sources. The shared phase is measured in cycles and
-used before it advances. The pitch reference can be the MIDI note, constant
-pitch 60, or another operator's `base_pitch`.
+Only Operators 1 and 2 are drawn to keep the overview compact. The routing
+matrix, modulator storage, and carrier sum still represent all four operators.
+
+### Single-operator inputs and outputs
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '18px'}, 'themeCSS': '.nodeLabel, .edgeLabel { font-weight: bold; }'}}%%
+flowchart TB
+    reference["Pitch reference"]
+    tuning["Operator tuning"]
+    previousModulators["Previous modulator signals"]
+    routing["Routing matrix"]
+    sampleRate["Audio configuration"] -->|"sample_rate_hz"| sampleRateSplit(( ))
+    envelopes["Envelope source outputs"]
+    envAssignments["Envelope assignments"]
+    lfos["LFO source outputs"]
+    lfoAssignments["LFO assignments"]
+    octaveUp["Octave blend control"]
+    modAmplitude["Modulator control"]
+    carrierAmplitude["Carrier control"]
+
+    basePitch(("+"))
+    resultPitch(("+"))
+    route(("×"))
+    routeSum(("Σᵢ"))
+    conversionPitch["min with 123"]
+    hz["pitch to Hz"]
+    limit["clamp to 0..0.245 * sample rate"]
+    oscillator["Shared phase accumulator"]
+    oscillatorSplit(( ))
+    lower(("sin(2πφ)"))
+    upper(("sin(4πφ)"))
+    blend["linear crossfade"]
+
+    envWeight(("×"))
+    envSum(("Σₑ"))
+    lfoWeight(("×"))
+    lfoSum(("Σₗ"))
+    sourceSum(("+"))
+    shape(("×"))
+    shapeSplit(( ))
+    modulator(("×"))
+    carrier(("×"))
+
+    basePitch -->|"base_pitch_j"| resultPitch
+    route -->|"routed_pitch_i_j"| routeSum
+    routeSum -->|"pitch_modulation_j"| resultPitch
+    resultPitch -->|"result_pitch_j"| conversionPitch
+    conversionPitch -->|"frequency_pitch_j"| hz
+    hz -->|"frequency_hz_j"| limit
+    limit -->|"lower_frequency_hz_j"| oscillator
+    oscillator -->|"phase_cycles_j"| oscillatorSplit
+    oscillatorSplit --> lower
+    oscillatorSplit --> upper
+    lower -->|"lower_signal_j"| blend
+    upper -->|"upper_signal_j"| blend
+
+    envWeight -->|"weighted_envelope_e_j"| envSum
+    lfoWeight -->|"weighted_lfo_l_j"| lfoSum
+    envSum -->|"envelope_amplitude_j"| sourceSum
+    lfoSum -->|"lfo_amplitude_j"| sourceSum
+    sourceSum -->|"amplitude_j"| shape
+    blend -->|"raw_signal_j"| shape
+    shape -->|"base_signal_j"| shapeSplit
+    shapeSplit --> modulator
+    shapeSplit --> carrier
+
+    reference -->|"ref_pitch_j"| basePitch
+    tuning -->|"tune_pitch_j"| basePitch
+    previousModulators -->|"previous_modulator_signal_i"| route
+    routing -->|"routing_amount_i_j"| route
+    sampleRateSplit --> limit
+    sampleRateSplit --> oscillator
+    octaveUp -->|"octave_up_j"| blend
+    envelopes -->|"envelope_output_e"| envWeight
+    envAssignments -->|"envelope_weight_e_j"| envWeight
+    lfos -->|"lfo_output_l"| lfoWeight
+    lfoAssignments -->|"lfo_weight_l_j"| lfoWeight
+    modAmplitude -->|"modulator_amplitude_j"| modulator
+    carrierAmplitude -->|"carrier_amplitude_j"| carrier
+    carrier -->|"carrier_signal_j"| carrierOutput["carrier_signal_j"]
+    modulator -->|"modulator_signal_j"| modulatorOutput["modulator_signal_j"]
+    linkStyle 8,9,10,11,12,18,19,20,21,25,28,30,32,33,34,35 stroke:#006400,stroke-width:2px,color:#006400
+
+    linkStyle 1,2,3,4,5,22,23 stroke:#8B7500,stroke-width:2px,color:#8B7500
+
+    linkStyle 0,6,7,26,27 stroke:#1F5AA6,stroke-width:2px,color:#1F5AA6
+
+    linkStyle 13,14,15,16,17,29,31 stroke:#8B0000,stroke-width:2px,color:#8B0000
+
+    linkStyle 24,36 stroke:#6B8E23,stroke-width:2px,color:#6B8E23
+```
+
+The single-operator view expands the processing inside operator `j`; only its
+carrier and modulator outputs leave the boundary. Voice-level mixing and gain
+stages remain in the overview. The pitch reference can be the MIDI note,
+constant pitch 60, or another operator's `base_pitch`. Envelope and LFO sources
+and assignment controls are external inputs; each operator applies its own
+weights.
 
 Every operator-to-operator route, including self-feedback, reads the source
 operator's previous-sample `modulator_signal`. This gives every route the same
 one-sample delay and allows arbitrary cycles without recursive or
-order-dependent operator evaluation.
+order-dependent operator evaluation. The overview keeps previous-sample inputs
+separate from current modulator outputs, which are stored for the next sample
+instead of being looped back in the same graph.
 
 The lower oscillator frequency is limited to 0..=0.245 times sample rate;
 the shared-phase upper output is exactly twice that frequency and limited to
