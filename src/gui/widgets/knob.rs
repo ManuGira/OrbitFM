@@ -4,13 +4,27 @@ use truce::prelude::PluginContext;
 
 const KNOB_SIZE: egui::Vec2 = egui::vec2(38.0, 56.0);
 
-/// `values`, when supplied, contains strictly increasing plain parameter values
-/// spanning the host range. User edits snap to them; host automation need not.
+/// Colors and clockwise angles in degrees, with zero degrees pointing right.
+/// `center_index` selects the value where the active arc begins.
+pub struct KnobStyle {
+    pub active_arc_color: egui::Color32,
+    pub needle_color: egui::Color32,
+    pub background_color: egui::Color32,
+    pub track_color: egui::Color32,
+    pub text_color: egui::Color32,
+    pub angle_min: f32,
+    pub angle_max: f32,
+    pub center_index: usize,
+}
+
+/// `values` contains strictly increasing plain parameter values spanning the
+/// host range. User edits snap to them; host automation need not.
 pub fn knob<P: Params + ?Sized>(
     ui: &mut egui::Ui,
     state: &PluginContext<P>,
     id: impl Into<u32>,
-    values: Option<&[f64]>,
+    values: &[f64],
+    style: &KnobStyle,
 ) -> egui::Response {
     let id: u32 = id.into();
     let (rect, response) = ui.allocate_exact_size(KNOB_SIZE, egui::Sense::click_and_drag());
@@ -22,9 +36,20 @@ pub fn knob<P: Params + ?Sized>(
             .find(|info| info.id == id)
             .expect("knob parameter must exist")
     };
-    let steps = values.map(|values| {
+    let steps = {
         let info = param_info();
         assert!(values.len() >= 2, "knob needs at least two discrete values");
+        assert!(
+            style.center_index < values.len(),
+            "knob center index is out of range"
+        );
+        assert!(
+            style.angle_min.is_finite()
+                && style.angle_max.is_finite()
+                && (style.angle_max - style.angle_min).is_finite()
+                && style.angle_max > style.angle_min,
+            "knob angles must be finite and increasing"
+        );
         assert!(
             values.iter().all(|value| value.is_finite())
                 && values.windows(2).all(|pair| pair[0] < pair[1]),
@@ -47,7 +72,7 @@ pub fn knob<P: Params + ?Sized>(
             "knob values must span the parameter range in normalized order"
         );
         normalized
-    });
+    };
     // The editor bridge uses normalized values; Truce maps signed plain ranges.
     let mut normalized = state.get_param(id);
     let acc_id = ui.make_persistent_id(("knob:acc", id));
@@ -60,13 +85,13 @@ pub fn knob<P: Params + ?Sized>(
         ui.memory_mut(|memory| {
             memory
                 .data
-                .insert_temp(acc_id, knob_position(normalized, steps.as_deref()))
+                .insert_temp(acc_id, knob_position(normalized, &steps))
         });
     }
     if response.dragged() {
         let previous: f32 = ui
             .memory(|memory| memory.data.get_temp(acc_id))
-            .unwrap_or_else(|| knob_position(normalized, steps.as_deref()));
+            .unwrap_or_else(|| knob_position(normalized, &steps));
         let sensitivity = if ui.input(|input| input.modifiers.shift) {
             0.1
         } else {
@@ -74,8 +99,8 @@ pub fn knob<P: Params + ?Sized>(
         };
         let position = (previous - response.drag_delta().y * sensitivity / 100.0).clamp(0.0, 1.0);
         ui.memory_mut(|memory| memory.data.insert_temp(acc_id, position));
-        let next = knob_value(position, steps.as_deref());
-        if value_changed(normalized, next, steps.is_some()) {
+        let next = knob_value(position, &steps);
+        if next != normalized {
             normalized = next;
             state.set_param(id, f64::from(normalized));
         }
@@ -99,14 +124,12 @@ pub fn knob<P: Params + ?Sized>(
             )
         });
         if up != down {
-            let next = match steps.as_deref() {
-                Some(steps) if up => steps.iter().copied().find(|&step| step > normalized),
-                Some(steps) => steps.iter().rev().copied().find(|&step| step < normalized),
-                None => Some((normalized + if up { 0.01 } else { -0.01 }).clamp(0.0, 1.0)),
+            let next = if up {
+                steps.iter().copied().find(|&step| step > normalized)
+            } else {
+                steps.iter().rev().copied().find(|&step| step < normalized)
             };
-            if let Some(next) =
-                next.filter(|&next| value_changed(normalized, next, steps.is_some()))
-            {
+            if let Some(next) = next {
                 normalized = next;
                 state.automate(id, f64::from(next));
             }
@@ -120,38 +143,52 @@ pub fn knob<P: Params + ?Sized>(
         painter.circle(
             center,
             radius,
-            ui.visuals().widgets.inactive.bg_fill,
+            style.background_color,
             if response.has_focus() {
                 ui.visuals().widgets.active.fg_stroke
             } else {
                 ui.visuals().widgets.inactive.fg_stroke
             },
         );
-        let angle = std::f32::consts::TAU * (knob_position(normalized, steps.as_deref()) + 0.25);
+        let min_angle = style.angle_min.to_radians();
+        let max_angle = style.angle_max.to_radians();
+        let angle = min_angle + (max_angle - min_angle) * knob_position(normalized, &steps);
+        let center_angle = min_angle
+            + (max_angle - min_angle) * (style.center_index as f32 / (steps.len() - 1) as f32);
+        paint_arc(
+            &painter,
+            center,
+            radius,
+            min_angle,
+            max_angle,
+            style.track_color,
+        );
+        paint_arc(
+            &painter,
+            center,
+            radius,
+            center_angle,
+            angle,
+            style.active_arc_color,
+        );
         let pointer = center + egui::vec2(angle.cos(), angle.sin()) * radius * 0.7;
-        painter.line_segment([center, pointer], ui.visuals().widgets.active.fg_stroke);
+        painter.line_segment(
+            [center, pointer],
+            egui::Stroke::new(1.5_f32, style.needle_color),
+        );
         painter.text(
             egui::pos2(rect.center().x, center.y + radius + 1.0),
             egui::Align2::CENTER_TOP,
             state.format_param(id),
             egui::FontId::proportional(9.0),
-            ui.visuals().text_color(),
+            style.text_color,
         );
     }
 
     response
 }
 
-fn value_changed(previous: f32, next: f32, discrete: bool) -> bool {
-    if discrete {
-        previous != next
-    } else {
-        (previous - next).abs() > 1e-5
-    }
-}
-
-fn knob_position(value: f32, steps: Option<&[f32]>) -> f32 {
-    let Some(steps) = steps else { return value };
+fn knob_position(value: f32, steps: &[f32]) -> f32 {
     let value = value.clamp(0.0, 1.0);
     let index = steps.partition_point(|&step| step < value);
     if index == 0 {
@@ -164,11 +201,32 @@ fn knob_position(value: f32, steps: Option<&[f32]>) -> f32 {
     (index as f32 - 1.0 + fraction) / (steps.len() - 1) as f32
 }
 
-fn knob_value(position: f32, steps: Option<&[f32]>) -> f32 {
-    match steps {
-        Some(steps) => steps[(position * (steps.len() - 1) as f32).round() as usize],
-        None => position,
+fn knob_value(position: f32, steps: &[f32]) -> f32 {
+    steps[(position * (steps.len() - 1) as f32).round() as usize]
+}
+
+fn paint_arc(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    radius: f32,
+    start: f32,
+    end: f32,
+    color: egui::Color32,
+) {
+    let sweep = end - start;
+    if sweep.abs() < f32::EPSILON {
+        return;
     }
+    // Overlapping turns cannot add visible coverage beyond one complete circle.
+    let sweep = sweep.clamp(-std::f32::consts::TAU, std::f32::consts::TAU);
+    let segments = ((sweep.abs() / std::f32::consts::TAU * 64.0).ceil() as usize).max(2);
+    let points = (0..=segments)
+        .map(|index| {
+            let angle = start + sweep * index as f32 / segments as f32;
+            center + egui::vec2(angle.cos(), angle.sin()) * radius
+        })
+        .collect();
+    painter.add(egui::Shape::line(points, egui::Stroke::new(2.0_f32, color)));
 }
 
 #[cfg(test)]
@@ -178,7 +236,7 @@ mod tests {
     #[test]
     fn discrete_position_interpolates_off_grid_values_and_snaps_edits() {
         let steps = [0.0, 0.1, 0.5, 1.0];
-        assert!((knob_position(0.3, Some(&steps)) - 0.5).abs() < 1e-6);
-        assert_eq!(knob_value(0.36, Some(&steps)), 0.1);
+        assert!((knob_position(0.3, &steps) - 0.5).abs() < 1e-6);
+        assert_eq!(knob_value(0.36, &steps), 0.1);
     }
 }

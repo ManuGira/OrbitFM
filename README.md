@@ -28,7 +28,10 @@ vertically when the window is too small to show all controls.
 
 Matrix knobs can be dragged vertically; hold Shift for finer adjustment.
 Double-click to reset a knob, or focus it and use the up and down arrow keys
-to adjust it by 0.02.
+to adjust it by 0.01. Knob edits snap to 0.01 steps; host automation remains
+continuous. The overlapping 720-degree track places zero, -1, and 1 at the top;
+the active arc runs counter-clockwise for negative values and clockwise for
+positive values.
 
 ## Install VST3 for the current Windows user
 

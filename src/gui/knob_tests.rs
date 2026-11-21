@@ -6,7 +6,10 @@ pub(super) mod tests {
     use truce::params::Params;
     use truce::prelude::*;
 
-    use super::super::{Ctx, widgets::knob};
+    use super::super::{
+        Ctx, MATRIX_VALUES,
+        widgets::{KnobStyle, knob},
+    };
     use crate::plugin::{OrbitFmParams, OrbitFmParamsParamId as P};
 
     #[derive(Debug, PartialEq)]
@@ -119,7 +122,18 @@ pub(super) mod tests {
         let id = id.into();
         let mut rect = None;
         let _output = context.run_ui(input, |ui| {
-            rect = Some(knob(ui, state, id, values).rect);
+            let values = values.unwrap_or(&MATRIX_VALUES);
+            let style = KnobStyle {
+                active_arc_color: egui::Color32::RED,
+                needle_color: egui::Color32::WHITE,
+                background_color: egui::Color32::BLACK,
+                track_color: egui::Color32::GRAY,
+                text_color: egui::Color32::WHITE,
+                angle_min: -450.0,
+                angle_max: 270.0,
+                center_index: values.len() / 2,
+            };
+            rect = Some(knob(ui, state, id, values, &style).rect);
         });
         rect.expect("knob should be rendered")
     }
@@ -243,7 +257,7 @@ pub(super) mod tests {
         );
 
         render_knob(&context, &state, id, vec![key(egui::Key::ArrowUp)]);
-        assert!((params.route_0_to_1.read() - 0.02).abs() < 1e-6);
+        assert!((params.route_0_to_1.read() - 0.01).abs() < 1e-6);
         render_knob(&context, &state, id, vec![key(egui::Key::ArrowDown)]);
         assert!(params.route_0_to_1.read().abs() < 1e-6);
         let calls = bridge.calls.lock().unwrap();
@@ -325,6 +339,133 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn matrix_mapping_keeps_host_automation_continuous() {
+        let (params, state, bridge) = test_context();
+        assert_eq!(MATRIX_VALUES.len(), 201);
+        assert_eq!(MATRIX_VALUES[0], -1.0);
+        assert_eq!(MATRIX_VALUES[100], 0.0);
+        assert_eq!(MATRIX_VALUES[200], 1.0);
+        assert!(
+            MATRIX_VALUES
+                .windows(2)
+                .all(|pair| (pair[1] - pair[0] - 0.01).abs() < 1e-12)
+        );
+        params.route_0_to_1.set_value(-0.375);
+        render_knob(&egui::Context::default(), &state, P::Route0To1, vec![]);
+        assert_eq!(params.route_0_to_1.read(), -0.375);
+        assert!(bridge.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn knob_uses_configured_colors_angles_and_center_index() {
+        let (params, state, _) = test_context();
+        let context = egui::Context::default();
+        let values = [-1.0, -0.8, 0.0, 1.0];
+        let style = KnobStyle {
+            active_arc_color: egui::Color32::RED,
+            needle_color: egui::Color32::GREEN,
+            background_color: egui::Color32::BLUE,
+            track_color: egui::Color32::YELLOW,
+            text_color: egui::Color32::WHITE,
+            angle_min: -180.0,
+            angle_max: 0.0,
+            center_index: 1,
+        };
+        params.route_0_to_1.set_value(-0.4);
+        let output = context.run_ui(Default::default(), |ui| {
+            knob(ui, &state, P::Route0To1, &values, &style);
+        });
+        let shapes: Vec<_> = output.shapes.iter().map(|shape| &shape.shape).collect();
+        assert!(shapes.iter().any(|shape| matches!(shape, egui::Shape::Circle(circle) if circle.fill == style.background_color)));
+        assert!(shapes.iter().any(|shape| matches!(shape, egui::Shape::Text(text) if text.galley.job.sections[0].format.color == style.text_color)));
+        let path = |color| {
+            shapes.iter().find_map(|shape| match shape {
+                egui::Shape::Path(path) if matches!(path.stroke.color, egui::epaint::ColorMode::Solid(c) if c == color) => Some(path),
+                _ => None,
+            }).expect("configured arc should be painted")
+        };
+        let track = path(style.track_color);
+        let active = path(style.active_arc_color);
+        let needle = shapes
+            .iter()
+            .find_map(|shape| match shape {
+                egui::Shape::LineSegment { points, stroke }
+                    if stroke.color == style.needle_color =>
+                {
+                    Some(points)
+                }
+                _ => None,
+            })
+            .expect("configured needle should be painted");
+        let center = needle[0];
+        assert!((track.points[0].x - (center.x - 14.0)).abs() < 1e-4);
+        assert!((track.points.last().unwrap().x - (center.x + 14.0)).abs() < 1e-4);
+        assert!((active.points[0].x - (center.x - 7.0)).abs() < 1e-4);
+        assert!((active.points.last().unwrap().x - center.x).abs() < 1e-4);
+        assert!((needle[1].x - center.x).abs() < 1e-4);
+        assert!(needle[1].y < center.y);
+    }
+
+    #[test]
+    fn matrix_720_degree_arc_starts_at_zero_and_follows_both_directions() {
+        let (params, state, _) = test_context();
+        let context = egui::Context::default();
+        let style = KnobStyle {
+            active_arc_color: egui::Color32::RED,
+            needle_color: egui::Color32::GREEN,
+            background_color: egui::Color32::BLACK,
+            track_color: egui::Color32::YELLOW,
+            text_color: egui::Color32::WHITE,
+            angle_min: -450.0,
+            angle_max: 270.0,
+            center_index: 100,
+        };
+        for (value, direction) in [
+            (-0.25, -1.0),
+            (0.25, 1.0),
+            (-1.0, 0.0),
+            (0.0, 0.0),
+            (1.0, 0.0),
+        ] {
+            params.route_0_to_1.set_value(value);
+            let output = context.run_ui(Default::default(), |ui| {
+                knob(ui, &state, P::Route0To1, &MATRIX_VALUES, &style);
+            });
+            let needle = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::LineSegment { points, stroke }
+                        if stroke.color == style.needle_color =>
+                    {
+                        Some(points)
+                    }
+                    _ => None,
+                })
+                .expect("needle should be painted");
+            let center = needle[0];
+            if direction == 0.0 {
+                assert!((needle[1].x - center.x).abs() < 1e-4);
+                assert!(needle[1].y < center.y);
+            } else {
+                assert!((needle[1].x - center.x) * direction > 9.0);
+            }
+            let active = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Path(path) if matches!(path.stroke.color, egui::epaint::ColorMode::Solid(c) if c == style.active_arc_color) => Some(path),
+                _ => None,
+            });
+            if value == 0.0 {
+                assert!(active.is_none());
+            } else {
+                let active = active.expect("nonzero value should paint an active arc");
+                assert!((active.points[0].x - center.x).abs() < 1e-4);
+                assert!(active.points[0].y < center.y);
+                assert!((active.points[1].x - center.x) * value.signum() as f32 > 0.0);
+            }
+        }
+    }
+
+    #[test]
     fn discrete_keyboard_steps_can_be_closer_than_continuous_drag_tolerance() {
         let (params, state, _) = test_context();
         let context = egui::Context::default();
@@ -371,7 +512,7 @@ pub(super) mod tests {
                 &context,
                 &state,
                 id,
-                None,
+                Some(&[0.0, 2.0, 10.0]),
                 egui::RawInput {
                     events,
                     ..Default::default()

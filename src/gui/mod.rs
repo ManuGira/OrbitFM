@@ -17,6 +17,15 @@ mod widgets;
 type Ctx = PluginContext<OrbitFmParams>;
 
 const KNOB_GAP: f32 = 8.0;
+const MATRIX_VALUES: [f64; 201] = {
+    let mut values = [0.0; 201];
+    let mut index = 0;
+    while index < values.len() {
+        values[index] = (index as f64 - 100.0) / 100.0;
+        index += 1;
+    }
+    values
+};
 const MODULATION_ROWS: [(&str, [Option<P>; 8]); 8] = [
     (
         "Op 0",
@@ -144,6 +153,17 @@ fn envelope_group(ui: &mut egui::Ui, state: &Ctx, title: &str, ids: [P; 4]) {
 }
 
 fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
+    let visuals = ui.visuals();
+    let style = widgets::KnobStyle {
+        active_arc_color: visuals.selection.bg_fill,
+        needle_color: visuals.widgets.active.fg_stroke.color,
+        background_color: visuals.widgets.inactive.bg_fill,
+        track_color: visuals.widgets.noninteractive.fg_stroke.color,
+        text_color: visuals.text_color(),
+        angle_min: -450.0,
+        angle_max: 270.0,
+        center_index: 100,
+    };
     ui.group(|ui| {
         ui.vertical(|ui| {
             ui.label(egui::RichText::new("Modulation Matrix").heading());
@@ -160,7 +180,7 @@ fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
                         ui.label(label);
                         for id in ids {
                             if let Some(id) = id {
-                                widgets::knob(ui, state, id, None);
+                                widgets::knob(ui, state, id, &MATRIX_VALUES, &style);
                             } else {
                                 ui.label("");
                             }
