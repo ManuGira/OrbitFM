@@ -21,7 +21,7 @@ arbitrary routing cycles with a one-sample delay. The matrix is indexed
 #### Control and numerical contract
 
 - Each operator's `modulator_amplitude` is a linear host control in
-  -64..=63 semitones, with a default of 0. Reject non-finite or out-of-range
+  -64..=64 semitones, with a default of 0. Reject non-finite or out-of-range
   updates and keep the last valid value.
 - Route and modulator-amplitude changes, including host automation, take
   effect at the next audio block boundary for active voices. They preserve
@@ -43,7 +43,7 @@ arbitrary routing cycles with a one-sample delay. The matrix is indexed
   finite pitches may underflow to 0 Hz.
 - With the four envelope/LFO assignment weights in -1..=1 and their source
   outputs in 0..=1, the shaping sum is in -4..=4. `base_signal` can therefore
-  exceed unit magnitude; with `modulator_amplitude` in -64..=63,
+  exceed unit magnitude; with `modulator_amplitude` in -64..=64,
   `modulator_signal` can reach -256..=256 semitones. Four signed routes can
   sum to pitch modulation in -1024..=1024 semitones. These are modulation
   bounds, not a global `result_pitch` bound.
@@ -86,9 +86,10 @@ assignments from either source type to any of the four operators.
 - There are two shared ADSR parameter sets, `env_param_0` and `env_param_1`,
   and each of the 16 voices has independent playback state for both.
 - Each `EnvParam` has attack, decay, sustain, and release (`A`, `D`, `S`, `R`).
-  Attack, decay, and release are linear durations in seconds in 0..10;
-  sustain is in 0..1. Defaults for both sources are A=0.005 s, D=0.1 s,
-  S=0.7, R=0.1 s. Zero-duration stages complete immediately.
+  Attack, decay, and release are host-controlled durations in seconds in
+  0.001..=10; sustain is in 0..1. Defaults for both sources are A=0.005 s,
+  D=0.1 s, S=0.7, R=0.1 s. The independent DSP component still accepts
+  zero-duration stages, which complete immediately.
 - Each operator has a float assignment weight for each envelope source, in
   -1..=1. Each envelope can feed multiple operators, but is advanced only once
   per voice per sample. ADSR values and assignment weights are shared host
@@ -154,7 +155,7 @@ The `this.base_signal` is then used to create 2 other signals:
  - `this.modulator_signal=this.base_signal*this.modulator_amplitude`
  - `this.carrier_signal=this.base_signal*this.carrier_amplitude`
 
-The `this.modulator_amplitude` is a linear host control in -64..=63 semitones
+The `this.modulator_amplitude` is a linear host control in -64..=64 semitones
 and defaults to 0. The `this.modulator_signal` is interpreted in semitones and
 is used to modulate another operator's pitch. For example, when
 `modulator_amplitude` is 6 and `base_signal` is in -1..=1,

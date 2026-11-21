@@ -854,7 +854,7 @@ mod tests {
         routing.routes[0][1] = 0.5;
         engine.set_routing_matrix(routing).unwrap();
         engine
-            .set_modulator_amplitudes([0.0, 12.0, -64.0, 63.0])
+            .set_modulator_amplitudes([0.0, 12.0, -64.0, 64.0])
             .unwrap();
         let previous_routing = engine.routing_matrix;
         let previous_amplitudes = engine.modulator_amplitudes;
@@ -882,6 +882,10 @@ mod tests {
         assert_eq!(
             engine.set_modulator_amplitudes([0.0, 0.0, -64.01, 0.0]),
             Err(ModulatorAmplitudeError::OutOfRange { operator: 2 })
+        );
+        assert_eq!(
+            engine.set_modulator_amplitudes([0.0, 0.0, 0.0, 64.01]),
+            Err(ModulatorAmplitudeError::OutOfRange { operator: 3 })
         );
 
         assert_eq!(engine.routing_matrix, previous_routing);

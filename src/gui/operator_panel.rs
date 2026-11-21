@@ -1,8 +1,6 @@
-use truce::prelude::*;
-use truce_egui::widgets::param_knob;
-
-use super::Ctx;
+use super::{Ctx, MainKnobRange, main_knob};
 use crate::plugin::{OperatorPitchReference, OrbitFmParamsParamId as P};
+use truce::prelude::*;
 
 fn pitch_reference_dropdown(ui: &mut egui::Ui, state: &Ctx, operator: usize, id: P) {
     const NORMALIZED_VALUES: [f64; 6] = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0];
@@ -37,9 +35,9 @@ pub(super) fn operator_panel(ui: &mut egui::Ui, state: &Ctx, operator: usize, id
             pitch_reference_dropdown(ui, state, operator, reference);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                param_knob(ui, state, modulator, "Mod");
-                param_knob(ui, state, tune, "Tune");
-                param_knob(ui, state, octave, "Octave");
+                main_knob(ui, state, modulator, "Mod", MainKnobRange::Pitch);
+                main_knob(ui, state, tune, "Tune", MainKnobRange::Pitch);
+                main_knob(ui, state, octave, "Octave", MainKnobRange::Unit);
             });
         });
     });

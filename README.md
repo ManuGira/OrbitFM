@@ -26,14 +26,18 @@ operator-to-frequency and envelope/LFO-to-amplitude routes are currently
 available; the other cells are empty. Each tab scrolls horizontally and
 vertically when the window is too small to show all controls.
 
-Matrix knobs can be dragged vertically; hold Shift for finer adjustment.
+Knobs can be dragged vertically; hold Shift for finer adjustment.
 Double-click to reset a knob. Click or drag it to focus it, then use the up and
-down arrow keys to adjust it by 0.01. Focus remains on the knob during arrow
-adjustments; clicking another control or using Tab moves focus. Knob edits snap
-to 0.01 steps; host automation remains continuous. The overlapping 720-degree
-track places zero, -1, and 1 at the top;
-the active arc runs counter-clockwise for negative values and clockwise for
-positive values.
+down arrow keys to move to the next value. Focus remains on the knob during
+arrow adjustments; clicking another control or using Tab moves focus. Main-tab
+knobs use 270-degree tracks; matrix knobs use overlapping 720-degree tracks.
+Matrix, unit-range, and pitch controls use 0.01 steps. Envelope time controls
+use 361 piecewise-linear values from 1 ms to 10 seconds, with 90 steps per
+decade. Host automation remains continuous.
+
+The host ranges for Tune and Mod are -64..=64 semitones, and envelope times
+are 0.001..=10 seconds. These ranges differ from earlier versions and may alter
+the playback of existing host automation.
 
 ## Install VST3 for the current Windows user
 
