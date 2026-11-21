@@ -173,6 +173,7 @@ pub struct SynthEngine {
     // Voice indices in allocation order, oldest first.
     order: [usize; VOICE_CAPACITY],
     last_started_voice: Option<usize>,
+    note_generation: u64,
     sample_rate_hz: f32,
     fade_step: f32,
 }
@@ -190,6 +191,7 @@ impl Default for SynthEngine {
             routing_matrix: OperatorRoutingMatrix::default(),
             order: std::array::from_fn(|index| index),
             last_started_voice: None,
+            note_generation: 0,
             sample_rate_hz: 44_100.0,
             fade_step: 1.0 / (44_100.0 * NOTE_FADE_SECONDS),
         }
@@ -201,6 +203,7 @@ impl SynthEngine {
         let mut frame = PitchSnapshotFrame {
             octave_ups: self.octave_ups,
             displayed_voice: self.last_started_voice,
+            note_generation: self.note_generation,
             ..PitchSnapshotFrame::default()
         };
         for (index, voice) in self.voices.iter().enumerate() {
@@ -231,6 +234,7 @@ impl SynthEngine {
         self.routing_matrix = OperatorRoutingMatrix::default();
         self.order = std::array::from_fn(|index| index);
         self.last_started_voice = None;
+        self.note_generation = 0;
         self.fade_step = 1.0 / (self.sample_rate_hz * NOTE_FADE_SECONDS);
     }
 
@@ -242,6 +246,7 @@ impl SynthEngine {
                 note,
                 velocity,
             } if velocity > 0 => {
+                self.note_generation = self.note_generation.wrapping_add(1);
                 let index = self
                     .voices
                     .iter()
@@ -678,6 +683,7 @@ mod tests {
         assert!(frame.active_voices[0]);
         assert!(frame.active_voices[1]);
         assert_eq!(frame.displayed_voice, Some(1));
+        assert_eq!(frame.note_generation, 2);
         assert_eq!(
             frame.result_pitches[0][0],
             engine.voices[0].operator_pitches[0].result_pitch
@@ -723,6 +729,7 @@ mod tests {
         let stolen_frame = snapshot.read_latest().unwrap();
         assert!(stolen_frame.active_voices.into_iter().all(|active| active));
         assert_eq!(stolen_frame.displayed_voice, Some(0));
+        assert_eq!(stolen_frame.note_generation, VOICE_CAPACITY as u64 + 1);
         assert!(
             stolen_frame
                 .result_pitches

@@ -85,6 +85,13 @@ cargo truce run
 
 Use `cargo truce run --debug` for faster development builds.
 
+The live pitch spiral requests a repaint only when its displayed snapshot
+changes. An editor-side worker checks for changes every 5 ms while the editor
+is open; spiral-triggered requests are spaced at least 33 ms apart. Mouse,
+host, and other editor events can independently repaint the interface.
+Compare CPU usage under the same audio, MIDI, window, and build-profile
+conditions when evaluating GUI optimizations.
+
 ## Install into a host
 
 The official CLI installs enabled formats with:

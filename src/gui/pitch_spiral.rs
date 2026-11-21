@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use crate::visualization::{
     DISPLAY_PITCH_MAX, DISPLAY_PITCH_MIN, PitchDisplayRange, PitchSnapshot, PitchSnapshotFrame,
     SPIRAL_TURN_PITCH, classify_pitch, pitch_to_spiral,
@@ -11,9 +9,7 @@ const OPERATOR_COLORS: [egui::Color32; 4] = [
     egui::Color32::from_rgb(180, 125, 255),
     egui::Color32::from_rgb(100, 220, 150),
 ];
-const REFRESH_INTERVAL: Duration = Duration::from_millis(33);
-
-fn cached_frame(ui: &egui::Ui, snapshot: &PitchSnapshot) -> PitchSnapshotFrame {
+pub(super) fn cached_frame(ui: &egui::Ui, snapshot: &PitchSnapshot) -> PitchSnapshotFrame {
     let id = egui::Id::new("orbitfm.pitch-spiral.snapshot");
     let latest = snapshot.read_latest();
     ui.ctx().data_mut(|data| {
@@ -32,10 +28,7 @@ fn screen_point(center: egui::Pos2, scale: f32, pitch: f32, octave_up: f32) -> O
     (point.x.is_finite() && point.y.is_finite()).then_some(point)
 }
 
-pub(super) fn show(ui: &mut egui::Ui, snapshot: &PitchSnapshot) {
-    ui.ctx().request_repaint_after(REFRESH_INTERVAL);
-    let frame = cached_frame(ui, snapshot);
-
+pub(super) fn show(ui: &mut egui::Ui, frame: &PitchSnapshotFrame) {
     ui.group(|ui| {
         ui.label(egui::RichText::new("Live Operator Pitch Spiral").heading());
         ui.label("Only the most recent note is shown; its pitch remains after release.");
@@ -163,7 +156,7 @@ pub(super) fn show(ui: &mut egui::Ui, snapshot: &PitchSnapshot) {
 
 #[cfg(test)]
 mod tests {
-    use super::{OPERATOR_COLORS, REFRESH_INTERVAL, show};
+    use super::{OPERATOR_COLORS, cached_frame, show};
     use crate::visualization::{PitchSnapshot, PitchSnapshotFrame};
 
     fn render(context: &egui::Context, snapshot: &PitchSnapshot, time: f64) -> egui::FullOutput {
@@ -172,7 +165,10 @@ mod tests {
                 time: Some(time),
                 ..Default::default()
             },
-            |ui| show(ui, snapshot),
+            |ui| {
+                let frame = cached_frame(ui, snapshot);
+                show(ui, &frame);
+            },
         )
     }
 
@@ -190,18 +186,12 @@ mod tests {
     }
 
     #[test]
-    fn refreshes_latest_pitch_without_pointer_input() {
+    fn renders_latest_pitch_without_pointer_input() {
         let context = egui::Context::default();
         let snapshot = PitchSnapshot::default();
 
         for frame in 0..4 {
-            let output = render(&context, &snapshot, frame as f64 * 0.1);
-            if frame == 3 {
-                assert!(
-                    output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
-                        <= REFRESH_INTERVAL
-                );
-            }
+            render(&context, &snapshot, frame as f64 * 0.1);
         }
 
         let mut frame = PitchSnapshotFrame {
@@ -212,12 +202,9 @@ mod tests {
         frame.result_pitches[0] = [60.0; 4];
         snapshot.publish(&frame);
         let first = render(&context, &snapshot, 0.4);
-        assert!(first.viewport_output[&egui::ViewportId::ROOT].repaint_delay <= REFRESH_INTERVAL);
-
         frame.result_pitches[0] = [72.0; 4];
         snapshot.publish(&frame);
         let second = render(&context, &snapshot, 0.5);
-        assert!(second.viewport_output[&egui::ViewportId::ROOT].repaint_delay <= REFRESH_INTERVAL);
         assert_ne!(operator_point(&first), operator_point(&second));
     }
 }

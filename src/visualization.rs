@@ -14,6 +14,7 @@ pub struct PitchSnapshotFrame {
     pub result_pitches: [[f32; OPERATOR_COUNT]; VOICE_CAPACITY],
     pub octave_ups: [f32; OPERATOR_COUNT],
     pub displayed_voice: Option<usize>,
+    pub note_generation: u64,
 }
 
 impl Default for PitchSnapshotFrame {
@@ -23,6 +24,7 @@ impl Default for PitchSnapshotFrame {
             result_pitches: [[0.0; OPERATOR_COUNT]; VOICE_CAPACITY],
             octave_ups: [0.0; OPERATOR_COUNT],
             displayed_voice: None,
+            note_generation: 0,
         }
     }
 }
@@ -38,6 +40,7 @@ pub struct PitchSnapshot {
     result_pitches: [[AtomicU32; OPERATOR_COUNT]; VOICE_CAPACITY],
     octave_ups: [AtomicU32; OPERATOR_COUNT],
     displayed_voice: AtomicU32,
+    note_generation: AtomicU64,
 }
 
 impl Default for PitchSnapshot {
@@ -50,6 +53,7 @@ impl Default for PitchSnapshot {
             }),
             octave_ups: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
             displayed_voice: AtomicU32::new(VOICE_CAPACITY as u32),
+            note_generation: AtomicU64::new(0),
         }
     }
 }
@@ -81,6 +85,8 @@ impl PitchSnapshot {
                 .map_or(VOICE_CAPACITY as u32, |voice| voice as u32),
             Ordering::SeqCst,
         );
+        self.note_generation
+            .store(frame.note_generation, Ordering::SeqCst);
 
         self.sequence.fetch_add(1, Ordering::SeqCst);
     }
@@ -114,6 +120,7 @@ impl PitchSnapshot {
             }
             let displayed_voice = self.displayed_voice.load(Ordering::SeqCst) as usize;
             frame.displayed_voice = (displayed_voice < VOICE_CAPACITY).then_some(displayed_voice);
+            frame.note_generation = self.note_generation.load(Ordering::SeqCst);
 
             let after = self.sequence.load(Ordering::SeqCst);
             if before == after {
@@ -267,6 +274,7 @@ mod tests {
         frame.result_pitches[0] = [60.0, 72.5, -64.0, 190.0];
         frame.result_pitches[VOICE_CAPACITY - 1] = [127.0; OPERATOR_COUNT];
         frame.octave_ups = [0.0, 0.25, 0.5, 1.0];
+        frame.note_generation = 42;
 
         snapshot.publish(&frame);
         assert_eq!(snapshot.read_latest(), Some(frame));

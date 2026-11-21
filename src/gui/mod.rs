@@ -11,6 +11,7 @@ use crate::{dsp::operator_pitch::PitchConfigError, plugin::operator_pitch_config
 mod knob_tests;
 mod operator_panel;
 mod pitch_spiral;
+mod refresh;
 mod widgets;
 
 type Ctx = PluginContext<OrbitFmParams>;
@@ -284,14 +285,17 @@ fn pitch_config_error_message(error: PitchConfigError) -> String {
 
 pub fn editor(params: Arc<OrbitFmParams>) -> Box<dyn Editor> {
     let pitch_snapshot = Arc::clone(&params.pitch_snapshot);
+    let editor_snapshot = Arc::clone(&pitch_snapshot);
+    let refresh_state = Arc::new(refresh::RefreshState::default());
+    let editor_refresh_state = Arc::clone(&refresh_state);
     let mut tab = EditorTab::Main;
-    EguiEditor::new(params, (1040, 820), move |ui: &mut egui::Ui, state| {
-        editor_contents(ui, state, &pitch_snapshot, &mut tab);
+    let editor = EguiEditor::new(params, (1040, 820), move |ui: &mut egui::Ui, state| {
+        editor_contents(ui, state, &pitch_snapshot, &refresh_state, &mut tab);
     })
     .resizable(true)
     .min_size((340, 240))
-    .with_visuals(truce_egui::theme::dark())
-    .into_editor()
+    .with_visuals(truce_egui::theme::dark());
+    refresh::RefreshEditor::new(editor, editor_refresh_state, editor_snapshot).into_editor()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -304,6 +308,7 @@ fn editor_contents(
     ui: &mut egui::Ui,
     state: &Ctx,
     pitch_snapshot: &PitchSnapshot,
+    refresh_state: &refresh::RefreshState,
     tab: &mut EditorTab,
 ) {
     ui.horizontal(|ui| {
@@ -321,6 +326,7 @@ fn editor_contents(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             if *tab == EditorTab::Matrix {
+                refresh_state.hidden();
                 modulation_matrix(ui, state);
                 return;
             }
@@ -384,7 +390,9 @@ fn editor_contents(
                 });
                 ui.vertical(|ui| {
                     ui.set_max_width(380.0);
-                    pitch_spiral::show(ui, pitch_snapshot);
+                    let frame = pitch_spiral::cached_frame(ui, pitch_snapshot);
+                    pitch_spiral::show(ui, &frame);
+                    refresh_state.rendered(ui.ctx(), &frame);
                 });
             });
             ui.separator();
@@ -441,7 +449,13 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                editor_contents(ui, state, &state.params().pitch_snapshot, tab);
+                editor_contents(
+                    ui,
+                    state,
+                    &state.params().pitch_snapshot,
+                    &refresh::RefreshState::default(),
+                    tab,
+                );
                 let id = match tab {
                     EditorTab::Main => "orbitfm.main.scroll",
                     EditorTab::Matrix => "orbitfm.matrix.scroll",
