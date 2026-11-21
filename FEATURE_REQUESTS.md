@@ -203,20 +203,20 @@ rate. This lower limit intentionally changes high-pitch behavior even when
 
 ### Future improvements
 
-- Evaluate smoothing changes to the `octave_up` control; the current control
+- [ ] Evaluate smoothing changes to the `octave_up` control; the current control
   is unsmoothed.
-- Investigate anti-aliasing; the 0.245-times-sample-rate lower-frequency cap
+- [ ] Investigate anti-aliasing; the 0.245-times-sample-rate lower-frequency cap
   is an initial safeguard, not a complete anti-aliasing system.
-- Consider a visual cue when pitch is clamped, such as a small LED that lights
+- [ ] Consider a visual cue when pitch is clamped, such as a small LED that lights
   briefly. Define its trigger and timing before implementation.
-- Double clicking on a knob to reset it to its default value.
-- Hold shift while turning a knob to make finer adjustments.
-- Press up or down arrow keys to increment or decrement the knob value by a small step.
-- Support non linear mappings for the knob values
-- Have 3 different coordinates systems to interact with the Orbit spiral:
-  - (tune_pitch, octave_up): the pitch and octave offset of the operator
-  - (x, y): the Cartesian coordinates of the operator on the spiral, derived from its pitch and octave offset
-  - (radius, angle): the polar coordinates of the operator on the spiral, where `radius` corresponds to the distance from the center and `angle` corresponds to the angular position around the spiral
+- [X] Double clicking on a knob to reset it to its default value.
+- [X] Hold shift while turning a knob to make finer adjustments.
+- [X] Press up or down arrow keys to increment or decrement the knob value by a small step.
+- [X] Support non linear mappings for the knob values
+- [ ] Have 3 different coordinates systems to interact with the Orbit spiral:
+  - [ ] (tune_pitch, octave_up): the pitch and octave offset of the operator
+  - [ ] (x, y): the Cartesian coordinates of the operator on the spiral, derived from its pitch and octave offset
+  - [ ] (radius, angle): the polar coordinates of the operator on the spiral, where `radius` corresponds to the distance from the center and `angle` corresponds to the angular position around the spiral
   
 
 ### Dataflow Diagram
