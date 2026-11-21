@@ -111,15 +111,21 @@ mod tests {
                 .iter()
                 .all(|amplitude| amplitude.read() == 0.0)
         );
+        assert!(
+            modulator_amplitudes
+                .iter()
+                .all(|amplitude| amplitude.info.range.min() == -64.0
+                    && amplitude.info.range.max() == 64.0)
+        );
 
         params.route_0_to_0.set_value(-1.0);
         params.route_3_to_3.set_value(1.0);
         params.modulator_amplitude_0.set_value(-64.0);
-        params.modulator_amplitude_3.set_value(63.0);
+        params.modulator_amplitude_3.set_value(64.0);
         assert_eq!(params.route_0_to_0.read(), -1.0);
         assert_eq!(params.route_3_to_3.read(), 1.0);
         assert_eq!(params.modulator_amplitude_0.read(), -64.0);
-        assert_eq!(params.modulator_amplitude_3.read(), 63.0);
+        assert_eq!(params.modulator_amplitude_3.read(), 64.0);
     }
 
     #[test]
@@ -137,6 +143,24 @@ mod tests {
         params.octave_up_3.set_value(1.0);
         assert_eq!(params.octave_up_0.read(), 0.25);
         assert_eq!(params.octave_up_3.read(), 1.0);
+    }
+
+    #[test]
+    fn envelope_time_host_parameters_use_the_one_millisecond_minimum() {
+        let params = OrbitFmParams::default();
+        for param in [
+            &params.env0_attack,
+            &params.env0_decay,
+            &params.env0_release,
+            &params.env1_attack,
+            &params.env1_decay,
+            &params.env1_release,
+        ] {
+            assert_eq!(param.info.range.min(), 0.001);
+            assert_eq!(param.info.range.max(), 10.0);
+            param.set_value(0.0);
+            assert!((param.read() - 0.001).abs() < 1e-7);
+        }
     }
 
     #[test]
@@ -176,21 +200,21 @@ mod tests {
             &params.tune_pitch_3,
         ] {
             assert_eq!(tune.info.range.min(), -64.0);
-            assert_eq!(tune.info.range.max(), 63.0);
+            assert_eq!(tune.info.range.max(), 64.0);
         }
 
         params
             .pitch_reference_0
             .set_value(OperatorPitchReference::Operator3);
         params.tune_pitch_0.set_value(-64.0);
-        params.tune_pitch_3.set_value(63.0);
+        params.tune_pitch_3.set_value(64.0);
         params.carrier_amplitude_2.set_value(0.75);
         assert_eq!(
             params.pitch_reference_0.value(),
             OperatorPitchReference::Operator3
         );
         assert_eq!(params.tune_pitch_0.read(), -64.0);
-        assert_eq!(params.tune_pitch_3.read(), 63.0);
+        assert_eq!(params.tune_pitch_3.read(), 64.0);
         assert_eq!(params.carrier_amplitude_2.read(), 0.75);
     }
 
@@ -507,8 +531,8 @@ mod tests {
                     .set_param(P::Env0Sustain, 1.0)
                     .set_param(P::Env0Op0, 1.0)
                     .set_param(P::Env0Op1, 1.0)
-                    .set_param(P::ModulatorAmplitude0, normalize(12.0, -64.0, 63.0))
-                    .set_param(P::ModulatorAmplitude1, normalize(12.0, -64.0, 63.0))
+                    .set_param(P::ModulatorAmplitude0, normalize(12.0, -64.0, 64.0))
+                    .set_param(P::ModulatorAmplitude1, normalize(12.0, -64.0, 64.0))
                     .sample_rate(48_000.0)
                     .channels(channels)
                     .block_size(37)
@@ -565,7 +589,7 @@ mod tests {
             .set_param(P::Env0Decay, 0.0)
             .set_param(P::Env0Sustain, 1.0)
             .set_param(P::Env0Op0, 1.0)
-            .set_param(P::ModulatorAmplitude0, normalize(63.0, -64.0, 63.0))
+            .set_param(P::ModulatorAmplitude0, normalize(64.0, -64.0, 64.0))
             .set_param(P::Route0To0, normalize(1.0, -1.0, 1.0))
             .sample_rate(48_000.0)
             .channels(1)
@@ -579,7 +603,9 @@ mod tests {
         let output_gain =
             capped_audio[1] / (std::f32::consts::TAU * base_frequency / 48_000.0).sin();
         let frequency_cap = 440.0 * 2.0_f32.powf((123.0 - 69.0) / 12.0);
-        let capped_sample = output_gain
+        // The minimum 1 ms attack doubles the envelope level between samples 1 and 3.
+        let capped_sample = 2.0
+            * output_gain
             * (std::f32::consts::TAU * (2.0 * base_frequency + frequency_cap) / 48_000.0).sin();
         assert!(
             (capped_audio[3] - capped_sample).abs() < 1e-4,
@@ -601,7 +627,7 @@ mod tests {
             .output
             .remove(0);
         let limited_phase = std::f32::consts::TAU * 0.245;
-        let expected_second_to_first_ratio = 2.0 * limited_phase.cos();
+        let expected_second_to_first_ratio = 1.5 * 2.0 * limited_phase.cos();
         assert!(
             (limited_audio[2] / limited_audio[1] - expected_second_to_first_ratio).abs() < 1e-4
         );
@@ -739,8 +765,8 @@ mod tests {
             driver!(Plugin)
                 .set_param(P::Env0Op0, 1.0)
                 .set_param(P::Env0Op1, 1.0)
-                .set_param(P::ModulatorAmplitude0, normalize(12.0, -64.0, 63.0))
-                .set_param(P::ModulatorAmplitude1, normalize(-12.0, -64.0, 63.0))
+                .set_param(P::ModulatorAmplitude0, normalize(12.0, -64.0, 64.0))
+                .set_param(P::ModulatorAmplitude1, normalize(-12.0, -64.0, 64.0))
                 .set_param(P::Route0To0, normalize(0.5, -1.0, 1.0))
                 .set_param(P::Route0To1, normalize(1.0, -1.0, 1.0))
                 .set_param(P::Route1To0, normalize(-0.5, -1.0, 1.0))
@@ -943,7 +969,7 @@ mod tests {
         source.params().route_0_to_1.set_value(-0.75);
         source.params().route_3_to_2.set_value(0.625);
         source.params().modulator_amplitude_0.set_value(-64.0);
-        source.params().modulator_amplitude_3.set_value(63.0);
+        source.params().modulator_amplitude_3.set_value(64.0);
         source.params().octave_up_0.set_value(0.25);
         source.params().octave_up_3.set_value(1.0);
         source
@@ -955,7 +981,7 @@ mod tests {
             .pitch_reference_3
             .set_value(OperatorPitchReference::Operator1);
         source.params().tune_pitch_0.set_value(-17.25);
-        source.params().tune_pitch_3.set_value(63.0);
+        source.params().tune_pitch_3.set_value(64.0);
         source.params().carrier_amplitude_0.set_value(0.625);
         source.params().carrier_amplitude_3.set_value(1.0);
         source.params().env0_op0.set_value(-1.0);
@@ -970,7 +996,7 @@ mod tests {
         assert_eq!(restored.params().route_0_to_1.read(), -0.75);
         assert_eq!(restored.params().route_3_to_2.read(), 0.625);
         assert_eq!(restored.params().modulator_amplitude_0.read(), -64.0);
-        assert_eq!(restored.params().modulator_amplitude_3.read(), 63.0);
+        assert_eq!(restored.params().modulator_amplitude_3.read(), 64.0);
         assert_eq!(restored.params().octave_up_0.read(), 0.25);
         assert_eq!(restored.params().octave_up_3.read(), 1.0);
         assert_eq!(
@@ -982,7 +1008,7 @@ mod tests {
             OperatorPitchReference::Operator1
         );
         assert_eq!(restored.params().tune_pitch_0.read(), -17.25);
-        assert_eq!(restored.params().tune_pitch_3.read(), 63.0);
+        assert_eq!(restored.params().tune_pitch_3.read(), 64.0);
         assert_eq!(restored.params().carrier_amplitude_0.read(), 0.625);
         assert_eq!(restored.params().carrier_amplitude_3.read(), 1.0);
         assert_eq!(restored.params().env0_op0.read(), -1.0);

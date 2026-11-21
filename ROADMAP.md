@@ -44,7 +44,7 @@ two sine outputs share one per-voice phase; the upper output uses twice that
 phase. The shared lower frequency is capped at 0.245 times the sample rate,
 so the upper output stays at or below 0.49 times the sample rate. This
 intentionally changes high-pitch behavior even at the lower-output endpoint.
-The host tuning controls use the agreed -64..=63 semitone range; the engine's
+The host tuning controls use the agreed -64..=64 semitone range; the engine's
 pitch configuration continues to accept any finite tuning value.
 
 ## Signal-flow model
@@ -279,8 +279,8 @@ implemented and validated.
 - There are two shared envelope parameter sets, `env_param_0` and
   `env_param_1`, each an `EnvParam` with attack, decay, sustain, and release
   (`A`, `D`, `S`, `R`). Attack, decay, and release are linear durations in
-  seconds in 0..10; sustain is a level in 0..1. Zero-duration stages complete
-  immediately.
+  seconds in 0.001..=10; sustain is a level in 0..1. The DSP component also
+  accepts zero-duration stages, which complete immediately.
 - Both parameter sets default to A=0.005 s, D=0.1 s, S=0.7, R=0.1 s. The
   settings and the four operators' assignment sets are shared host parameters;
   each of the 16 voices has independent playback state for both envelopes.
@@ -399,7 +399,7 @@ envelope/LFO amplitude assignments.
   multiplied by their route amounts.
 - All routes use exactly one sample of delay, permitting arbitrary cycles and
   self-feedback with deterministic results.
-- Modulator amplitude is a host-controlled value in -64..=63 semitones,
+- Modulator amplitude is a host-controlled value in -64..=64 semitones,
   default 0. `result_pitch` remains the semitone sum; frequency conversion
   uses the approved upper pitch and oscillator limits below.
 - Tests verify signed route scaling and sums, pitch conversion limits,
@@ -410,7 +410,7 @@ envelope/LFO amplitude assignments.
 #### Increment 3.1 control and numerical contract
 
 - Each operator's `modulator_amplitude` is a linear host control in
-  -64..=63 semitones, default 0. A non-finite or out-of-range update is
+  -64..=64 semitones, default 0. A non-finite or out-of-range update is
   rejected, and the last valid value remains active.
 - The routing matrix is indexed `[source][destination]`. Each amount is a
   finite value in -1..=1 and defaults to 0. The sign controls route polarity;
@@ -466,7 +466,7 @@ Representative acceptance examples:
 #### Increment 3.3 plugin integration evidence
 
 - [x] Exposed all 16 route amounts in -1..=1 and four modulator amplitudes in
-  -64..=63 as host parameters, defaulting to zero without renaming existing
+  -64..=64 as host parameters, defaulting to zero without renaming existing
   parameter fields.
 - [x] Plugin processing reads and validates the complete matrix and
   modulator-amplitude array at each block boundary. Tests compare route-off,
@@ -526,7 +526,7 @@ parameters as the editor's only control interface.
   existing modulator-amplitude and octave-blend parameters are reused.
   Defaults preserve the existing sound, and new parameter values round-trip
   through the available host-state facilities.
-- [x] The host tuning controls use the agreed -64..=63 semitone range. The
+- [x] The host tuning controls use the agreed -64..=64 semitone range. The
   engine-side tune contract remains any finite semitone value, without a fixed
   numeric bound.
 - [x] Valid reference, tuning, and carrier changes apply to active voices at

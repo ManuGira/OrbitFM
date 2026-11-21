@@ -9,7 +9,9 @@
   double-output sine oscillator. Each operator and voice stores one phase;
   its lower and upper outputs use that phase and twice that phase respectively.
 - `gui/` owns the egui editor. It accesses host parameters through Truce's
-  editor context and does not access engine or oscillator state.
+  editor context and does not access engine or oscillator state. Its `widgets/`
+  folder contains reusable, project-independent Truce/egui controls; OrbitFM
+  panels and parameter bindings stay outside it.
 - `src/lib.rs` connects the modules to Truce's plugin export and validation
   macros.
 

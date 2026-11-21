@@ -1,7 +1,7 @@
 use super::operator_pitch::OPERATOR_COUNT;
 
 pub const MIN_MODULATOR_AMPLITUDE: f32 = -64.0;
-pub const MAX_MODULATOR_AMPLITUDE: f32 = 63.0;
+pub const MAX_MODULATOR_AMPLITUDE: f32 = 64.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OperatorRoutingMatrix {

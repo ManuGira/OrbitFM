@@ -38,7 +38,7 @@ pub struct OrbitFmParams {
     #[param(
         name = "Envelope 0 Attack",
         short_name = "Env0 A",
-        range = "linear(0, 10)",
+        range = "linear(0.001, 10)",
         default = 0.005,
         unit = "s"
     )]
@@ -47,7 +47,7 @@ pub struct OrbitFmParams {
     #[param(
         name = "Envelope 0 Decay",
         short_name = "Env0 D",
-        range = "linear(0, 10)",
+        range = "linear(0.001, 10)",
         default = 0.1,
         unit = "s"
     )]
@@ -64,7 +64,7 @@ pub struct OrbitFmParams {
     #[param(
         name = "Envelope 0 Release",
         short_name = "Env0 R",
-        range = "linear(0, 10)",
+        range = "linear(0.001, 10)",
         default = 0.1,
         unit = "s"
     )]
@@ -74,7 +74,7 @@ pub struct OrbitFmParams {
     #[param(
         name = "Envelope 1 Attack",
         short_name = "Env1 A",
-        range = "linear(0, 10)",
+        range = "linear(0.001, 10)",
         default = 0.005,
         unit = "s"
     )]
@@ -83,7 +83,7 @@ pub struct OrbitFmParams {
     #[param(
         name = "Envelope 1 Decay",
         short_name = "Env1 D",
-        range = "linear(0, 10)",
+        range = "linear(0.001, 10)",
         default = 0.1,
         unit = "s"
     )]
@@ -100,7 +100,7 @@ pub struct OrbitFmParams {
     #[param(
         name = "Envelope 1 Release",
         short_name = "Env1 R",
-        range = "linear(0, 10)",
+        range = "linear(0.001, 10)",
         default = 0.1,
         unit = "s"
     )]
@@ -273,7 +273,7 @@ pub struct OrbitFmParams {
     #[param(
         name = "Operator 0 Modulator Amplitude",
         short_name = "Op0 Mod",
-        range = "linear(-64, 63)",
+        range = "linear(-64, 64)",
         default = 0.0,
         unit = "st"
     )]
@@ -282,7 +282,7 @@ pub struct OrbitFmParams {
     #[param(
         name = "Operator 1 Modulator Amplitude",
         short_name = "Op1 Mod",
-        range = "linear(-64, 63)",
+        range = "linear(-64, 64)",
         default = 0.0,
         unit = "st"
     )]
@@ -291,7 +291,7 @@ pub struct OrbitFmParams {
     #[param(
         name = "Operator 2 Modulator Amplitude",
         short_name = "Op2 Mod",
-        range = "linear(-64, 63)",
+        range = "linear(-64, 64)",
         default = 0.0,
         unit = "st"
     )]
@@ -300,7 +300,7 @@ pub struct OrbitFmParams {
     #[param(
         name = "Operator 3 Modulator Amplitude",
         short_name = "Op3 Mod",
-        range = "linear(-64, 63)",
+        range = "linear(-64, 64)",
         default = 0.0,
         unit = "st"
     )]
@@ -476,7 +476,7 @@ pub struct OrbitFmParams {
     #[param(
         name = "Operator 0 Tuning",
         short_name = "Op0 Tune",
-        range = "linear(-64, 63)",
+        range = "linear(-64, 64)",
         default = 0.0,
         unit = "st"
     )]
@@ -484,7 +484,7 @@ pub struct OrbitFmParams {
     #[param(
         name = "Operator 1 Tuning",
         short_name = "Op1 Tune",
-        range = "linear(-64, 63)",
+        range = "linear(-64, 64)",
         default = 0.0,
         unit = "st"
     )]
@@ -492,7 +492,7 @@ pub struct OrbitFmParams {
     #[param(
         name = "Operator 2 Tuning",
         short_name = "Op2 Tune",
-        range = "linear(-64, 63)",
+        range = "linear(-64, 64)",
         default = 0.0,
         unit = "st"
     )]
@@ -500,7 +500,7 @@ pub struct OrbitFmParams {
     #[param(
         name = "Operator 3 Tuning",
         short_name = "Op3 Tune",
-        range = "linear(-64, 63)",
+        range = "linear(-64, 64)",
         default = 0.0,
         unit = "st"
     )]

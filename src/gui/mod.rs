@@ -2,18 +2,64 @@ use std::sync::Arc;
 
 use truce::prelude::*;
 use truce_egui::EguiEditor;
-use truce_egui::widgets::param_knob;
 
 use crate::plugin::{OrbitFmParams, OrbitFmParamsParamId as P};
 use crate::visualization::PitchSnapshot;
 use crate::{dsp::operator_pitch::PitchConfigError, plugin::operator_pitch_config};
 
+#[cfg(test)]
+mod knob_tests;
+mod operator_panel;
 mod pitch_spiral;
 mod widgets;
 
 type Ctx = PluginContext<OrbitFmParams>;
 
 const KNOB_GAP: f32 = 8.0;
+const UNIT_VALUES: [f64; 101] = {
+    let mut values = [0.0; 101];
+    let mut index = 0;
+    while index < values.len() {
+        values[index] = index as f64 / 100.0;
+        index += 1;
+    }
+    values
+};
+static PITCH_VALUES: [f64; 12801] = {
+    let mut values = [0.0; 12801];
+    let mut index = 0;
+    while index < values.len() {
+        values[index] = (index as f64 - 6400.0) / 100.0;
+        index += 1;
+    }
+    values
+};
+const ENVELOPE_VALUES: [f64; 361] = {
+    let mut values = [0.0; 361];
+    let mut index = 0;
+    while index < 360 {
+        let decade = index / 90;
+        let scale = match decade {
+            0 => 1.0,
+            1 => 10.0,
+            2 => 100.0,
+            _ => 1000.0,
+        };
+        values[index] = scale * (10 + index % 90) as f64 / 10000.0;
+        index += 1;
+    }
+    values[360] = 10.0;
+    values
+};
+const MATRIX_VALUES: [f64; 201] = {
+    let mut values = [0.0; 201];
+    let mut index = 0;
+    while index < values.len() {
+        values[index] = (index as f64 - 100.0) / 100.0;
+        index += 1;
+    }
+    values
+};
 const MODULATION_ROWS: [(&str, [Option<P>; 8]); 8] = [
     (
         "Op 0",
@@ -121,6 +167,45 @@ const MODULATION_ROWS: [(&str, [Option<P>; 8]); 8] = [
     ),
 ];
 
+#[derive(Clone, Copy)]
+enum MainKnobRange {
+    Unit,
+    EnvelopeTime,
+    Pitch,
+}
+
+fn knob_style(
+    ui: &egui::Ui,
+    center_index: usize,
+    angle_min: f32,
+    angle_max: f32,
+) -> widgets::KnobStyle {
+    let visuals = ui.visuals();
+    widgets::KnobStyle {
+        active_arc_color: visuals.selection.bg_fill,
+        needle_color: visuals.widgets.active.fg_stroke.color,
+        background_color: visuals.widgets.inactive.bg_fill,
+        track_color: visuals.widgets.noninteractive.fg_stroke.color,
+        text_color: visuals.text_color(),
+        angle_min,
+        angle_max,
+        center_index,
+    }
+}
+
+fn main_knob(ui: &mut egui::Ui, state: &Ctx, id: P, label: &str, range: MainKnobRange) {
+    let (values, center_index): (&[f64], usize) = match range {
+        MainKnobRange::Unit => (&UNIT_VALUES, 0),
+        MainKnobRange::EnvelopeTime => (&ENVELOPE_VALUES, 0),
+        MainKnobRange::Pitch => (&PITCH_VALUES, 6400),
+    };
+    let style = knob_style(ui, center_index, -225.0, 45.0);
+    ui.vertical(|ui| {
+        widgets::knob(ui, state, id, values, &style);
+        ui.label(egui::RichText::new(label).small());
+    });
+}
+
 fn envelope_group(ui: &mut egui::Ui, state: &Ctx, title: &str, ids: [P; 4]) {
     ui.group(|ui| {
         // Plain `vertical` keeps the group at its content width; `vertical_centered`
@@ -129,11 +214,17 @@ fn envelope_group(ui: &mut egui::Ui, state: &Ctx, title: &str, ids: [P; 4]) {
             ui.label(egui::RichText::new(title).heading());
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = KNOB_GAP;
-                for (id, label) in ids
+                for ((id, label), range) in ids
                     .into_iter()
                     .zip(["Attack", "Decay", "Sustain", "Release"])
+                    .zip([
+                        MainKnobRange::EnvelopeTime,
+                        MainKnobRange::EnvelopeTime,
+                        MainKnobRange::Unit,
+                        MainKnobRange::EnvelopeTime,
+                    ])
                 {
-                    param_knob(ui, state, id, label);
+                    main_knob(ui, state, id, label, range);
                 }
             });
         });
@@ -141,6 +232,7 @@ fn envelope_group(ui: &mut egui::Ui, state: &Ctx, title: &str, ids: [P; 4]) {
 }
 
 fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
+    let style = knob_style(ui, 100, -450.0, 270.0);
     ui.group(|ui| {
         ui.vertical(|ui| {
             ui.label(egui::RichText::new("Modulation Matrix").heading());
@@ -157,7 +249,7 @@ fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
                         ui.label(label);
                         for id in ids {
                             if let Some(id) = id {
-                                widgets::knob(ui, state, id);
+                                widgets::knob(ui, state, id, &MATRIX_VALUES, &style);
                             } else {
                                 ui.label("");
                             }
@@ -264,7 +356,7 @@ fn editor_contents(
                 .into_iter()
                 .enumerate()
                 {
-                    widgets::operator_panel(ui, state, operator, ids);
+                    operator_panel::operator_panel(ui, state, operator, ids);
                 }
                     if let Err(error) = operator_pitch_config(state.params().as_ref()).validate() {
                         ui.colored_label(
@@ -306,7 +398,7 @@ fn editor_contents(
                         (P::CarrierAmplitude3, "Carrier 3"),
                         (P::MasterVolume, "Master"),
                     ] {
-                        param_knob(ui, state, id, label);
+                        main_knob(ui, state, id, label, MainKnobRange::Unit);
                     }
                 });
             });
@@ -419,9 +511,120 @@ mod tests {
     }
 
     #[test]
+    fn main_knob_value_lists_match_the_requested_ranges() {
+        assert_eq!((UNIT_VALUES[0], UNIT_VALUES[100]), (0.0, 1.0));
+        assert!(
+            UNIT_VALUES
+                .windows(2)
+                .all(|pair| (pair[1] - pair[0] - 0.01).abs() < 1e-12)
+        );
+        assert_eq!(
+            (PITCH_VALUES[0], PITCH_VALUES[6400], PITCH_VALUES[12800]),
+            (-64.0, 0.0, 64.0)
+        );
+        assert!(
+            PITCH_VALUES
+                .windows(2)
+                .all(|pair| (pair[1] - pair[0] - 0.01).abs() < 1e-12)
+        );
+        assert_eq!(
+            [
+                ENVELOPE_VALUES[0],
+                ENVELOPE_VALUES[40],
+                ENVELOPE_VALUES[90],
+                ENVELOPE_VALUES[180],
+                ENVELOPE_VALUES[270],
+                ENVELOPE_VALUES[360]
+            ],
+            [0.001, 0.005, 0.01, 0.1, 1.0, 10.0]
+        );
+        for decade in 0..4 {
+            let step = 0.0001 * 10_f64.powi(decade);
+            for pair in ENVELOPE_VALUES[decade as usize * 90..=decade as usize * 90 + 90].windows(2)
+            {
+                assert!((pair[1] - pair[0] - step).abs() < 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn main_tab_envelope_knob_uses_the_non_linear_value_list() {
+        let context = egui::Context::default();
+        let state = knob_tests::tests::layout_test_context();
+        let size = egui::vec2(1040.0, 900.0);
+        let mut tab = EditorTab::Main;
+        let (output, _) = render_layout(&context, &state, size, &mut tab, vec![]);
+        let knob_count = output.shapes.iter().filter(|shape| {
+            matches!(&shape.shape, egui::Shape::Circle(circle) if circle.radius == 14.0)
+        }).count();
+        assert_eq!(knob_count, 25);
+        let attack = text_position(&output, "Attack") + egui::vec2(5.0, -40.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: attack,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        render_layout(
+            &context,
+            &state,
+            size,
+            &mut tab,
+            vec![egui::Event::PointerMoved(attack), button(true)],
+        );
+        render_layout(&context, &state, size, &mut tab, vec![button(false)]);
+        render_layout(
+            &context,
+            &state,
+            size,
+            &mut tab,
+            vec![egui::Event::Key {
+                key: egui::Key::ArrowUp,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }],
+        );
+        assert!((state.params().env0_attack.read() - 0.0051).abs() < 1e-7);
+        assert!((state.params().env1_attack.read() - 0.005).abs() < 1e-7);
+
+        let tune = text_position(&output, "Tune") + egui::vec2(5.0, -40.0);
+        let tune_button = |pressed| egui::Event::PointerButton {
+            pos: tune,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        render_layout(
+            &context,
+            &state,
+            size,
+            &mut tab,
+            vec![egui::Event::PointerMoved(tune), tune_button(true)],
+        );
+        render_layout(&context, &state, size, &mut tab, vec![tune_button(false)]);
+        render_layout(
+            &context,
+            &state,
+            size,
+            &mut tab,
+            vec![egui::Event::Key {
+                key: egui::Key::ArrowUp,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }],
+        );
+        assert!((state.params().tune_pitch_0.read() - 0.01).abs() < 1e-5);
+        assert_eq!(state.params().modulator_amplitude_0.read(), 0.0);
+    }
+
+    #[test]
     fn tabs_show_their_controls_and_switch_back() {
         let context = egui::Context::default();
-        let state = widgets::tests::layout_test_context();
+        let state = knob_tests::tests::layout_test_context();
         let size = egui::vec2(1040.0, 900.0);
         let mut tab = EditorTab::Main;
         let (output, _) = render_layout(&context, &state, size, &mut tab, Vec::new());
@@ -465,7 +668,7 @@ mod tests {
     #[test]
     fn operator_and_carrier_knobs_are_ordered_and_edit_their_own_parameters() {
         let context = egui::Context::default();
-        let state = widgets::tests::layout_test_context();
+        let state = knob_tests::tests::layout_test_context();
         let size = egui::vec2(1040.0, 900.0);
         let mut tab = EditorTab::Main;
         render_layout(&context, &state, size, &mut tab, Vec::new());
@@ -579,12 +782,12 @@ mod tests {
     #[test]
     fn narrow_editor_can_scroll_to_spiral_and_bottom_controls() {
         let context = egui::Context::default();
-        let state = widgets::tests::layout_test_context();
+        let state = knob_tests::tests::layout_test_context();
         let size = egui::vec2(340.0, 240.0);
         let mut tab = EditorTab::Main;
         let (_, scroll_id) = render_layout(&context, &state, size, &mut tab, Vec::new());
         let mut scroll = egui::scroll_area::State::load(&context, scroll_id).unwrap();
-        scroll.offset = egui::vec2(500.0, 0.0);
+        scroll.offset = egui::vec2(250.0, 0.0);
         scroll.store(&context, scroll_id);
         let (spiral_output, _) = render_layout(&context, &state, size, &mut tab, Vec::new());
         let spiral = text_position(&spiral_output, "Live Operator Pitch Spiral");
@@ -651,7 +854,7 @@ mod tests {
     #[test]
     fn matrix_renders_32_knobs_and_edits_only_supported_cells() {
         let context = egui::Context::default();
-        let state = widgets::tests::layout_test_context();
+        let state = knob_tests::tests::layout_test_context();
         render_matrix(&context, &state, Vec::new());
         let output = render_matrix(&context, &state, Vec::new());
         let points: Vec<_> = output
