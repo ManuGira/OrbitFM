@@ -8,6 +8,9 @@ use crate::plugin::{OrbitFmParams, OrbitFmParamsParamId as P};
 use crate::visualization::PitchSnapshot;
 use crate::{dsp::operator_pitch::PitchConfigError, plugin::operator_pitch_config};
 
+#[cfg(test)]
+mod knob_tests;
+mod operator_panel;
 mod pitch_spiral;
 mod widgets;
 
@@ -264,7 +267,7 @@ fn editor_contents(
                 .into_iter()
                 .enumerate()
                 {
-                    widgets::operator_panel(ui, state, operator, ids);
+                    operator_panel::operator_panel(ui, state, operator, ids);
                 }
                     if let Err(error) = operator_pitch_config(state.params().as_ref()).validate() {
                         ui.colored_label(
@@ -421,7 +424,7 @@ mod tests {
     #[test]
     fn tabs_show_their_controls_and_switch_back() {
         let context = egui::Context::default();
-        let state = widgets::tests::layout_test_context();
+        let state = knob_tests::tests::layout_test_context();
         let size = egui::vec2(1040.0, 900.0);
         let mut tab = EditorTab::Main;
         let (output, _) = render_layout(&context, &state, size, &mut tab, Vec::new());
@@ -465,7 +468,7 @@ mod tests {
     #[test]
     fn operator_and_carrier_knobs_are_ordered_and_edit_their_own_parameters() {
         let context = egui::Context::default();
-        let state = widgets::tests::layout_test_context();
+        let state = knob_tests::tests::layout_test_context();
         let size = egui::vec2(1040.0, 900.0);
         let mut tab = EditorTab::Main;
         render_layout(&context, &state, size, &mut tab, Vec::new());
@@ -579,7 +582,7 @@ mod tests {
     #[test]
     fn narrow_editor_can_scroll_to_spiral_and_bottom_controls() {
         let context = egui::Context::default();
-        let state = widgets::tests::layout_test_context();
+        let state = knob_tests::tests::layout_test_context();
         let size = egui::vec2(340.0, 240.0);
         let mut tab = EditorTab::Main;
         let (_, scroll_id) = render_layout(&context, &state, size, &mut tab, Vec::new());
@@ -651,7 +654,7 @@ mod tests {
     #[test]
     fn matrix_renders_32_knobs_and_edits_only_supported_cells() {
         let context = egui::Context::default();
-        let state = widgets::tests::layout_test_context();
+        let state = knob_tests::tests::layout_test_context();
         render_matrix(&context, &state, Vec::new());
         let output = render_matrix(&context, &state, Vec::new());
         let points: Vec<_> = output
