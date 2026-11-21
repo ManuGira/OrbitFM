@@ -1,6 +1,8 @@
+use std::sync::OnceLock;
+
 use crate::visualization::{
     DISPLAY_PITCH_MAX, DISPLAY_PITCH_MIN, PitchDisplayRange, PitchSnapshot, PitchSnapshotFrame,
-    SPIRAL_TURN_PITCH, classify_pitch, pitch_to_spiral,
+    SPIRAL_TURN_PITCH, SpiralPoint, classify_pitch, pitch_to_spiral,
 };
 
 const OPERATOR_COLORS: [egui::Color32; 4] = [
@@ -9,6 +11,26 @@ const OPERATOR_COLORS: [egui::Color32; 4] = [
     egui::Color32::from_rgb(180, 125, 255),
     egui::Color32::from_rgb(100, 220, 150),
 ];
+static SPIRAL_COORDINATES: OnceLock<Vec<SpiralPoint>> = OnceLock::new();
+
+fn spiral_points(center: egui::Pos2, scale: f32) -> Vec<egui::Pos2> {
+    SPIRAL_COORDINATES
+        .get_or_init(|| {
+            (0..=1_016)
+                .map(|step| {
+                    let pitch = DISPLAY_PITCH_MIN + step as f32 * 0.25;
+                    pitch_to_spiral(pitch, 0.0).expect("spiral pitch must be in range")
+                })
+                .collect()
+        })
+        .iter()
+        .filter_map(|point| {
+            let point = egui::pos2(center.x + point.x * scale, center.y - point.y * scale);
+            (point.x.is_finite() && point.y.is_finite()).then_some(point)
+        })
+        .collect()
+}
+
 pub(super) fn cached_frame(ui: &egui::Ui, snapshot: &PitchSnapshot) -> PitchSnapshotFrame {
     let id = egui::Id::new("orbitfm.pitch-spiral.snapshot");
     let latest = snapshot.read_latest();
@@ -41,14 +63,8 @@ pub(super) fn show(ui: &mut egui::Ui, frame: &PitchSnapshotFrame) {
         let center = rect.center();
         let maximum_radius = DISPLAY_PITCH_MAX - DISPLAY_PITCH_MIN + SPIRAL_TURN_PITCH;
         let scale = rect.width().min(rect.height()) * 0.43 / maximum_radius;
-        let spiral_points: Vec<_> = (0..=1_016)
-            .filter_map(|step| {
-                let pitch = DISPLAY_PITCH_MIN + step as f32 * 0.25;
-                screen_point(center, scale, pitch, 0.0)
-            })
-            .collect();
         painter.add(egui::Shape::line(
-            spiral_points,
+            spiral_points(center, scale),
             egui::Stroke::new(1.0_f32, ui.visuals().weak_text_color()),
         ));
         let chart_radius = maximum_radius * scale;
@@ -156,7 +172,7 @@ pub(super) fn show(ui: &mut egui::Ui, frame: &PitchSnapshotFrame) {
 
 #[cfg(test)]
 mod tests {
-    use super::{OPERATOR_COLORS, cached_frame, show};
+    use super::{OPERATOR_COLORS, cached_frame, screen_point, show, spiral_points};
     use crate::visualization::{PitchSnapshot, PitchSnapshotFrame};
 
     fn render(context: &egui::Context, snapshot: &PitchSnapshot, time: f64) -> egui::FullOutput {
@@ -183,6 +199,22 @@ mod tests {
                 _ => None,
             })
             .expect("first operator point should be rendered")
+    }
+
+    #[test]
+    fn cached_spiral_matches_uncached_geometry_at_different_sizes() {
+        for (center, scale) in [
+            (egui::pos2(100.0, 100.0), 0.4),
+            (egui::pos2(240.0, 180.0), 0.8),
+        ] {
+            let expected: Vec<_> = (0..=1_016)
+                .filter_map(|step| {
+                    let pitch = crate::visualization::DISPLAY_PITCH_MIN + step as f32 * 0.25;
+                    screen_point(center, scale, pitch, 0.0)
+                })
+                .collect();
+            assert_eq!(spiral_points(center, scale), expected);
+        }
     }
 
     #[test]
