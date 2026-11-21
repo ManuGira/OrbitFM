@@ -77,8 +77,39 @@ pub fn knob<P: Params + ?Sized>(
     let mut normalized = state.get_param(id);
     let acc_id = ui.make_persistent_id(("knob:acc", id));
 
-    if response.clicked() {
+    if !response.has_focus()
+        && (response.clicked()
+            || (response.is_pointer_button_down_on()
+                && ui.input(|input| input.pointer.button_down(egui::PointerButton::Primary))))
+    {
         response.request_focus();
+    }
+    if response.has_focus() {
+        let arrow_pressed = ui.input(|input| {
+            !input.key_pressed(egui::Key::Tab)
+                && [
+                    egui::Key::ArrowUp,
+                    egui::Key::ArrowDown,
+                    egui::Key::ArrowLeft,
+                    egui::Key::ArrowRight,
+                ]
+                .into_iter()
+                .any(|key| input.key_pressed(key))
+        });
+        ui.memory_mut(|memory| {
+            // egui can queue navigation before a newly focused widget installs its filter.
+            if arrow_pressed {
+                memory.move_focus(egui::FocusDirection::None);
+            }
+            memory.set_focus_lock_filter(
+                response.id,
+                egui::EventFilter {
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    ..Default::default()
+                },
+            );
+        });
     }
     if response.drag_started() {
         state.begin_edit(id);
@@ -119,17 +150,23 @@ pub fn knob<P: Params + ?Sized>(
         let (up, down) = ui.input_mut(|input| {
             let modifiers = input.modifiers;
             (
-                input.consume_key(modifiers, egui::Key::ArrowUp),
-                input.consume_key(modifiers, egui::Key::ArrowDown),
+                input.count_and_consume_key(modifiers, egui::Key::ArrowUp),
+                input.count_and_consume_key(modifiers, egui::Key::ArrowDown),
             )
         });
-        if up != down {
-            let next = if up {
-                steps.iter().copied().find(|&step| step > normalized)
+        if (up > 0) != (down > 0) {
+            let index = if up > 0 {
+                steps
+                    .partition_point(|&step| step <= normalized)
+                    .saturating_add(up - 1)
+                    .min(steps.len() - 1)
             } else {
-                steps.iter().rev().copied().find(|&step| step < normalized)
+                steps
+                    .partition_point(|&step| step < normalized)
+                    .saturating_sub(down)
             };
-            if let Some(next) = next {
+            let next = steps[index];
+            if next != normalized {
                 normalized = next;
                 state.automate(id, f64::from(next));
             }

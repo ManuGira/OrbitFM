@@ -274,6 +274,91 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn mouse_selected_knob_keeps_arrow_focus_until_another_control_is_used() {
+        let (params, state, _) = test_context();
+        let context = egui::Context::default();
+        let frame = |events| {
+            let mut rects = Vec::new();
+            let _output = context.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.vertical(|ui| {
+                        let style = KnobStyle {
+                            active_arc_color: egui::Color32::RED,
+                            needle_color: egui::Color32::WHITE,
+                            background_color: egui::Color32::BLACK,
+                            track_color: egui::Color32::GRAY,
+                            text_color: egui::Color32::WHITE,
+                            angle_min: -450.0,
+                            angle_max: 270.0,
+                            center_index: 100,
+                        };
+                        for id in [P::Route0To1, P::Route0To2] {
+                            rects.push(knob(ui, &state, id, &MATRIX_VALUES, &style).rect);
+                        }
+                        rects.push(ui.button("Other control").rect);
+                    });
+                },
+            );
+            rects
+        };
+        let rects = frame(vec![]);
+        let first = rects[0].center();
+        frame(vec![egui::Event::PointerMoved(first), pointer(first, true)]);
+        frame(vec![pointer(first, false)]);
+        for _ in 0..3 {
+            frame(vec![key(egui::Key::ArrowDown)]);
+        }
+        assert!((params.route_0_to_1.read() + 0.03).abs() < 1e-6);
+        assert_eq!(params.route_0_to_2.read(), 0.0);
+        frame(vec![key(egui::Key::ArrowDown), key(egui::Key::ArrowDown)]);
+        assert!((params.route_0_to_1.read() + 0.05).abs() < 1e-6);
+        frame(vec![key(egui::Key::ArrowRight)]);
+        frame(vec![key(egui::Key::ArrowUp)]);
+        assert!((params.route_0_to_1.read() + 0.04).abs() < 1e-6);
+        assert_eq!(params.route_0_to_2.read(), 0.0);
+
+        let second = rects[1].center();
+        frame(vec![
+            egui::Event::PointerMoved(second),
+            pointer(second, true),
+        ]);
+        let end = second + egui::vec2(0.0, -10.0);
+        frame(vec![egui::Event::PointerMoved(end)]);
+        frame(vec![pointer(end, false)]);
+        frame(vec![key(egui::Key::ArrowUp)]);
+        assert!((params.route_0_to_1.read() + 0.04).abs() < 1e-6);
+        assert!((params.route_0_to_2.read() - 0.21).abs() < 1e-6);
+
+        let button = rects[2].center();
+        frame(vec![
+            egui::Event::PointerMoved(button),
+            pointer(button, true),
+        ]);
+        frame(vec![pointer(button, false)]);
+        frame(vec![key(egui::Key::ArrowDown)]);
+        assert!((params.route_0_to_2.read() - 0.21).abs() < 1e-6);
+
+        frame(vec![
+            egui::Event::PointerMoved(first),
+            pointer(first, true),
+            pointer(first, false),
+        ]);
+        frame(vec![key(egui::Key::ArrowDown)]);
+        frame(vec![key(egui::Key::ArrowDown)]);
+        assert!((params.route_0_to_1.read() + 0.06).abs() < 1e-6);
+        assert!((params.route_0_to_2.read() - 0.21).abs() < 1e-6);
+
+        frame(vec![key(egui::Key::Tab)]);
+        frame(vec![key(egui::Key::ArrowUp)]);
+        assert!((params.route_0_to_1.read() + 0.06).abs() < 1e-6);
+        assert!((params.route_0_to_2.read() - 0.22).abs() < 1e-6);
+    }
+
+    #[test]
     fn shift_drag_is_ten_times_finer() {
         let (params, state, _) = test_context();
         let id = P::Route0To1;
