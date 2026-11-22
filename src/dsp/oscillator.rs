@@ -1,7 +1,7 @@
-use std::f32::consts::TAU;
+use std::f32::consts::{FRAC_PI_2, TAU};
 use std::sync::OnceLock;
 
-const LUT_SIZE: usize = 512;
+const LUT_SIZE: usize = 128;
 
 #[derive(Debug, Clone, Copy)]
 pub struct SineOscillator {
@@ -21,21 +21,48 @@ impl Default for SineOscillator {
 }
 
 impl SineOscillator {
-    fn lower_upper_lut() -> &'static [(f32, f32); LUT_SIZE] {
+    fn sin_cos_lut() -> &'static [(f32, f32); LUT_SIZE] {
         static LUT: OnceLock<[(f32, f32); LUT_SIZE]> = OnceLock::new();
 
         LUT.get_or_init(|| {
             let mut lut = [(0.0, 0.0); LUT_SIZE];
             for (index, value) in lut.iter_mut().enumerate() {
                 let phase = index as f32 / LUT_SIZE as f32;
-                let (lower, cs) = (TAU * phase).sin_cos();
-                let upper = 2.0 * cs * lower;
-                *value = (lower, upper);
+                *value = (FRAC_PI_2 * phase).sin_cos();
             }
             lut
         })
     }
 
+    fn sin_cos_fast(phase: f32) -> (f32, f32) {
+        let phase = phase.rem_euclid(std::f32::consts::TAU);
+        let t = phase * 4.0 * LUT_SIZE as f32 / std::f32::consts::TAU;
+        let sample = t as usize;
+        let index = sample % LUT_SIZE;
+        let frac = t - sample as f32;
+        let (sin0, cos0) = Self::sin_cos_lut()[index];
+        let (sin1, cos1) = if index + 1 == LUT_SIZE {
+            (1.0, 0.0)
+        } else {
+            Self::sin_cos_lut()[index + 1]
+        };
+
+        let quad = (t as usize / LUT_SIZE) % 4;
+        let (sin0, cos0) = match quad {
+            1 => (cos0, -sin0),
+            2 => (-sin0, -cos0),
+            3 => (-cos0, sin0),
+            _ => (sin0, cos0),
+        };
+        let (sin1, cos1) = match quad {
+            1 => (cos1, -sin1),
+            2 => (-sin1, -cos1),
+            3 => (-cos1, sin1),
+            _ => (sin1, cos1),
+        };
+        (sin0 + frac * (sin1 - sin0), cos0 + frac * (cos1 - cos0))
+    }
+   
     pub fn reset(&mut self, sample_rate_hz: f32) {
         self.phase = 0.0;
         self.sample_rate_hz = sample_rate_hz.max(1.0);
@@ -47,15 +74,10 @@ impl SineOscillator {
     }
 
     pub fn next_sample(&mut self, octave_up: f32) -> f32 {
-        let t = self.phase * LUT_SIZE as f32;
-        let index = t as usize;
-        let frac = t - index as f32;
-        let (lower0, upper0) = Self::lower_upper_lut()[index];
-        let (lower1, upper1) = Self::lower_upper_lut()[(index + 1) % LUT_SIZE];
+        let (lower, cosf) = Self::sin_cos_fast(TAU * self.phase);
+        let upper = 2.0 * cosf * lower;
 
         self.phase = (self.phase + self.frequency_hz / self.sample_rate_hz).fract();
-        let lower = lower0 + frac * (lower1 - lower0);
-        let upper = upper0 + frac * (upper1 - upper0);
         lower + (octave_up * (upper - lower))
     }
 
@@ -71,7 +93,20 @@ impl SineOscillator {
 
 #[cfg(test)]
 mod tests {
-    use super::{SineOscillator, TAU};
+    use super::SineOscillator;
+    use std::f32::consts::TAU;
+
+    #[test]
+    fn sin_cos_fast_matches_standard() {
+        let steps = 1_000;
+        for i in 0..steps {
+            let phase = (i as f32 / steps as f32) * TAU;
+            let (sin_fast, cos_fast) = SineOscillator::sin_cos_fast(phase);
+            let (sin_std, cos_std) = (phase.sin(), phase.cos());
+            assert!((sin_fast - sin_std).abs() < 1e-5);
+            assert!((cos_fast - cos_std).abs() < 1e-5);
+        }
+    }
 
     #[test]
     fn generates_the_requested_frequency() {
