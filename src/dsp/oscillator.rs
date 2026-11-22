@@ -29,9 +29,8 @@ impl SineOscillator {
     }
 
     pub fn next_sample(&mut self, octave_up: f32) -> f32 {
-        let instant_phase = TAU * self.phase;
-        let lower = instant_phase.sin();
-        let upper = (instant_phase * 2.0).sin();
+        let (lower, cs) = (TAU * self.phase).sin_cos();
+        let upper = 2.0 * cs * lower;
         self.phase = (self.phase + self.frequency_hz / self.sample_rate_hz).fract();
         lower + (octave_up * (upper - lower))
     }
