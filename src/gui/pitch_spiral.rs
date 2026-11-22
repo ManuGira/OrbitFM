@@ -1,8 +1,8 @@
-use std::time::Duration;
+use std::sync::OnceLock;
 
 use crate::visualization::{
     DISPLAY_PITCH_MAX, DISPLAY_PITCH_MIN, PitchDisplayRange, PitchSnapshot, PitchSnapshotFrame,
-    SPIRAL_TURN_PITCH, classify_pitch, pitch_to_spiral,
+    SPIRAL_TURN_PITCH, SpiralPoint, classify_pitch, pitch_to_spiral,
 };
 
 const OPERATOR_COLORS: [egui::Color32; 4] = [
@@ -11,9 +11,27 @@ const OPERATOR_COLORS: [egui::Color32; 4] = [
     egui::Color32::from_rgb(180, 125, 255),
     egui::Color32::from_rgb(100, 220, 150),
 ];
-const REFRESH_INTERVAL: Duration = Duration::from_millis(33);
+static SPIRAL_COORDINATES: OnceLock<Vec<SpiralPoint>> = OnceLock::new();
 
-fn cached_frame(ui: &egui::Ui, snapshot: &PitchSnapshot) -> PitchSnapshotFrame {
+fn spiral_points(center: egui::Pos2, scale: f32) -> Vec<egui::Pos2> {
+    SPIRAL_COORDINATES
+        .get_or_init(|| {
+            (0..=1_016)
+                .map(|step| {
+                    let pitch = DISPLAY_PITCH_MIN + step as f32 * 0.25;
+                    pitch_to_spiral(pitch, 0.0).expect("spiral pitch must be in range")
+                })
+                .collect()
+        })
+        .iter()
+        .filter_map(|point| {
+            let point = egui::pos2(center.x + point.x * scale, center.y - point.y * scale);
+            (point.x.is_finite() && point.y.is_finite()).then_some(point)
+        })
+        .collect()
+}
+
+pub(super) fn cached_frame(ui: &egui::Ui, snapshot: &PitchSnapshot) -> PitchSnapshotFrame {
     let id = egui::Id::new("orbitfm.pitch-spiral.snapshot");
     let latest = snapshot.read_latest();
     ui.ctx().data_mut(|data| {
@@ -32,10 +50,7 @@ fn screen_point(center: egui::Pos2, scale: f32, pitch: f32, octave_up: f32) -> O
     (point.x.is_finite() && point.y.is_finite()).then_some(point)
 }
 
-pub(super) fn show(ui: &mut egui::Ui, snapshot: &PitchSnapshot) {
-    ui.ctx().request_repaint_after(REFRESH_INTERVAL);
-    let frame = cached_frame(ui, snapshot);
-
+pub(super) fn show(ui: &mut egui::Ui, frame: &PitchSnapshotFrame) {
     ui.group(|ui| {
         ui.label(egui::RichText::new("Live Operator Pitch Spiral").heading());
         ui.label("Only the most recent note is shown; its pitch remains after release.");
@@ -48,14 +63,8 @@ pub(super) fn show(ui: &mut egui::Ui, snapshot: &PitchSnapshot) {
         let center = rect.center();
         let maximum_radius = DISPLAY_PITCH_MAX - DISPLAY_PITCH_MIN + SPIRAL_TURN_PITCH;
         let scale = rect.width().min(rect.height()) * 0.43 / maximum_radius;
-        let spiral_points: Vec<_> = (0..=1_016)
-            .filter_map(|step| {
-                let pitch = DISPLAY_PITCH_MIN + step as f32 * 0.25;
-                screen_point(center, scale, pitch, 0.0)
-            })
-            .collect();
         painter.add(egui::Shape::line(
-            spiral_points,
+            spiral_points(center, scale),
             egui::Stroke::new(1.0_f32, ui.visuals().weak_text_color()),
         ));
         let chart_radius = maximum_radius * scale;
@@ -163,7 +172,7 @@ pub(super) fn show(ui: &mut egui::Ui, snapshot: &PitchSnapshot) {
 
 #[cfg(test)]
 mod tests {
-    use super::{OPERATOR_COLORS, REFRESH_INTERVAL, show};
+    use super::{OPERATOR_COLORS, cached_frame, screen_point, show, spiral_points};
     use crate::visualization::{PitchSnapshot, PitchSnapshotFrame};
 
     fn render(context: &egui::Context, snapshot: &PitchSnapshot, time: f64) -> egui::FullOutput {
@@ -172,7 +181,10 @@ mod tests {
                 time: Some(time),
                 ..Default::default()
             },
-            |ui| show(ui, snapshot),
+            |ui| {
+                let frame = cached_frame(ui, snapshot);
+                show(ui, &frame);
+            },
         )
     }
 
@@ -190,18 +202,28 @@ mod tests {
     }
 
     #[test]
-    fn refreshes_latest_pitch_without_pointer_input() {
+    fn cached_spiral_matches_uncached_geometry_at_different_sizes() {
+        for (center, scale) in [
+            (egui::pos2(100.0, 100.0), 0.4),
+            (egui::pos2(240.0, 180.0), 0.8),
+        ] {
+            let expected: Vec<_> = (0..=1_016)
+                .filter_map(|step| {
+                    let pitch = crate::visualization::DISPLAY_PITCH_MIN + step as f32 * 0.25;
+                    screen_point(center, scale, pitch, 0.0)
+                })
+                .collect();
+            assert_eq!(spiral_points(center, scale), expected);
+        }
+    }
+
+    #[test]
+    fn renders_latest_pitch_without_pointer_input() {
         let context = egui::Context::default();
         let snapshot = PitchSnapshot::default();
 
         for frame in 0..4 {
-            let output = render(&context, &snapshot, frame as f64 * 0.1);
-            if frame == 3 {
-                assert!(
-                    output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
-                        <= REFRESH_INTERVAL
-                );
-            }
+            render(&context, &snapshot, frame as f64 * 0.1);
         }
 
         let mut frame = PitchSnapshotFrame {
@@ -212,12 +234,9 @@ mod tests {
         frame.result_pitches[0] = [60.0; 4];
         snapshot.publish(&frame);
         let first = render(&context, &snapshot, 0.4);
-        assert!(first.viewport_output[&egui::ViewportId::ROOT].repaint_delay <= REFRESH_INTERVAL);
-
         frame.result_pitches[0] = [72.0; 4];
         snapshot.publish(&frame);
         let second = render(&context, &snapshot, 0.5);
-        assert!(second.viewport_output[&egui::ViewportId::ROOT].repaint_delay <= REFRESH_INTERVAL);
         assert_ne!(operator_point(&first), operator_point(&second));
     }
 }

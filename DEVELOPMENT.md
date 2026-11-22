@@ -85,6 +85,51 @@ cargo truce run
 
 Use `cargo truce run --debug` for faster development builds.
 
+The live pitch spiral requests a repaint only when its displayed snapshot
+changes. An editor-side worker checks for changes every 5 ms while the editor
+is open; spiral-triggered requests are spaced at least 33 ms apart. Mouse,
+host, and other editor events can independently repaint the interface.
+Compare CPU usage under the same audio, MIDI, window, and build-profile
+conditions when evaluating GUI optimizations.
+
+### MIDI and CPU benchmark
+
+The Python benchmark requires [uv](https://docs.astral.sh/uv/) and a MIDI
+loopback device. On Windows, create a loopback port using a MIDI loopback
+driver, then select that port as the standalone's MIDI input. The Python output
+port and Truce input port must refer to the same loopback connection; opening
+an unrelated MIDI device will not send notes to OrbitFM.
+
+```powershell
+# List available MIDI output ports.
+uv run --script tools\midi_cpu_benchmark.py --list-ports
+# Start the debug standalone and route its input to the loopback port.
+cargo truce run --debug -- --midi-input "OrbitFM Loop"
+```
+
+In another terminal, find the standalone process ID and run the benchmark:
+
+```powershell
+# Find the process ID of the standalone, not cargo or the Truce CLI.
+Get-Process OrbitFM.standalone
+# Send ten notes per second and record CPU samples to a new CSV file.
+uv run --script tools\midi_cpu_benchmark.py --pid 1234 --port "OrbitFM Loop" --output benchmark.csv
+```
+
+Replace the port name and PID with the actual values. The script runs a
+10-second idle baseline, 30 seconds of playback and a 5-second cooldown by
+default; `--help` lists the rate, note length, sampling and timing options.
+It releases active notes on exit and refuses to overwrite an existing CSV.
+The CPU column is process CPU time divided by wall time and the number of
+logical CPUs, comparable to Windows Task Manager's process CPU percentage.
+Samples are labeled by their interval's starting phase and split at phase
+boundaries when scheduling permits. The script reports time-weighted average
+CPU for each phase, late note scheduling and how many note-ons were sent; it
+cannot confirm MIDI was received. Port names can differ between the Python
+output list and the standalone's input list.
+GPU usage is not recorded. Keep the preset, audio device, buffer size, build
+profile, editor tab and MIDI routing identical when comparing runs.
+
 ## Install into a host
 
 The official CLI installs enabled formats with:
