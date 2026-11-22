@@ -110,6 +110,9 @@ fn measure_component(name: &str, mut work: impl FnMut(usize) -> f32) {
 }
 
 fn main() {
+    // Warm up pitch_to_frequency function to avoid cold start effects (LUT initialization)
+    black_box(pitch_to_frequency(69.0));
+
     println!(
         "Synthetic release benchmark: 48kHz, 3 carrier operators, 2 neutral LFOs, held voices."
     );
