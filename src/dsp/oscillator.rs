@@ -32,7 +32,7 @@ impl SineOscillator {
         let lower = (TAU * self.phase).sin();
         let upper = (TAU * self.phase * 2.0).sin();
         self.phase = (self.phase + self.frequency_hz / self.sample_rate_hz).fract();
-        (1.0 - octave_up) * lower + octave_up * upper
+        lower + (octave_up * (upper - lower))
     }
 
     pub fn frequency_hz(&self) -> f32 {
