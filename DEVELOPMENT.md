@@ -130,6 +130,26 @@ output list and the standalone's input list.
 GPU usage is not recorded. Keep the preset, audio device, buffer size, build
 profile, editor tab and MIDI routing identical when comparing runs.
 
+### Synthetic DSP benchmark
+
+Run the optimized benchmark from the repository root:
+
+```powershell
+# Measure the engine and individual DSP components.
+cargo bench --locked --bench dsp_bench
+```
+
+It measures held voices at 48 kHz with three carrier operators, both with and
+without pitch routing, as well as isolated component calls. It reports the
+median and range of five runs and estimates the percentage of one CPU core
+needed for real-time processing. These are elapsed-time microbenchmarks, not
+call-stack profiles or total process CPU usage. They omit the plugin callback,
+MIDI, GUI, and audio device; component timings cannot be added to attribute
+engine costs. Repeat comparisons under the same compiler, build flags, and
+machine conditions. Cargo's benchmark profile uses its normal target CPU;
+results may differ from the earlier `rustc` measurement using
+`-C target-cpu=x86-64-v3`.
+
 ## Install into a host
 
 The official CLI installs enabled formats with:

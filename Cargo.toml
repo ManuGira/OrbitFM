@@ -11,6 +11,10 @@ name = "orbit-fm-standalone"
 path = "src/main.rs"
 required-features = ["standalone"]
 
+[[bench]]
+name = "dsp_bench"
+harness = false
+
 # Scaffolded default: CLAP + VST3 + standalone. To add LV2 / AU / AAX / VST2,
 # add the matching feature + optional dep below (e.g.
 # `lv2 = ["dep:truce-lv2"]` +
