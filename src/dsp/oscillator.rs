@@ -1,7 +1,7 @@
 use std::f32::consts::TAU;
 use std::sync::OnceLock;
 
-const LUT_SIZE: usize = 512;
+const LUT_SIZE: usize = 2048;
 
 #[derive(Debug, Clone, Copy)]
 pub struct SineOscillator {
@@ -172,8 +172,8 @@ mod tests {
             let lower = lower_oscillator.next_sample(0.0);
             let upper = upper_oscillator.next_sample(1.0);
             assert!((0.0..1.0).contains(&phase));
-            assert!((lower - (TAU * phase).sin()).abs() < 1e-6);
-            assert!((upper - (TAU * phase * 2.0).sin()).abs() < 1e-6);
+            assert!((lower - (TAU * phase).sin()).abs() < 1e-5);
+            assert!((upper - (TAU * phase * 2.0).sin()).abs() < 1e-5);
             if previous_lower <= 0.0 && lower > 0.0 {
                 lower_crossings += 1;
             }

@@ -125,11 +125,14 @@ fn main() {
     measure_component("pitch_to_frequency", |i| {
         pitch_to_frequency(60.0 + (i % 120) as f32 * 0.01)
     });
+
     let mut oscillator = SineOscillator::default();
+    black_box(oscillator.next_sample(0.0));
     oscillator.set_frequency(440.0);
     measure_component("oscillator_next_sample", |_| {
         oscillator.next_sample(black_box(0.5))
     });
+
     let mut lfo = LfoState::default();
     let lfo_param = LfoParam::default();
     measure_component("neutral_lfo_next_sample", |_| {

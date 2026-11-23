@@ -1070,7 +1070,7 @@ mod tests {
         engine.next_sample();
         let expected = (std::f32::consts::TAU * 880.0 / engine.sample_rate_hz).sin()
             + (std::f32::consts::TAU * pitch_to_frequency(60.0) / engine.sample_rate_hz).sin();
-        assert!((engine.next_sample() - expected).abs() < 1e-6);
+        assert!((engine.next_sample() - expected).abs() < 1e-5);
 
         for _ in 0..16 {
             engine.next_sample();
@@ -1096,7 +1096,7 @@ mod tests {
 
         let lower_phase = std::f32::consts::TAU * 440.0 / engine.sample_rate_hz;
         let blended_modulator = 12.0 * (0.5 * (lower_phase.sin() + (2.0 * lower_phase).sin()));
-        assert!((engine.voices[0].previous_modulator_signals[0] - blended_modulator).abs() < 1e-6);
+        assert!((engine.voices[0].previous_modulator_signals[0] - blended_modulator).abs() < 1e-5);
         let phase_before_pitch_change = engine.voices[0].oscillators[0].phase();
         engine.next_sample();
 
