@@ -19,8 +19,8 @@ envelopes, LFOs, and modulation are intentionally deferred.
 ## Editor layout
 
 The Main tab shows operators, envelopes, and the pitch spiral in three columns,
-with carrier levels and master volume below. Each operator panel contains Mod,
-Tune, and Octave controls. The Matrix tab shows the modulation matrix: rows are
+with carrier levels and master volume below. Each operator panel contains Tune,
+Octave, and Mod controls. The Matrix tab shows the modulation matrix: rows are
 sources and each operator has frequency and amplitude columns. Only
 operator-to-frequency and envelope/LFO-to-amplitude routes are currently
 available; the other cells are empty. Each tab scrolls horizontally and
