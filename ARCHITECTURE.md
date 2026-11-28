@@ -39,19 +39,17 @@ state and host-provided buffers only.
    a time-varying source for amplitude, pitch, and other destinations. Segment
    curves, loop/retrigger behavior, and release will be envelope configuration,
    not separate implementations.
-5. **LFOs** — reusable LFO sources will provide configured waveforms, phase,
-   rate, and polarity. LFOs will not know about the parameters they modulate.
-6. **Generic modulation matrix** — modulation sources will produce values
+5. **Generic modulation matrix** — modulation sources will produce values
    identified independently of their consumers. Connections will reference a
    source ID and a registered destination parameter ID, with amount, mode, and
    optional response curve. Adding a compatible parameter or source will not
-   require destination-specific changes to envelopes or LFOs.
-7. **Parameter management** — Truce remains responsible for host-facing base
+   require destination-specific changes to envelopes.
+6. **Parameter management** — Truce remains responsible for host-facing base
    values, automation, and synchronization. Modulation will be evaluated
    separately for DSP use: base value, modulated value, and final scaled or
    clamped DSP value remain distinct. A modulation result must never overwrite
    the host's base parameter.
-8. **GUI modulation assignment** — the editor will present registered sources
+7. **GUI modulation assignment** — the editor will present registered sources
    and destinations and edit routing data through an explicit control/state
    interface. It will not mutate DSP structures or embed parameter-specific
    modulation logic.

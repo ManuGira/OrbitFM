@@ -11,7 +11,6 @@ use truce::prelude::{
 };
 
 use crate::dsp::{envelope::EnvParam, envelope_config::EnvelopeConfig};
-use crate::dsp::{lfo::LfoParam, lfo_config::LfoConfig};
 use crate::dsp::{
     operator_pitch::{OPERATOR_COUNT, OperatorPitchConfig, OperatorPitchSetting, PitchReference},
     operator_routing::OperatorRoutingMatrix,
@@ -50,27 +49,6 @@ fn envelope_config(params: &OrbitFmParams) -> EnvelopeConfig {
             [params.env0_op1.read(), params.env1_op1.read()],
             [params.env0_op2.read(), params.env1_op2.read()],
             [params.env0_op3.read(), params.env1_op3.read()],
-        ],
-    }
-}
-
-fn lfo_config(params: &OrbitFmParams) -> LfoConfig {
-    LfoConfig {
-        params: [
-            LfoParam {
-                rate_hz: params.lfo0_rate.read(),
-                depth: params.lfo0_depth.read(),
-            },
-            LfoParam {
-                rate_hz: params.lfo1_rate.read(),
-                depth: params.lfo1_depth.read(),
-            },
-        ],
-        assignments: [
-            [params.lfo0_op0.read(), params.lfo1_op0.read()],
-            [params.lfo0_op1.read(), params.lfo1_op1.read()],
-            [params.lfo0_op2.read(), params.lfo1_op2.read()],
-            [params.lfo0_op3.read(), params.lfo1_op3.read()],
         ],
     }
 }
@@ -176,7 +154,6 @@ impl PluginLogic for OrbitFm {
 
         // Settings and assignments change only at block boundaries.
         let _ = state.set_envelope_config(envelope_config(params));
-        let _ = state.set_lfo_config(lfo_config(params));
         let _ = state.set_routing_matrix(routing_matrix(params));
         let _ = state.set_modulator_amplitudes(modulator_amplitudes(params));
         let _ = state.set_octave_ups(octave_ups(params));

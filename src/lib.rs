@@ -837,41 +837,6 @@ mod tests {
     }
 
     #[test]
-    fn host_lfo_assignment_shapes_the_operator_at_the_block_boundary() {
-        fn render(params: &OrbitFmParams) -> Vec<f32> {
-            let mut runner = BlockRunner::<OrbitFm>::new(params);
-            let mut events = EventList::with_capacity(1);
-            events.push(Event::new(
-                0,
-                EventBody::NoteOn {
-                    group: 0,
-                    channel: 0,
-                    note: 69,
-                    velocity: 127,
-                },
-            ));
-            let input = vec![0.0; 1_024];
-            runner.run(params, &[&input], &events).audio[0].clone()
-        }
-
-        let unassigned = OrbitFmParams::default();
-        let assigned = OrbitFmParams::default();
-        assigned.lfo0_rate.set_value(20.0);
-        assigned.lfo0_depth.set_value(1.0);
-        assigned.lfo0_op0.set_value(0.5);
-
-        let unassigned_output = render(&unassigned);
-        let assigned_output = render(&assigned);
-        assert_eq!(unassigned_output.len(), assigned_output.len());
-        assert!(
-            unassigned_output
-                .iter()
-                .zip(assigned_output)
-                .any(|(unmodulated, modulated)| (unmodulated - modulated).abs() > 0.01)
-        );
-    }
-
-    #[test]
     fn octave_up_changes_at_block_boundary_without_resetting_phase() {
         let configure = |params: &OrbitFmParams| {
             params.master_volume.set_value(1.0);
@@ -932,9 +897,6 @@ mod tests {
             params.env0_decay.set_value(0.0);
             params.env0_sustain.set_value(1.0);
             params.env0_op0.set_value(1.0);
-            params.lfo0_rate.set_value(2.0);
-            params.lfo0_depth.set_value(0.8);
-            params.lfo0_op0.set_value(1.0);
 
             let mut runner = BlockRunner::<OrbitFm>::new(&params);
             let mut events = EventList::with_capacity(1);
@@ -986,8 +948,6 @@ mod tests {
         source.params().carrier_amplitude_3.set_value(1.0);
         source.params().env0_op0.set_value(-1.0);
         source.params().env1_op1.set_value(1.0);
-        source.params().lfo0_op2.set_value(-0.5);
-        source.params().lfo1_op3.set_value(0.75);
         let state = truce::core::state::snapshot_plugin(&source);
 
         let mut restored = Plugin::create();
@@ -1013,7 +973,5 @@ mod tests {
         assert_eq!(restored.params().carrier_amplitude_3.read(), 1.0);
         assert_eq!(restored.params().env0_op0.read(), -1.0);
         assert_eq!(restored.params().env1_op1.read(), 1.0);
-        assert_eq!(restored.params().lfo0_op2.read(), -0.5);
-        assert_eq!(restored.params().lfo1_op3.read(), 0.75);
     }
 }

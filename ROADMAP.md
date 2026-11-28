@@ -10,7 +10,7 @@ begins.
 
 OrbitFM currently has a Truce plugin with a 16-voice polyphonic sine engine,
 MIDI note handling, smoothed master volume, and an egui editor. Increments 1
-and 2 have established the operator foundation, amplitude shaping, and envelope/LFO
+and 2 have established the operator foundation, amplitude shaping, and envelope
 sources needed by the requested instrument.
 
 The sine engine allocates the lowest-numbered idle voice first. When all voices
@@ -22,15 +22,14 @@ matching its group, channel, and note. Released voices retain their 5 ms fade
 until silent or stolen. Voice signals are summed before master volume, so
 chords can exceed the single-voice output range.
 
-Each operator has two amplitude sources: two shared ADSR envelopes and two
-shared LFOs. Both sources can be assigned to any operator with per-operator
+Each operator has two shared ADSR envelope sources. Both can be assigned to any operator with per-operator
 weights in -1..=1. The `base_signal` for each operator is the raw oscillator
-output shaped by the weighted sum of assigned envelope and LFO outputs.
+output shaped by the weighted sum of assigned envelope outputs.
 `carrier_signal = base_signal * carrier_amplitude` (default: `[1, 0, 0, 0]`),
 and the final synth output is the sum of all operator carrier signals before
-master volume. Envelope and LFO parameters are shared host parameters that
-take effect at the block boundary. Each voice owns independent envelope and LFO
-state, with envelopes retriggering on note-on and LFO phase resetting on note-on.
+master volume. Envelope parameters are shared host parameters that
+take effect at the block boundary. Each voice owns independent envelope
+state, with envelopes retriggering on note-on.
 Released voices retire only after all assigned envelope tails have finished.
 
 The 16 operator-to-operator route amounts and four modulator amplitudes are
@@ -50,7 +49,7 @@ pitch configuration continues to accept any finite tuning value.
 ## Signal-flow model
 
 Arrow lines and their labels use the same category colors: pitch is dark yellow,
-frequency in Hz is blue, envelope/LFO amplitudes are dark red, modulator
+frequency in Hz is blue, envelope amplitudes are dark red, modulator
 signals are yellow-green, and all other signal flows are dark green.
 
 ### Two-operator overview (two of four shown)
@@ -58,7 +57,7 @@ signals are yellow-green, and all other signal flows are dark green.
 ```mermaid
 %%{init: {'themeVariables': {'fontSize': '18px'}, 'themeCSS': '.nodeLabel, .edgeLabel { font-weight: bold; }'}}%%
 flowchart TB
-    operatorInputs["Pitch, envelope/LFO, octave, and amplitude inputs"] --> inputSplit(( ))
+    operatorInputs["Pitch, envelope, octave, and amplitude inputs"] --> inputSplit(( ))
     previousModulators["Previous-sample modulator signals"] --> routingMix["Routing matrix and per-destination pitch sums"]
     routingControls["Routing matrix controls"] --> routingMix
     routingMix -->|"pitch_modulation_1"| op1["Operator 1"]
@@ -104,8 +103,6 @@ flowchart TB
     sampleRate["Audio configuration"] -->|"sample_rate_hz"| sampleRateSplit(( ))
     envelopes["Envelope source outputs"]
     envAssignments["Envelope assignments"]
-    lfos["LFO source outputs"]
-    lfoAssignments["LFO assignments"]
     octaveUp["Octave blend control"]
     modAmplitude["Modulator control"]
     carrierAmplitude["Carrier control"]
@@ -125,9 +122,6 @@ flowchart TB
 
     envWeight(("×"))
     envSum(("Σₑ"))
-    lfoWeight(("×"))
-    lfoSum(("Σₗ"))
-    sourceSum(("+"))
     shape(("×"))
     shapeSplit(( ))
     modulator(("×"))
@@ -147,10 +141,7 @@ flowchart TB
     upper -->|"upper_signal_j"| blend
 
     envWeight -->|"weighted_envelope_e_j"| envSum
-    lfoWeight -->|"weighted_lfo_l_j"| lfoSum
-    envSum -->|"envelope_amplitude_j"| sourceSum
-    lfoSum -->|"lfo_amplitude_j"| sourceSum
-    sourceSum -->|"amplitude_j"| shape
+    envSum -->|"envelope_amplitude_j"| shape
     blend -->|"raw_signal_j"| shape
     shape -->|"base_signal_j"| shapeSplit
     shapeSplit --> modulator
@@ -165,27 +156,25 @@ flowchart TB
     octaveUp -->|"octave_up_j"| blend
     envelopes -->|"envelope_output_e"| envWeight
     envAssignments -->|"envelope_weight_e_j"| envWeight
-    lfos -->|"lfo_output_l"| lfoWeight
-    lfoAssignments -->|"lfo_weight_l_j"| lfoWeight
     modAmplitude -->|"modulator_amplitude_j"| modulator
     carrierAmplitude -->|"carrier_amplitude_j"| carrier
     carrier -->|"carrier_signal_j"| carrierOutput["carrier_signal_j"]
     modulator -->|"modulator_signal_j"| modulatorOutput["modulator_signal_j"]
-    linkStyle 8,9,10,11,12,18,19,20,21,25,28,30,32,33,34,35 stroke:#006400,stroke-width:2px,color:#006400
+    linkStyle 8,9,10,11,12,15,16,17,18,22,25,28,29,30 stroke:#006400,stroke-width:2px,color:#006400
 
-    linkStyle 1,2,3,4,5,22,23 stroke:#8B7500,stroke-width:2px,color:#8B7500
+    linkStyle 1,2,3,4,5,19,20 stroke:#8B7500,stroke-width:2px,color:#8B7500
 
-    linkStyle 0,6,7,26,27 stroke:#1F5AA6,stroke-width:2px,color:#1F5AA6
+    linkStyle 0,6,7,23,24 stroke:#1F5AA6,stroke-width:2px,color:#1F5AA6
 
-    linkStyle 13,14,15,16,17,29,31 stroke:#8B0000,stroke-width:2px,color:#8B0000
+    linkStyle 13,14,26,27 stroke:#8B0000,stroke-width:2px,color:#8B0000
 
-    linkStyle 24,36 stroke:#6B8E23,stroke-width:2px,color:#6B8E23
+    linkStyle 21,31 stroke:#6B8E23,stroke-width:2px,color:#6B8E23
 ```
 
 The single-operator view expands the processing inside operator `j`; only its
 carrier and modulator outputs leave the boundary. Voice-level mixing and gain
 stages remain in the overview. The pitch reference can be the MIDI note,
-constant pitch 60, or another operator's `base_pitch`. Envelope and LFO sources
+constant pitch 60, or another operator's `base_pitch`. Envelope sources
 and assignment controls are external inputs; each operator applies its own
 weights.
 
@@ -265,12 +254,12 @@ finite.
 ### 2. Operator signal and amplitude-source foundation
 
 Separate oscillator generation, amplitude shaping, and carrier mixing. Add
-two reusable ADSR envelope sources and two reusable LFO sources. Keep source
+two reusable ADSR envelope sources. Keep source
 processing independent from its destinations; bounded operator assignment and
 the combined amplitude path are integrated as described in this increment's
 amplitude-source contract.
 
-**Status: Complete.** Envelope and LFO sources, per-voice playback state,
+**Status: Complete.** Envelope sources, per-voice playback state,
 assignment weights, and the amplitude-source contract have been fully
 implemented and validated.
 
@@ -297,85 +286,54 @@ implemented and validated.
   and assignment changes take effect at the next audio block boundary and do
   not retrigger an envelope.
 - There are no default envelope assignments, so the default instrument is
-  silent until an envelope or LFO is assigned. Operator 0 is the sole audible
+  silent until an envelope is assigned. Operator 0 is the sole audible
   carrier by default, other carrier levels are zero, and velocity scaling
   remains unchanged. Keep the separate 5 ms fade-in after voice stealing.
   Retire a released voice only after every assigned envelope tail has finished;
   with no assigned envelopes, a released voice can retire immediately.
-#### Approved LFO source contract
-
-- There are two independent sine LFOs. Each has a shared host-controlled rate
-  in 0.01..20 Hz (default 1 Hz) and depth in 0..1 (default 0).
-- Each source returns an output in the unipolar range
-  `1 - depth * (1 - cos(phase)) / 2`, bounded by `1-depth..=1`; depth zero
-  returns 1.0.
-- Every voice owns independent phase state for both sources. A source advances
-  once per sample and its output can be reused by multiple destinations.
-  Note-on/retrigger resets phase to zero; note-off does not stop phase
-  progression. Voice stealing and engine reset clear phase. Changing the
-  sample rate while retaining a source state preserves its phase and updates
-  the per-sample phase increment. Rate/depth changes take effect at the next
-  block boundary without resetting phase.
-- Each operator has a float assignment weight in -1..=1 for each LFO. Each LFO
-  may feed multiple operators and is advanced once per voice per sample. A zero
-  weight means unassigned.
-- Each source contributes `source_output * assignment_weight`. Sum the weighted
-  envelope and LFO outputs without clamping. Unassigned sources contribute
-  zero; an assigned depth-zero LFO contributes 1.0 times its weight. Envelope
-  and LFO assignment weights default to zero and are controlled by knobs in the
-  GUI.
-- Parameter and assignment changes take effect at the next block boundary
-  without retriggering or resetting source state. No new modulation destinations
-  are added.
-
 #### Operator signal foundation boundary
 
 The four-operator signal foundation keeps independent oscillator and pitch
 state per voice, and the existing per-voice velocity and note fade/release gain
 is applied after carrier summing. The default carrier levels are `[1, 0, 0, 0]`;
-each level is validated in 0..1. Amplitude shaping adds weighted envelope and
-LFO outputs at the base-signal stage, without applying the legacy fade or
+each level is validated in 0..1. Amplitude shaping adds weighted envelope
+outputs at the base-signal stage, without applying the legacy fade or
 amplitude a second time.
 
 **Acceptance criteria**
 
 - `raw_signal` is the oscillator output; `base_signal` is the raw signal shaped
-  by the weighted sum of assigned envelope and LFO outputs (zero when none are
+  by the weighted sum of assigned envelope outputs (zero when none are
   assigned).
 - `carrier_signal = base_signal * carrier_amplitude`, with
   `carrier_amplitude` in the range 0..1; the final synth signal is the sum of
   operator carrier signals before master volume.
-- Either envelope or LFO can be reused by multiple operators without advancing
+- Either envelope can be reused by multiple operators without advancing
   its per-voice state more than once per sample.
 - The fixed two-source, four-operator, 16-voice capacities; signed weighted
-  envelope and LFO sums; zero contribution for unassigned sources; invalid
+  envelope sums; zero contribution for unassigned sources; invalid
   assignments; and deterministic assignment changes are covered by tests.
 - Tests cover ADSR stage timing and boundaries, retrigger, release, reset,
   stealing, sample-rate changes, multiple assignments, and independent
   per-voice state.
 - Default assignments produce silence; assigned sources preserve velocity
   scaling and the 5 ms fade-in after voice stealing.
-- Two independent LFO sources have bounded sine-wave rate/depth controls,
-  neutral defaults, per-voice phase, deterministic note-on/reset behavior, and
-  focused phase, rate, bounds, and sample-rate tests.
 
 #### Increment 2 integration validation
 
 Review of Increment 2 acceptance criteria:
 
-- [x] Envelope and LFO amplitude shaping and raw/base/carrier signal separation:
+- [x] Envelope amplitude shaping and raw/base/carrier signal separation:
   operator_signal tests verify signal flow and amplitude applications.
 - [x] ADSR timing, retrigger, release, and per-voice state: envelope tests
   cover stage durations, zero-duration stages, note-on retrigger, note-off
   release, and voice stealing.
-- [x] LFO phase, rate, depth, and per-voice state: lfo tests cover phase
-  continuity, unipolar output range, rate/depth bounds, and note-on reset.
 - [x] Multi-operator assignment, signed weights, and zero-sum behavior:
   engine tests verify multiple assignments and amplitude weighting.
 - [x] Real-time safety and sample-rate changes: assignment state uses
   preallocated per-voice arrays; no allocations occur in audio processing.
   Engine tests verify 8 kHz and 48 kHz with multiple operators and sources.
-- [x] Default assignments produce silence: with zero envelope/LFO weights and
+- [x] Default assignments produce silence: with zero envelope weights and
   only operator 0 as a carrier, the default instrument is silent until
   configured.
 - [x] Velocity scaling and 5 ms fade preserved: engine and voice tests confirm
@@ -388,7 +346,7 @@ Review of Increment 2 acceptance criteria:
 Add the operator routing matrix and modulator signal path. Use the same
 extensible routing model for future modulation sources, while retaining
 explicit processing semantics for audio-rate operator signals and
-envelope/LFO amplitude assignments.
+envelope amplitude assignments.
 
 **Acceptance criteria**
 
@@ -433,11 +391,11 @@ envelope/LFO amplitude assignments.
   `freq = 440 * 2^((frequency_pitch - 69) / 12)`. Limit the lower frequency to
   0..=0.245 times sample rate; its upper octave output is limited to 0..=0.49
   times sample rate. Very low finite pitches may underflow to 0 Hz.
-- With four envelope/LFO assignments, each in -1..=1, and source outputs in
-  0..=1, the shaping sum is in -4..=4. Thus `base_signal` can exceed unit
-  magnitude, and `modulator_signal` can reach -256..=256 semitones at the
+- With two envelope assignments, each in -1..=1, and source outputs in
+  0..=1, the shaping sum is in -2..=2. Thus `base_signal` can exceed unit
+  magnitude, and `modulator_signal` can reach -128..=128 semitones at the
   amplitude endpoints. Four signed incoming routes can sum to modulation in
-  -1024..=1024 semitones. These bounds describe modulation only; the
+  -512..=512 semitones. These bounds describe modulation only; the
   unbounded finite tuning range means there is no global `result_pitch`
   bound.
 - Each voice initializes previous-sample history to zero. Clear it on
@@ -500,7 +458,7 @@ and provide a per-operator `octave_up` host control to blend them.
   shared lower frequency to 0..=0.245 times sample rate. The upper output is
   exactly twice the lower frequency and at most 0.49 times sample rate.
 - [x] Add one finite, bounded, linear host `octave_up` parameter per operator,
-  in 0..=1 with default 0. Blend before envelope/LFO shaping and use that raw
+  in 0..=1 with default 0. Blend before envelope shaping and use that raw
   signal for both carrier and modulator paths.
 - [x] Apply valid host changes at block boundaries without smoothing or
   resetting phase/history. Reject invalid engine updates atomically.
@@ -538,7 +496,7 @@ parameters as the editor's only control interface.
 
 ### 5.2 Routing and assignment editor
 
-Extend the editor with controls for envelope/LFO assignments and operator
+Extend the editor with controls for envelope assignments and operator
 routing. Keep GUI state access behind explicit parameter/control interfaces;
 do not expose mutable DSP state to the editor.
 
@@ -546,9 +504,9 @@ do not expose mutable DSP state to the editor.
 
 **Acceptance criteria**
 
-- [x] A labeled modulation matrix has operator, envelope, and LFO source rows,
+- [x] A labeled modulation matrix has operator and envelope source rows,
   and frequency and amplitude columns for each operator. Operator-to-frequency
-  cells include self-feedback; envelope/LFO-to-amplitude cells use the existing
+  cells include self-feedback; envelope-to-amplitude cells use the existing
   signed assignments. Unsupported cells remain empty.
 - [x] Route and assignment cells use host edit gestures, follow host changes,
   and preserve signed values through available state round trips.
@@ -578,13 +536,13 @@ reference for review.
 - Keep the displayed pitch range fixed at -64..=190 semitones. Preserve actual
   DSP pitches outside that range and show clear off-scale indicators; finite
   extreme values must never create invalid geometry.
-- The dataflow diagram reflects the actual routing delay, envelope/LFO
+- The dataflow diagram reflects the actual routing delay, envelope
   amplitude shaping, oscillator blend, carrier summing, and final output path.
 
 The current diagram was checked against the engine, oscillator, operator
 signal, and plugin processing code. It already matches the one-sample routing
 delay (including self-feedback), shared-phase lower/upper oscillator blend,
-unclamped envelope/LFO shaping, carrier sum, velocity and voice-stealing fade,
+unclamped envelope shaping, carrier sum, velocity and voice-stealing fade,
 voice sum, and per-sample master gain, so no signal-flow edit is needed for
 this increment.
 
