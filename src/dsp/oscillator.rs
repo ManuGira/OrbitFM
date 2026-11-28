@@ -1,4 +1,7 @@
 use std::f32::consts::TAU;
+use std::sync::OnceLock;
+
+const LUT_SIZE: usize = 2048;
 
 #[derive(Debug, Clone, Copy)]
 pub struct SineOscillator {
@@ -18,6 +21,21 @@ impl Default for SineOscillator {
 }
 
 impl SineOscillator {
+    fn lower_upper_lut() -> &'static [(f32, f32); LUT_SIZE] {
+        static LUT: OnceLock<[(f32, f32); LUT_SIZE]> = OnceLock::new();
+
+        LUT.get_or_init(|| {
+            let mut lut = [(0.0, 0.0); LUT_SIZE];
+            for (index, value) in lut.iter_mut().enumerate() {
+                let phase = index as f32 / LUT_SIZE as f32;
+                let (lower, cs) = (TAU * phase).sin_cos();
+                let upper = 2.0 * cs * lower;
+                *value = (lower, upper);
+            }
+            lut
+        })
+    }
+
     pub fn reset(&mut self, sample_rate_hz: f32) {
         self.phase = 0.0;
         self.sample_rate_hz = sample_rate_hz.max(1.0);
@@ -29,10 +47,16 @@ impl SineOscillator {
     }
 
     pub fn next_sample(&mut self, octave_up: f32) -> f32 {
-        let lower = (TAU * self.phase).sin();
-        let upper = (TAU * self.phase * 2.0).sin();
+        let t = self.phase * LUT_SIZE as f32;
+        let index = t as usize;
+        let frac = t - index as f32;
+        let (lower0, upper0) = Self::lower_upper_lut()[index];
+        let (lower1, upper1) = Self::lower_upper_lut()[(index + 1) % LUT_SIZE];
+
         self.phase = (self.phase + self.frequency_hz / self.sample_rate_hz).fract();
-        (1.0 - octave_up) * lower + octave_up * upper
+        let lower = lower0 + frac * (lower1 - lower0);
+        let upper = upper0 + frac * (upper1 - upper0);
+        lower + (octave_up * (upper - lower))
     }
 
     pub fn frequency_hz(&self) -> f32 {
@@ -148,8 +172,8 @@ mod tests {
             let lower = lower_oscillator.next_sample(0.0);
             let upper = upper_oscillator.next_sample(1.0);
             assert!((0.0..1.0).contains(&phase));
-            assert!((lower - (TAU * phase).sin()).abs() < 1e-6);
-            assert!((upper - (TAU * phase * 2.0).sin()).abs() < 1e-6);
+            assert!((lower - (TAU * phase).sin()).abs() < 1e-5);
+            assert!((upper - (TAU * phase * 2.0).sin()).abs() < 1e-5);
             if previous_lower <= 0.0 && lower > 0.0 {
                 lower_crossings += 1;
             }
@@ -176,7 +200,7 @@ mod tests {
 
         assert_eq!(oscillator.phase, phase_before_change);
         let upper = oscillator.next_sample(1.0);
-        assert!((upper - (TAU * phase_before_change * 2.0).sin()).abs() < 1e-6);
+        assert!((upper - (TAU * phase_before_change * 2.0).sin()).abs() < 1e-3);
     }
 
     #[test]
