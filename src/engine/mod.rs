@@ -8,7 +8,7 @@ use crate::dsp::{
         MAX_MODULATOR_AMPLITUDE, MIN_MODULATOR_AMPLITUDE, OperatorRoutingError,
         OperatorRoutingMatrix, modulator_signal,
     },
-    operator_signal::{carrier_signal, shape_signal, sum_carriers},
+    operator_signal::{carrier_signal, sum_carriers},
     oscillator::SineOscillator,
     pitch::pitch_to_frequency,
 };
@@ -16,7 +16,6 @@ use crate::visualization::{PitchSnapshot, PitchSnapshotFrame};
 
 const NOTE_FADE_SECONDS: f32 = 0.005;
 const VOICE_CAPACITY: usize = 16;
-const DEFAULT_CARRIER_AMPLITUDES: [f32; OPERATOR_COUNT] = [1.0, 0.0, 0.0, 0.0];
 const DEFAULT_OCTAVE_UPS: [f32; OPERATOR_COUNT] = [0.0; OPERATOR_COUNT];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,7 +41,6 @@ struct Voice {
 struct VoiceSettings<'a> {
     fade_step: f32,
     sample_rate_hz: f32,
-    carrier_amplitudes: [f32; OPERATOR_COUNT],
     modulator_amplitudes: [f32; OPERATOR_COUNT],
     octave_ups: [f32; OPERATOR_COUNT],
     routing_matrix: &'a OperatorRoutingMatrix,
@@ -130,14 +128,13 @@ impl Voice {
             oscillator.set_frequency(frequency_hz);
             self.operator_pitches[index].frequency_hz = oscillator.frequency_hz();
             let raw_signal = oscillator.next_sample(settings.octave_ups[index]);
-            let amplitude = settings
-                .envelope_config
-                .operator_amplitude(index, envelope_outputs);
-            let base_signal = shape_signal(raw_signal, amplitude);
-            carrier_signals[index] =
-                carrier_signal(base_signal, settings.carrier_amplitudes[index]);
-            current_modulator_signals[index] =
-                modulator_signal(base_signal, settings.modulator_amplitudes[index]);
+            let (carrier_level, modulator_level) = settings.envelope_config.levels(
+                index,
+                envelope_outputs,
+                settings.modulator_amplitudes[index],
+            );
+            carrier_signals[index] = carrier_signal(raw_signal, carrier_level);
+            current_modulator_signals[index] = modulator_signal(raw_signal, modulator_level);
         }
         self.previous_modulator_signals = current_modulator_signals;
         let sample = sum_carriers(&carrier_signals) * self.velocity_gain * self.fade_gain;
@@ -151,7 +148,6 @@ pub struct SynthEngine {
     voices: [Voice; VOICE_CAPACITY],
     pitch_config: OperatorPitchConfig,
     envelope_config: EnvelopeConfig,
-    carrier_amplitudes: [f32; OPERATOR_COUNT],
     modulator_amplitudes: [f32; OPERATOR_COUNT],
     octave_ups: [f32; OPERATOR_COUNT],
     routing_matrix: OperatorRoutingMatrix,
@@ -169,7 +165,6 @@ impl Default for SynthEngine {
             voices: [Voice::default(); VOICE_CAPACITY],
             pitch_config: OperatorPitchConfig::default(),
             envelope_config: EnvelopeConfig::default(),
-            carrier_amplitudes: DEFAULT_CARRIER_AMPLITUDES,
             modulator_amplitudes: [0.0; OPERATOR_COUNT],
             octave_ups: DEFAULT_OCTAVE_UPS,
             routing_matrix: OperatorRoutingMatrix::default(),
@@ -211,7 +206,6 @@ impl SynthEngine {
         self.voices = [Voice::default(); VOICE_CAPACITY];
         self.pitch_config = OperatorPitchConfig::default();
         self.envelope_config = EnvelopeConfig::default();
-        self.carrier_amplitudes = DEFAULT_CARRIER_AMPLITUDES;
         self.modulator_amplitudes = [0.0; OPERATOR_COUNT];
         self.octave_ups = DEFAULT_OCTAVE_UPS;
         self.routing_matrix = OperatorRoutingMatrix::default();
@@ -286,7 +280,6 @@ impl SynthEngine {
         let settings = VoiceSettings {
             fade_step: self.fade_step,
             sample_rate_hz: self.sample_rate_hz,
-            carrier_amplitudes: self.carrier_amplitudes,
             modulator_amplitudes: self.modulator_amplitudes,
             octave_ups: self.octave_ups,
             routing_matrix: &self.routing_matrix,
@@ -303,23 +296,6 @@ impl SynthEngine {
     pub fn set_envelope_config(&mut self, config: EnvelopeConfig) -> Result<(), EnvParamError> {
         config.validate()?;
         self.envelope_config = config;
-        Ok(())
-    }
-
-    pub fn set_carrier_amplitudes(
-        &mut self,
-        carrier_amplitudes: [f32; OPERATOR_COUNT],
-    ) -> Result<(), CarrierAmplitudeError> {
-        for (operator, amplitude) in carrier_amplitudes.iter().copied().enumerate() {
-            if !amplitude.is_finite() {
-                return Err(CarrierAmplitudeError::NonFinite { operator });
-            }
-            if !(0.0..=1.0).contains(&amplitude) {
-                return Err(CarrierAmplitudeError::OutOfRange { operator });
-            }
-        }
-
-        self.carrier_amplitudes = carrier_amplitudes;
         Ok(())
     }
 
@@ -399,12 +375,6 @@ impl SynthEngine {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CarrierAmplitudeError {
-    NonFinite { operator: usize },
-    OutOfRange { operator: usize },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModulatorAmplitudeError {
     NonFinite { operator: usize },
     OutOfRange { operator: usize },
@@ -419,9 +389,9 @@ pub enum OctaveUpError {
 #[cfg(test)]
 mod tests {
     use super::{
-        AudioConfig, CarrierAmplitudeError, EnvelopeConfig, EventBody, ModulatorAmplitudeError,
-        Note, OPERATOR_COUNT, OctaveUpError, OperatorPitchConfig, OperatorRoutingError,
-        OperatorRoutingMatrix, PitchConfigError, SynthEngine, VOICE_CAPACITY,
+        AudioConfig, EnvelopeConfig, EventBody, ModulatorAmplitudeError, Note, OPERATOR_COUNT,
+        OctaveUpError, OperatorPitchConfig, OperatorRoutingError, OperatorRoutingMatrix,
+        PitchConfigError, SynthEngine, VOICE_CAPACITY,
     };
     use crate::dsp::envelope::EnvParam;
     use crate::dsp::operator_pitch::PitchReference;
@@ -455,7 +425,8 @@ mod tests {
         };
         EnvelopeConfig {
             params: [param; 2],
-            assignments: [[1.0, 0.0]; 4],
+            carrier_assignments: [[1.0, 0.0], [0.0; 2], [0.0; 2], [0.0; 2]],
+            modulator_assignments: [[0.0; 2]; 4],
         }
     }
 
@@ -791,9 +762,9 @@ mod tests {
         config.operators[0].reference = PitchReference::Constant60;
         config.operators[0].tune_pitch = 4.0;
         engine.set_pitch_config(config).unwrap();
-        engine
-            .set_carrier_amplitudes([0.75, 0.5, 0.25, 1.0])
-            .unwrap();
+        let mut envelopes = engine.envelope_config;
+        envelopes.carrier_assignments[0] = [0.75, 0.5];
+        engine.set_envelope_config(envelopes).unwrap();
 
         assert_eq!(engine.voices[0].operator_pitches[0].base_pitch, 64.0);
         assert_eq!(
@@ -801,7 +772,7 @@ mod tests {
             phases
         );
         assert_eq!(engine.voices[0].previous_modulator_signals, history);
-        assert_eq!(engine.carrier_amplitudes, [0.75, 0.5, 0.25, 1.0]);
+        assert_eq!(engine.envelope_config.carrier_assignments[0], [0.75, 0.5]);
     }
 
     #[test]
@@ -878,7 +849,7 @@ mod tests {
     fn self_feedback_and_cycles_use_exactly_one_sample_of_history() {
         let mut engine = audible_engine(0.005);
         let mut envelopes = constant_envelope_config(0.005);
-        envelopes.assignments[1][0] = 1.0;
+        envelopes.carrier_assignments[1][0] = 1.0;
         engine.set_envelope_config(envelopes).unwrap();
         engine
             .set_modulator_amplitudes([12.0, 12.0, 0.0, 0.0])
@@ -1034,7 +1005,9 @@ mod tests {
         engine
             .set_envelope_config(constant_envelope_config(0.005))
             .unwrap();
-        engine.set_carrier_amplitudes([1.0, 1.0, 0.0, 0.0]).unwrap();
+        let mut envelopes = engine.envelope_config;
+        envelopes.carrier_assignments[1][0] = 1.0;
+        engine.set_envelope_config(envelopes).unwrap();
         let mut pitch_config = OperatorPitchConfig::default();
         pitch_config.operators[1].reference = PitchReference::Constant60;
         engine.set_pitch_config(pitch_config).unwrap();
@@ -1090,7 +1063,9 @@ mod tests {
         config.operators[1].reference = PitchReference::Constant60;
         let mut engine = audible_engine(0.005);
         engine.set_pitch_config(config).unwrap();
-        engine.set_carrier_amplitudes([1.0, 1.0, 0.0, 0.0]).unwrap();
+        let mut envelopes = engine.envelope_config;
+        envelopes.carrier_assignments[1][0] = 1.0;
+        engine.set_envelope_config(envelopes).unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
 
         assert_eq!(engine.voices[0].operator_pitches[0].base_pitch, 69.0);
@@ -1107,36 +1082,25 @@ mod tests {
     }
 
     #[test]
-    fn carrier_amplitudes_are_bounded_and_invalid_updates_are_rejected() {
+    fn unassigned_operator_has_zero_amplitude() {
         let mut engine = SynthEngine::default();
-        let original = engine.carrier_amplitudes;
-
-        assert_eq!(
-            engine.set_carrier_amplitudes([1.0, 0.5, -0.1, 0.0]),
-            Err(CarrierAmplitudeError::OutOfRange { operator: 2 })
-        );
-        assert_eq!(engine.carrier_amplitudes, original);
-        assert_eq!(
-            engine.set_carrier_amplitudes([1.0, f32::NAN, 0.0, 0.0]),
-            Err(CarrierAmplitudeError::NonFinite { operator: 1 })
-        );
-        assert_eq!(engine.carrier_amplitudes, original);
-
-        engine
-            .set_carrier_amplitudes([0.0, 0.25, 0.5, 1.0])
-            .unwrap();
-        assert_eq!(engine.carrier_amplitudes, [0.0, 0.25, 0.5, 1.0]);
-    }
-
-    #[test]
-    fn unassigned_default_operator_has_zero_amplitude() {
-        let mut engine = SynthEngine::default();
+        let mut config = engine.envelope_config;
+        config.carrier_assignments = [[0.0; 2]; 4];
+        engine.set_envelope_config(config).unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
 
         assert!((0..512).all(|_| engine.next_sample() == 0.0));
         assert_eq!(engine.voices[0].operator_pitches[0].frequency_hz, 440.0);
         engine.handle_event(&note_off(0, 0, 69));
         assert!(engine.voices[0].note.is_none());
+    }
+
+    #[test]
+    fn default_engine_is_silent_until_a_note_and_produces_an_enveloped_sound() {
+        let mut engine = SynthEngine::default();
+        assert!((0..256).all(|_| engine.next_sample() == 0.0));
+        engine.handle_event(&note_on(0, 0, 69, 127));
+        assert!((0..512).any(|_| engine.next_sample().abs() > 0.01));
     }
 
     fn envelope_config(assignments: [[f32; 2]; 4]) -> EnvelopeConfig {
@@ -1153,7 +1117,7 @@ mod tests {
             sustain: 0.25,
             release_s: 0.01,
         };
-        config.assignments = assignments;
+        config.carrier_assignments = assignments;
         config
     }
 
@@ -1178,7 +1142,6 @@ mod tests {
     #[test]
     fn one_envelope_feeds_several_operators_and_sources_sum_per_operator() {
         let mut engine = SynthEngine::default();
-        engine.set_carrier_amplitudes([1.0, 1.0, 1.0, 0.0]).unwrap();
         engine
             .set_envelope_config(envelope_config([
                 [0.5, 0.0],
@@ -1232,7 +1195,7 @@ mod tests {
         let level = engine.voices[0].envelopes[0].output();
         assert!((level - 0.5).abs() < 1e-3);
 
-        config.assignments[0] = [1.0, 0.0];
+        config.carrier_assignments[0] = [1.0, 0.0];
         engine.set_envelope_config(config).unwrap();
         engine.next_sample();
         assert!(engine.voices[0].envelopes[0].output() > level);
@@ -1253,6 +1216,26 @@ mod tests {
 
         assert!(engine.voices[0].envelopes[0].output() > 0.49);
         assert!(engine.voices[1].envelopes[0].output() < 0.001);
+    }
+
+    #[test]
+    fn modulator_envelopes_are_independent_for_overlapping_voices() {
+        let mut engine = SynthEngine::default();
+        let mut config = constant_envelope_config(0.005);
+        config.params[0].attack_s = 1.0;
+        config.modulator_assignments[0][0] = 64.0;
+        engine.set_envelope_config(config).unwrap();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+        for _ in 0..22_050 {
+            engine.next_sample();
+        }
+        engine.handle_event(&note_on(0, 0, 69, 127));
+        engine.next_sample();
+        engine.next_sample();
+        assert!(engine.voices[0].envelopes[0].output() > 0.49);
+        assert!(engine.voices[1].envelopes[0].output() < 0.001);
+        assert!(engine.voices[0].previous_modulator_signals[0].abs() > 1.0);
+        assert!(engine.voices[1].previous_modulator_signals[0].abs() < 0.001);
     }
 
     #[test]
@@ -1278,10 +1261,105 @@ mod tests {
         let mut engine = SynthEngine::default();
         let previous = engine.envelope_config;
         let mut invalid = EnvelopeConfig::default();
-        invalid.assignments[0][0] = 1.1;
+        invalid.carrier_assignments[0][0] = 1.1;
 
         assert!(engine.set_envelope_config(invalid).is_err());
         assert_eq!(engine.envelope_config, previous);
+
+        invalid = previous;
+        invalid.modulator_assignments[1][1] = -64.1;
+        assert!(engine.set_envelope_config(invalid).is_err());
+        assert_eq!(engine.envelope_config, previous);
+    }
+
+    #[test]
+    fn independent_paths_use_raw_signal_and_unclamped_envelope_sums() {
+        let mut engine = SynthEngine::default();
+        let mut config = constant_envelope_config(0.005);
+        config.carrier_assignments[0] = [-1.0, -1.0];
+        config.modulator_assignments[0] = [64.0, 64.0];
+        config.modulator_assignments[1] = [-64.0, 0.0];
+        engine.set_envelope_config(config).unwrap();
+        engine
+            .set_modulator_amplitudes([64.0, 0.0, 0.0, 0.0])
+            .unwrap();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+        engine.next_sample();
+        let carrier = engine.next_sample();
+        let raw = carrier / -2.0;
+        assert!(raw > 0.0);
+        assert!((engine.voices[0].previous_modulator_signals[0] - raw * 192.0).abs() < 1e-5);
+        assert!((engine.voices[0].previous_modulator_signals[1] + raw * 64.0).abs() < 1e-5);
+        assert_eq!(engine.modulator_amplitudes[0], 64.0);
+    }
+
+    #[test]
+    fn modulator_only_assignment_keeps_released_voice_until_its_tail_finishes() {
+        let mut engine = SynthEngine::default();
+        let mut config = envelope_config([[0.0; 2]; 4]);
+        config.modulator_assignments[1][0] = 12.0;
+        engine.set_envelope_config(config).unwrap();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+        for _ in 0..100 {
+            assert_eq!(engine.next_sample(), 0.0);
+        }
+        engine.handle_event(&note_off(0, 0, 69));
+        assert!(engine.voices[0].note.is_some());
+        for _ in 0..2_000 {
+            engine.next_sample();
+        }
+        assert!(engine.voices[0].note.is_some());
+        for _ in 0..3_000 {
+            engine.next_sample();
+        }
+        assert!(engine.voices[0].note.is_none());
+    }
+
+    #[test]
+    fn carrier_and_modulator_tails_both_control_voice_retirement() {
+        let mut engine = SynthEngine::default();
+        let mut config = envelope_config([[0.0, 1.0], [0.0; 2], [0.0; 2], [0.0; 2]]);
+        config.modulator_assignments[1][0] = 12.0;
+        engine.set_envelope_config(config).unwrap();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+        for _ in 0..100 {
+            engine.next_sample();
+        }
+        engine.handle_event(&note_off(0, 0, 69));
+        for _ in 0..1_000 {
+            engine.next_sample();
+        }
+        assert!(engine.voices[0].envelopes[1].is_released());
+        assert!(engine.voices[0].note.is_some());
+        for _ in 0..4_000 {
+            engine.next_sample();
+        }
+        assert!(engine.voices[0].note.is_none());
+    }
+
+    #[test]
+    fn extreme_modulation_with_feedback_remains_finite() {
+        let mut engine = SynthEngine::default();
+        let mut config = constant_envelope_config(0.005);
+        config.carrier_assignments = [[1.0, 1.0]; 4];
+        config.modulator_assignments = [[64.0, 64.0]; 4];
+        engine.set_envelope_config(config).unwrap();
+        engine.set_modulator_amplitudes([64.0; 4]).unwrap();
+        engine
+            .set_routing_matrix(OperatorRoutingMatrix {
+                routes: [[1.0; 4]; 4],
+            })
+            .unwrap();
+        engine.handle_event(&note_on(0, 0, 127, 127));
+        for _ in 0..10_000 {
+            assert!(engine.next_sample().is_finite());
+            assert!(
+                engine.voices[0]
+                    .operator_pitches
+                    .iter()
+                    .all(|pitch| pitch.result_pitch.is_finite())
+            );
+        }
     }
 
     #[test]
@@ -1289,7 +1367,6 @@ mod tests {
         for sample_rate in [8_000.0, 44_100.0, 96_000.0] {
             let mut engine = SynthEngine::default();
             engine.reset(&AudioConfig::new(sample_rate, 64));
-            engine.set_carrier_amplitudes([1.0, 1.0, 1.0, 1.0]).unwrap();
             engine
                 .set_envelope_config(envelope_config([[1.0, 1.0]; 4]))
                 .unwrap();

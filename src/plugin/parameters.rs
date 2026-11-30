@@ -106,70 +106,135 @@ pub struct OrbitFmParams {
     )]
     pub env1_release: FloatParam,
 
-    // Envelope-to-operator assignment weights.
+    // Carrier assignments.
     #[param(
-        name = "Envelope 0 to Operator 0",
-        short_name = "E0>Op0",
+        name = "Envelope 0 to Operator 0 Carrier",
+        short_name = "E0>Op0 C",
         range = "linear(-1, 1)",
-        default = 0.0
+        default = 1.0
     )]
-    pub env0_op0: FloatParam,
+    pub env0_op0_carrier: FloatParam,
 
     #[param(
-        name = "Envelope 0 to Operator 1",
-        short_name = "E0>Op1",
+        name = "Envelope 0 to Operator 1 Carrier",
+        short_name = "E0>Op1 C",
         range = "linear(-1, 1)",
         default = 0.0
     )]
-    pub env0_op1: FloatParam,
+    pub env0_op1_carrier: FloatParam,
 
     #[param(
-        name = "Envelope 0 to Operator 2",
-        short_name = "E0>Op2",
+        name = "Envelope 0 to Operator 2 Carrier",
+        short_name = "E0>Op2 C",
         range = "linear(-1, 1)",
         default = 0.0
     )]
-    pub env0_op2: FloatParam,
+    pub env0_op2_carrier: FloatParam,
 
     #[param(
-        name = "Envelope 0 to Operator 3",
-        short_name = "E0>Op3",
+        name = "Envelope 0 to Operator 3 Carrier",
+        short_name = "E0>Op3 C",
         range = "linear(-1, 1)",
         default = 0.0
     )]
-    pub env0_op3: FloatParam,
+    pub env0_op3_carrier: FloatParam,
 
     #[param(
-        name = "Envelope 1 to Operator 0",
-        short_name = "E1>Op0",
+        name = "Envelope 1 to Operator 0 Carrier",
+        short_name = "E1>Op0 C",
         range = "linear(-1, 1)",
         default = 0.0
     )]
-    pub env1_op0: FloatParam,
+    pub env1_op0_carrier: FloatParam,
 
     #[param(
-        name = "Envelope 1 to Operator 1",
-        short_name = "E1>Op1",
+        name = "Envelope 1 to Operator 1 Carrier",
+        short_name = "E1>Op1 C",
         range = "linear(-1, 1)",
         default = 0.0
     )]
-    pub env1_op1: FloatParam,
+    pub env1_op1_carrier: FloatParam,
 
     #[param(
-        name = "Envelope 1 to Operator 2",
-        short_name = "E1>Op2",
+        name = "Envelope 1 to Operator 2 Carrier",
+        short_name = "E1>Op2 C",
         range = "linear(-1, 1)",
         default = 0.0
     )]
-    pub env1_op2: FloatParam,
+    pub env1_op2_carrier: FloatParam,
 
     #[param(
-        name = "Envelope 1 to Operator 3",
-        short_name = "E1>Op3",
+        name = "Envelope 1 to Operator 3 Carrier",
+        short_name = "E1>Op3 C",
         range = "linear(-1, 1)",
         default = 0.0
     )]
-    pub env1_op3: FloatParam,
+    pub env1_op3_carrier: FloatParam,
+
+    #[param(
+        name = "Envelope 0 to Operator 0 Modulator",
+        short_name = "E0>Op0 M",
+        range = "linear(-64, 64)",
+        default = 0.0,
+        unit = "st"
+    )]
+    pub env0_op0_modulator: FloatParam,
+    #[param(
+        name = "Envelope 0 to Operator 1 Modulator",
+        short_name = "E0>Op1 M",
+        range = "linear(-64, 64)",
+        default = 0.0,
+        unit = "st"
+    )]
+    pub env0_op1_modulator: FloatParam,
+    #[param(
+        name = "Envelope 0 to Operator 2 Modulator",
+        short_name = "E0>Op2 M",
+        range = "linear(-64, 64)",
+        default = 0.0,
+        unit = "st"
+    )]
+    pub env0_op2_modulator: FloatParam,
+    #[param(
+        name = "Envelope 0 to Operator 3 Modulator",
+        short_name = "E0>Op3 M",
+        range = "linear(-64, 64)",
+        default = 0.0,
+        unit = "st"
+    )]
+    pub env0_op3_modulator: FloatParam,
+    #[param(
+        name = "Envelope 1 to Operator 0 Modulator",
+        short_name = "E1>Op0 M",
+        range = "linear(-64, 64)",
+        default = 0.0,
+        unit = "st"
+    )]
+    pub env1_op0_modulator: FloatParam,
+    #[param(
+        name = "Envelope 1 to Operator 1 Modulator",
+        short_name = "E1>Op1 M",
+        range = "linear(-64, 64)",
+        default = 0.0,
+        unit = "st"
+    )]
+    pub env1_op1_modulator: FloatParam,
+    #[param(
+        name = "Envelope 1 to Operator 2 Modulator",
+        short_name = "E1>Op2 M",
+        range = "linear(-64, 64)",
+        default = 0.0,
+        unit = "st"
+    )]
+    pub env1_op2_modulator: FloatParam,
+    #[param(
+        name = "Envelope 1 to Operator 3 Modulator",
+        short_name = "E1>Op3 M",
+        range = "linear(-64, 64)",
+        default = 0.0,
+        unit = "st"
+    )]
+    pub env1_op3_modulator: FloatParam,
 
     #[param(
         name = "Operator 0 Modulator Amplitude",
@@ -406,33 +471,4 @@ pub struct OrbitFmParams {
         unit = "st"
     )]
     pub tune_pitch_3: FloatParam,
-
-    #[param(
-        name = "Operator 0 Carrier Amplitude",
-        short_name = "Op0 Carrier",
-        range = "linear(0, 1)",
-        default = 1.0
-    )]
-    pub carrier_amplitude_0: FloatParam,
-    #[param(
-        name = "Operator 1 Carrier Amplitude",
-        short_name = "Op1 Carrier",
-        range = "linear(0, 1)",
-        default = 0.0
-    )]
-    pub carrier_amplitude_1: FloatParam,
-    #[param(
-        name = "Operator 2 Carrier Amplitude",
-        short_name = "Op2 Carrier",
-        range = "linear(0, 1)",
-        default = 0.0
-    )]
-    pub carrier_amplitude_2: FloatParam,
-    #[param(
-        name = "Operator 3 Carrier Amplitude",
-        short_name = "Op3 Carrier",
-        range = "linear(0, 1)",
-        default = 0.0
-    )]
-    pub carrier_amplitude_3: FloatParam,
 }

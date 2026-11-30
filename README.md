@@ -18,11 +18,13 @@ The plugin has a polyphonic engine with FM operators, envelopes, and modulation.
 ## Editor layout
 
 The Main tab shows operators, envelopes, and the pitch spiral in three columns,
-with carrier levels and master volume below. Each operator panel contains Tune,
+with master volume below. Each operator panel contains Tune,
 Octave, and Mod controls. The Matrix tab shows the modulation matrix: rows are
-sources and each operator has frequency and amplitude columns. Only
-operator-to-frequency and envelope-to-amplitude routes are currently
-available; the other cells are empty. Each tab scrolls horizontally and
+sources and each operator has frequency, carrier, and modulator columns.
+Operators route to frequency; envelopes independently modulate carrier
+(-1..=1) and modulator (-64..=64 semitones) levels. Other cells are empty.
+Envelope 0 feeds operator 0's carrier by default; MIDI notes trigger sound.
+Each tab scrolls horizontally and
 vertically when the window is too small to show all controls.
 
 Knobs can be dragged vertically; hold Shift for finer adjustment.
