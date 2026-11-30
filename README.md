@@ -6,8 +6,7 @@ MIDI instrument that generates a sine wave, exposes a smoothed master-volume
 control, and provides an egui editor.
 
 The Truce scaffold enables CLAP, VST3, and standalone development by default.
-The plugin currently plays one MIDI note at a time; polyphony, FM operators,
-envelopes, LFOs, and modulation are intentionally deferred.
+The plugin has a polyphonic engine with FM operators, envelopes, and modulation.
 
 ## Technologies
 
@@ -19,10 +18,10 @@ envelopes, LFOs, and modulation are intentionally deferred.
 ## Editor layout
 
 The Main tab shows operators, envelopes, and the pitch spiral in three columns,
-with carrier levels and master volume below. Each operator panel contains Mod,
-Tune, and Octave controls. The Matrix tab shows the modulation matrix: rows are
+with carrier levels and master volume below. Each operator panel contains Tune,
+Octave, and Mod controls. The Matrix tab shows the modulation matrix: rows are
 sources and each operator has frequency and amplitude columns. Only
-operator-to-frequency and envelope/LFO-to-amplitude routes are currently
+operator-to-frequency and envelope-to-amplitude routes are currently
 available; the other cells are empty. Each tab scrolls horizontally and
 vertically when the window is too small to show all controls.
 
@@ -34,6 +33,9 @@ knobs use 270-degree tracks; matrix knobs use overlapping 720-degree tracks.
 Matrix, unit-range, and pitch controls use 0.01 steps. Envelope time controls
 use 361 piecewise-linear values from 1 ms to 10 seconds, with 90 steps per
 decade. Host automation remains continuous.
+
+LFO parameters and routes have been removed; existing host states using them
+will no longer reproduce those sounds.
 
 The host ranges for Tune and Mod are -64..=64 semitones, and envelope times
 are 0.001..=10 seconds. These ranges differ from earlier versions and may alter

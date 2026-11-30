@@ -35,9 +35,9 @@ pub(super) fn operator_panel(ui: &mut egui::Ui, state: &Ctx, operator: usize, id
             pitch_reference_dropdown(ui, state, operator, reference);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                main_knob(ui, state, modulator, "Mod", MainKnobRange::Pitch);
                 main_knob(ui, state, tune, "Tune", MainKnobRange::Pitch);
                 main_knob(ui, state, octave, "Octave", MainKnobRange::Unit);
+                main_knob(ui, state, modulator, "Mod", MainKnobRange::Pitch);
             });
         });
     });

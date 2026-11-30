@@ -1,14 +1,14 @@
 # FEATURE REQUESTS
 
 ## Code quality
- - When possible, use interfaces to define contracts for different components, such as operators, envelopes, and LFOs.
+ - When possible, use interfaces to define contracts for different components, such as operators and envelopes.
  - Use injection to provide dependencies to different components, promoting modularity and testability. Injected object in a class definition should be provided through the constructor or a factory method, using the interface type rather than a concrete implementation. This ensure that the class is not tightly coupled to specific implementations and can easily work with different implementations of the same interface.
  - Follow the single responsibility principle, ensuring that each class or component has a well-defined responsibility and does not mix unrelated concerns.
  - Prefer composition over inheritance, allowing for more flexible and reusable code structures.
  - Ensure proper encapsulation, keeping internal state and implementation details hidden from other components, exposing only necessary interfaces.
  - Write unit tests for each component to verify its behavior in isolation, ensuring that the component adheres to its defined contract and behaves correctly under different scenarios.
  - Use clear and consistent naming conventions for variables, functions, and classes to improve code readability and maintainability.
- - Document the purpose and usage of each component, including operators, envelopes, LFOs, and modulation matrix entries, to facilitate understanding and collaboration.
+ - Document the purpose and usage of each component, including operators, envelopes, and modulation matrix entries, to facilitate understanding and collaboration.
 
 ## feature requirements
 ### Operator modulating matrix
@@ -41,11 +41,11 @@ arbitrary routing cycles with a one-sample delay. The matrix is indexed
   frequency to 0..=0.245 times the sample rate; the octave-up output is twice
   that frequency and remains at or below 0.49 times the sample rate. Very low
   finite pitches may underflow to 0 Hz.
-- With the four envelope/LFO assignment weights in -1..=1 and their source
-  outputs in 0..=1, the shaping sum is in -4..=4. `base_signal` can therefore
+- With the two envelope assignment weights in -1..=1 and their source
+  outputs in 0..=1, the shaping sum is in -2..=2. `base_signal` can therefore
   exceed unit magnitude; with `modulator_amplitude` in -64..=64,
-  `modulator_signal` can reach -256..=256 semitones. Four signed routes can
-  sum to pitch modulation in -1024..=1024 semitones. These are modulation
+  `modulator_signal` can reach -128..=128 semitones. Four signed routes can
+  sum to pitch modulation in -512..=512 semitones. These are modulation
   bounds, not a global `result_pitch` bound.
 - Previous-sample history starts at zero independently for each voice and is
   cleared on note-on/retrigger, voice stealing, retirement, reset, and
@@ -78,10 +78,10 @@ Each operator have a frequency reference `ref_pitch`. Default is midi input. Use
 Cyclic references between operators' `base_pitch` values are invalid and must
 be rejected.
 
-### Envelopes and LFOs
+### Envelopes
 
-The approved source contracts cover two envelopes and two LFOs, with bounded
-assignments from either source type to any of the four operators.
+The approved source contract covers two envelopes, with bounded assignments
+to any of the four operators.
 
 - There are two shared ADSR parameter sets, `env_param_0` and `env_param_1`,
   and each of the 16 voices has independent playback state for both.
@@ -103,42 +103,11 @@ assignments from either source type to any of the four operators.
   remain time-based across sample-rate changes. Parameter and assignment
   changes take effect at the next audio block boundary without retriggering.
 - No envelopes are assigned by default, so the default instrument is silent
-  until an envelope or LFO is assigned. Operator 0 remains the sole audible
+  until an envelope is assigned. Operator 0 remains the sole audible
   carrier by default, other carrier levels are zero, and velocity scaling is
   unchanged. Keep the separate 5 ms fade-in after voice stealing. Retire a
   released voice only after every assigned envelope tail has finished; if no
   envelope is assigned, a released voice can retire immediately.
-- LFO sources, controls, and assignment behavior are not specified by this
-  envelope contract; the separate approved LFO source contract below defines
-  their output, controls, and lifecycle.
-
-#### LFO source contract
-
-- There are two independent sine LFOs. Each has a shared host-controlled rate
-  in 0.01..20 Hz (default 1 Hz) and depth in 0..1 (default 0).
-- Each source returns an output in the unipolar range
-  `1 - depth * (1 - cos(phase)) / 2`, bounded by `1-depth..=1`; depth zero
-  returns 1.0.
-- Each voice owns independent phase state for both sources. A source advances
-  once per sample and can be reused by multiple destinations without
-  destination-driven state advancement. Note-on/retrigger resets phase to
-  zero; note-off does not stop phase progression. Voice stealing and engine
-  reset clear phase. Changing the sample rate while retaining source state
-  preserves phase and updates the per-sample phase increment. Rate/depth
-  changes take effect at the next block boundary without resetting phase.
-- Each operator has a float assignment weight for each LFO source, in -1..=1.
-  Each LFO can feed multiple operators and is advanced once per voice per sample.
-  A source contributes its output multiplied by its weight; a zero weight means
-  unassigned.
-- The final amplitude source is the sum of weighted envelope outputs and
-  weighted LFO outputs. The sum is not clamped. An unassigned source
-  contributes zero; an assigned depth-zero LFO contributes 1.0 times its
-  weight.
-- Source parameters and assignments are shared host parameters. Changes apply
-  at the next audio block boundary without resetting envelope or LFO state.
-  Defaults have zero envelope and LFO weights. Assignment controls are float
-  knobs in the GUI, bounded to -1..=1.
-
 ### Operator signal
 _Note: in this section, variables prepended with `this.` refer to the current operator, and variables prepended with `other.` refer to other operators that can modulate the current operator, or be modulated by it._
 
@@ -147,9 +116,8 @@ operator's `this.raw_signal` (this `this.raw_signal` is already modulated in
 frequency by routed previous-sample `other.modulator_signal` values, including
 self-feedback). Each source output is multiplied by its assignment weight before
 being added. An unassigned source contributes zero:
- - `this.base_signal=this.raw_signal*(envelope_amplitude+lfo_amplitude)`
+ - `this.base_signal=this.raw_signal*envelope_amplitude`
  - `envelope_amplitude = sum(envelope_output * assignment_weight)`
- - `lfo_amplitude = sum(lfo_output * assignment_weight)`
 
 The `this.base_signal` is then used to create 2 other signals:
  - `this.modulator_signal=this.base_signal*this.modulator_amplitude`
@@ -159,7 +127,7 @@ The `this.modulator_amplitude` is a linear host control in -64..=64 semitones
 and defaults to 0. The `this.modulator_signal` is interpreted in semitones and
 is used to modulate another operator's pitch. For example, when
 `modulator_amplitude` is 6 and `base_signal` is in -1..=1,
-`modulator_signal` is in -6..=6 semitones. Since the weighted envelope/LFO
+`modulator_signal` is in -6..=6 semitones. Since the weighted envelope
 shaping sum is not clamped, `base_signal` may exceed unit magnitude and the
 modulator signal may exceed that example range.
 
@@ -188,7 +156,7 @@ from it even when the blend selects only one endpoint. Blend changes and
 pitch modulation change neither phase nor routing history.
 
 Each operator has a linear host parameter `octave_up` in 0..=1, default 0.
-Before envelope/LFO shaping, calculate
+Before envelope shaping, calculate
 `raw_signal = (1 - octave_up) * lower + octave_up * upper`. Endpoints select
 their respective sine output and intermediate values are a linear crossfade.
 The same blended raw signal feeds both carrier and modulator paths.
@@ -220,7 +188,7 @@ rate. This lower limit intentionally changes high-pitch behavior even when
   
 
 ### Dataflow Diagram
-Create a dataflow diagram illustrating how the oscillator outputs, envelopes, LFO, and modulation matrix interact to produce the final operator amplitudes and frequencies.
+Create a dataflow diagram illustrating how the oscillator outputs, envelopes, and modulation matrix interact to produce the final operator amplitudes and frequencies.
 
 ### Live visualization
 

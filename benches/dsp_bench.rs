@@ -16,7 +16,6 @@ use std::time::Instant;
 
 use dsp::envelope::EnvParam;
 use dsp::envelope_config::EnvelopeConfig;
-use dsp::lfo::{LfoParam, LfoState};
 use dsp::operator_routing::OperatorRoutingMatrix;
 use dsp::oscillator::SineOscillator;
 use dsp::pitch::pitch_to_frequency;
@@ -113,9 +112,7 @@ fn main() {
     // Warm up pitch_to_frequency function to avoid cold start effects (LUT initialization)
     black_box(pitch_to_frequency(69.0));
 
-    println!(
-        "Synthetic release benchmark: 48kHz, 3 carrier operators, 2 neutral LFOs, held voices."
-    );
+    println!("Synthetic release benchmark: 48kHz, 3 carrier operators, held voices.");
     for voices in [0, 1, 4, 8, 16] {
         measure_engine(voices, false);
         if voices > 0 {
@@ -131,11 +128,5 @@ fn main() {
     oscillator.set_frequency(440.0);
     measure_component("oscillator_next_sample", |_| {
         oscillator.next_sample(black_box(0.5))
-    });
-
-    let mut lfo = LfoState::default();
-    let lfo_param = LfoParam::default();
-    measure_component("neutral_lfo_next_sample", |_| {
-        lfo.next_sample(black_box(&lfo_param), 48_000.0)
     });
 }

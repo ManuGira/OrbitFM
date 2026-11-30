@@ -61,7 +61,7 @@ const MATRIX_VALUES: [f64; 201] = {
     }
     values
 };
-const MODULATION_ROWS: [(&str, [Option<P>; 8]); 8] = [
+const MODULATION_ROWS: [(&str, [Option<P>; 8]); 6] = [
     (
         "Op 0",
         [
@@ -138,32 +138,6 @@ const MODULATION_ROWS: [(&str, [Option<P>; 8]); 8] = [
             Some(P::Env1Op2),
             None,
             Some(P::Env1Op3),
-        ],
-    ),
-    (
-        "LFO 0",
-        [
-            None,
-            Some(P::Lfo0Op0),
-            None,
-            Some(P::Lfo0Op1),
-            None,
-            Some(P::Lfo0Op2),
-            None,
-            Some(P::Lfo0Op3),
-        ],
-    ),
-    (
-        "LFO 1",
-        [
-            None,
-            Some(P::Lfo1Op0),
-            None,
-            Some(P::Lfo1Op1),
-            None,
-            Some(P::Lfo1Op2),
-            None,
-            Some(P::Lfo1Op3),
         ],
     ),
 ];
@@ -697,9 +671,9 @@ mod tests {
                 })
                 .collect()
         };
-        let mods = positions("Mod");
         let tunes = positions("Tune");
         let octaves = positions("Octave");
+        let mods = positions("Mod");
         assert_eq!((mods.len(), tunes.len(), octaves.len()), (4, 4, 4));
         let operator_ids = [
             [P::ModulatorAmplitude0, P::TunePitch0, P::OctaveUp0],
@@ -709,8 +683,8 @@ mod tests {
         ];
         let mut controls = Vec::new();
         for operator in 0..4 {
-            assert!(mods[operator].x < tunes[operator].x);
             assert!(tunes[operator].x < octaves[operator].x);
+            assert!(octaves[operator].x < mods[operator].x);
             assert!((mods[operator].y - tunes[operator].y).abs() < 1.0);
             assert!((mods[operator].y - octaves[operator].y).abs() < 1.0);
             for (position, id) in [mods[operator], tunes[operator], octaves[operator]]
@@ -846,8 +820,6 @@ mod tests {
         let assignments = [
             [P::Env0Op0, P::Env0Op1, P::Env0Op2, P::Env0Op3],
             [P::Env1Op0, P::Env1Op1, P::Env1Op2, P::Env1Op3],
-            [P::Lfo0Op0, P::Lfo0Op1, P::Lfo0Op2, P::Lfo0Op3],
-            [P::Lfo1Op0, P::Lfo1Op1, P::Lfo1Op2, P::Lfo1Op3],
         ];
         for (row, (_, cells)) in MODULATION_ROWS.iter().enumerate() {
             for operator in 0..4 {
@@ -866,7 +838,7 @@ mod tests {
     }
 
     #[test]
-    fn matrix_renders_32_knobs_and_edits_only_supported_cells() {
+    fn matrix_renders_24_knobs_and_edits_only_supported_cells() {
         let context = egui::Context::default();
         let state = knob_tests::tests::layout_test_context();
         render_matrix(&context, &state, Vec::new());
@@ -879,7 +851,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(points.len(), 32);
+        assert_eq!(points.len(), 24);
 
         for operator in 0..4 {
             assert!(points[operator].x < points[16 + operator].x);
