@@ -10,7 +10,7 @@ begins.
 
 OrbitFM currently has a Truce plugin with a 16-voice polyphonic sine engine,
 MIDI note handling, smoothed master volume, and an egui editor. Increments 1
-and 2 have established the operator foundation, amplitude shaping, and envelope
+and 2 have established the operator foundation, carrier mixing, and envelope
 sources needed by the requested instrument.
 
 The sine engine allocates the lowest-numbered idle voice first. When all voices
@@ -18,25 +18,28 @@ are occupied, it steals the release tail with the oldest note-on, or the
 oldest held voice if none is releasing. Stealing cuts that voice immediately and
 fades in its replacement. Repeated note-ons create separate voices; each
 note-off (including zero-velocity note-on) releases the oldest held voice
-matching its group, channel, and note. Released voices retain their 5 ms fade
-until silent or stolen. Voice signals are summed before master volume, so
+matching its group, channel, and note. Released voices retain their envelope
+tails until finished or stolen. Voice signals are summed before master volume, so
 chords can exceed the single-voice output range.
 
-Each operator has two shared ADSR envelope sources. Both can be assigned to any operator with per-operator
-weights in -1..=1. The `base_signal` for each operator is the raw oscillator
-output shaped by the weighted sum of assigned envelope outputs.
-`carrier_signal = base_signal * carrier_amplitude` (default: `[1, 0, 0, 0]`),
-and the final synth output is the sum of all operator carrier signals before
-master volume. Envelope parameters are shared host parameters that
-take effect at the block boundary. Each voice owns independent envelope
-state, with envelopes retriggering on note-on.
-Released voices retire only after all assigned envelope tails have finished.
+Each voice has two independent ADSR states with shared host settings. Each
+envelope can independently feed each operator's carrier (-1..=1) and
+modulator (-64..=64 semitones). Carrier level is the unclamped weighted
+envelope sum; modulator level is the unclamped sum of its knob and weighted
+envelopes. Each level multiplies the raw oscillator independently. Envelope 0
+to operator 0 carrier defaults to 1; other assignments and modulator knobs
+default to 0. No note means silence. Changes apply at block boundaries without
+retriggering; a released voice retires after all envelopes assigned to either
+destination finish, or immediately if none are assigned.
+
+Pre-release policy: saved states and host automation from older builds need
+not remain compatible; parameter IDs and sounds may change without migration.
 
 The 16 operator-to-operator route amounts and four modulator amplitudes are
 host parameters. They are read at audio block boundaries and remain separate
 from each voice's derived `modulator_signal` and `result_pitch`. The editor has
-four per-operator panels and labeled routing and amplitude-assignment matrices.
-Both matrices edit signed values through normalized host parameters, so host
+four per-operator panels and a labeled routing and assignment matrix.
+The matrix edits signed values through normalized host parameters, so host
 automation and restored state remain visible without direct DSP-state access.
 Each operator also has a host `octave_up` parameter, defaulting to zero. Its
 two sine outputs share one per-voice phase; the upper output uses twice that
@@ -48,9 +51,8 @@ pitch configuration continues to accept any finite tuning value.
 
 ## Signal-flow model
 
-Arrow lines and their labels use the same category colors: pitch is dark yellow,
-frequency in Hz is blue, envelope amplitudes are dark red, modulator
-signals are yellow-green, and all other signal flows are dark green.
+The overview colors distinguish pitch, frequency, modulator history, and
+other signal flows; the detailed diagram labels the independent paths.
 
 ### Two-operator overview (two of four shown)
 
@@ -102,10 +104,10 @@ flowchart TB
     routing["Routing matrix"]
     sampleRate["Audio configuration"] -->|"sample_rate_hz"| sampleRateSplit(( ))
     envelopes["Envelope source outputs"]
-    envAssignments["Envelope assignments"]
+    carrierAssignments["Carrier assignment amounts"]
+    modAssignments["Modulator assignment amounts"]
     octaveUp["Octave blend control"]
     modAmplitude["Modulator control"]
-    carrierAmplitude["Carrier control"]
 
     basePitch(("+"))
     resultPitch(("+"))
@@ -120,10 +122,10 @@ flowchart TB
     upper(("sin(4πφ)"))
     blend["linear crossfade"]
 
-    envWeight(("×"))
-    envSum(("Σₑ"))
-    shape(("×"))
-    shapeSplit(( ))
+    carrierWeight(("×"))
+    carrierSum(("Σₑ"))
+    modWeight(("×"))
+    modSum(("Σₑ + knob"))
     modulator(("×"))
     carrier(("×"))
 
@@ -140,12 +142,17 @@ flowchart TB
     lower -->|"lower_signal_j"| blend
     upper -->|"upper_signal_j"| blend
 
-    envWeight -->|"weighted_envelope_e_j"| envSum
-    envSum -->|"envelope_amplitude_j"| shape
-    blend -->|"raw_signal_j"| shape
-    shape -->|"base_signal_j"| shapeSplit
-    shapeSplit --> modulator
-    shapeSplit --> carrier
+    envelopes -->|"envelope_output_e"| carrierWeight
+    carrierAssignments --> carrierWeight
+    carrierWeight --> carrierSum
+    carrierSum -->|"carrier_level_j"| carrier
+    envelopes -->|"envelope_output_e"| modWeight
+    modAssignments --> modWeight
+    modWeight --> modSum
+    modAmplitude -->|"modulator_knob_j"| modSum
+    modSum -->|"modulator_level_j"| modulator
+    blend -->|"raw_signal_j"| carrier
+    blend -->|"raw_signal_j"| modulator
 
     reference -->|"ref_pitch_j"| basePitch
     tuning -->|"tune_pitch_j"| basePitch
@@ -154,21 +161,8 @@ flowchart TB
     sampleRateSplit --> limit
     sampleRateSplit --> oscillator
     octaveUp -->|"octave_up_j"| blend
-    envelopes -->|"envelope_output_e"| envWeight
-    envAssignments -->|"envelope_weight_e_j"| envWeight
-    modAmplitude -->|"modulator_amplitude_j"| modulator
-    carrierAmplitude -->|"carrier_amplitude_j"| carrier
     carrier -->|"carrier_signal_j"| carrierOutput["carrier_signal_j"]
     modulator -->|"modulator_signal_j"| modulatorOutput["modulator_signal_j"]
-    linkStyle 8,9,10,11,12,15,16,17,18,22,25,28,29,30 stroke:#006400,stroke-width:2px,color:#006400
-
-    linkStyle 1,2,3,4,5,19,20 stroke:#8B7500,stroke-width:2px,color:#8B7500
-
-    linkStyle 0,6,7,23,24 stroke:#1F5AA6,stroke-width:2px,color:#1F5AA6
-
-    linkStyle 13,14,26,27 stroke:#8B0000,stroke-width:2px,color:#8B0000
-
-    linkStyle 21,31 stroke:#6B8E23,stroke-width:2px,color:#6B8E23
 ```
 
 The single-operator view expands the processing inside operator `j`; only its
@@ -253,11 +247,8 @@ finite.
 
 ### 2. Operator signal and amplitude-source foundation
 
-Separate oscillator generation, amplitude shaping, and carrier mixing. Add
-two reusable ADSR envelope sources. Keep source
-processing independent from its destinations; bounded operator assignment and
-the combined amplitude path are integrated as described in this increment's
-amplitude-source contract.
+Separate oscillator generation and carrier mixing. Add two reusable ADSR
+envelope sources, independent of their destinations.
 
 **Status: Complete.** Envelope sources, per-voice playback state,
 assignment weights, and the amplitude-source contract have been fully
@@ -273,41 +264,33 @@ implemented and validated.
 - Both parameter sets default to A=0.005 s, D=0.1 s, S=0.7, R=0.1 s. The
   settings and the four operators' assignment sets are shared host parameters;
   each of the 16 voices has independent playback state for both envelopes.
-- Each operator has a float assignment weight in -1..=1 for each envelope
-  source. Envelopes can feed multiple operators, but each voice advances each
-  envelope only once per sample. Envelope parameters and weights are shared host
-  parameters.
-- An operator's envelope amplitude is the unclamped sum of
-  `envelope_output * assignment_weight`. Zero weights mean unassigned; an
-  operator with both envelope weights at zero has zero envelope amplitude.
+- Each operator has separate carrier (-1..=1) and modulator (-64..=64 st)
+  assignments for each envelope. Each voice advances each envelope once per
+  sample. Contributions sum without clamping; zero means unassigned.
 - Note-on starts each voice's envelopes at zero. Note-off begins release from
   the current level. Voice stealing and reset clear the voice's envelope
   state. Durations remain time-based across sample-rate changes. Parameter
   and assignment changes take effect at the next audio block boundary and do
   not retrigger an envelope.
-- There are no default envelope assignments, so the default instrument is
-  silent until an envelope is assigned. Operator 0 is the sole audible
-  carrier by default, other carrier levels are zero, and velocity scaling
-  remains unchanged. Keep the separate 5 ms fade-in after voice stealing.
-  Retire a released voice only after every assigned envelope tail has finished;
-  with no assigned envelopes, a released voice can retire immediately.
+- Envelope 0 to operator 0 carrier defaults to 1; all other assignments and
+  modulator knobs default to 0. No note means silence. Velocity scaling and
+  the 5 ms steal fade remain unchanged. Retire a released voice after all
+  envelopes assigned to either destination finish, or immediately if none
+  are assigned.
 #### Operator signal foundation boundary
 
 The four-operator signal foundation keeps independent oscillator and pitch
 state per voice, and the existing per-voice velocity and note fade/release gain
-is applied after carrier summing. The default carrier levels are `[1, 0, 0, 0]`;
-each level is validated in 0..1. Amplitude shaping adds weighted envelope
-outputs at the base-signal stage, without applying the legacy fade or
-amplitude a second time.
+is applied after carrier summing. Independent carrier and modulator levels
+multiply the raw signal without a shared shaping stage.
 
 **Acceptance criteria**
 
-- `raw_signal` is the oscillator output; `base_signal` is the raw signal shaped
-  by the weighted sum of assigned envelope outputs (zero when none are
-  assigned).
-- `carrier_signal = base_signal * carrier_amplitude`, with
-  `carrier_amplitude` in the range 0..1; the final synth signal is the sum of
-  operator carrier signals before master volume.
+- `carrier_level = sum(envelope_output * carrier_assignment)` and
+  `modulator_level = modulator_knob + sum(envelope_output * modulator_assignment)`.
+- `carrier_signal = raw_signal * carrier_level` and
+  `modulator_signal = raw_signal * modulator_level`; the final synth signal
+  is the sum of operator carrier signals before master volume.
 - Either envelope can be reused by multiple operators without advancing
   its per-voice state more than once per sample.
 - The fixed two-source, four-operator, 16-voice capacities; signed weighted
@@ -316,15 +299,15 @@ amplitude a second time.
 - Tests cover ADSR stage timing and boundaries, retrigger, release, reset,
   stealing, sample-rate changes, multiple assignments, and independent
   per-voice state.
-- Default assignments produce silence; assigned sources preserve velocity
-  scaling and the 5 ms fade-in after voice stealing.
+- Defaults sound on note-on and remain silent without notes; assigned sources
+  preserve velocity scaling and the 5 ms fade-in after voice stealing.
 
 #### Increment 2 integration validation
 
 Review of Increment 2 acceptance criteria:
 
-- [x] Envelope amplitude shaping and raw/base/carrier signal separation:
-  operator_signal tests verify signal flow and amplitude applications.
+- [x] Independent raw/carrier/modulator signal paths and envelope sums:
+  DSP and engine tests verify both destinations.
 - [x] ADSR timing, retrigger, release, and per-voice state: envelope tests
   cover stage durations, zero-duration stages, note-on retrigger, note-off
   release, and voice stealing.
@@ -333,9 +316,7 @@ Review of Increment 2 acceptance criteria:
 - [x] Real-time safety and sample-rate changes: assignment state uses
   preallocated per-voice arrays; no allocations occur in audio processing.
   Engine tests verify 8 kHz and 48 kHz with multiple operators and sources.
-- [x] Default assignments produce silence: with zero envelope weights and
-  only operator 0 as a carrier, the default instrument is silent until
-  configured.
+- [x] Default assignments produce an enveloped note, not a continuous drone.
 - [x] Velocity scaling and 5 ms fade preserved: engine and voice tests confirm
   velocity multiplication and fade-in after stealing remain intact.
 
@@ -352,7 +333,7 @@ envelope amplitude assignments.
 
 - Any operator can route to any operator, including itself; route amounts are
   finite floats in the range -1..=1.
-- `modulator_signal = base_signal * modulator_amplitude`; each destination's
+- `modulator_signal = raw_signal * modulator_level`; each destination's
   pitch modulation is the sum of incoming previous-sample modulator signals
   multiplied by their route amounts.
 - All routes use exactly one sample of delay, permitting arbitrary cycles and
@@ -391,11 +372,11 @@ envelope amplitude assignments.
   `freq = 440 * 2^((frequency_pitch - 69) / 12)`. Limit the lower frequency to
   0..=0.245 times sample rate; its upper octave output is limited to 0..=0.49
   times sample rate. Very low finite pitches may underflow to 0 Hz.
-- With two envelope assignments, each in -1..=1, and source outputs in
-  0..=1, the shaping sum is in -2..=2. Thus `base_signal` can exceed unit
-  magnitude, and `modulator_signal` can reach -128..=128 semitones at the
-  amplitude endpoints. Four signed incoming routes can sum to modulation in
-  -512..=512 semitones. These bounds describe modulation only; the
+- With two modulator assignments in -64..=64 semitones and a knob in
+  -64..=64, `modulator_signal` can reach -192..=192 semitones. Four signed
+  incoming routes can sum to modulation in -768..=768 semitones. Carrier
+  levels can reach -2..=2; mixed audio is not limited. These bounds describe
+  modulation only; the
   unbounded finite tuning range means there is no global `result_pitch`
   bound.
 - Each voice initializes previous-sample history to zero. Clear it on
@@ -458,7 +439,7 @@ and provide a per-operator `octave_up` host control to blend them.
   shared lower frequency to 0..=0.245 times sample rate. The upper output is
   exactly twice the lower frequency and at most 0.49 times sample rate.
 - [x] Add one finite, bounded, linear host `octave_up` parameter per operator,
-  in 0..=1 with default 0. Blend before envelope shaping and use that raw
+  in 0..=1 with default 0. Blend first and use that raw
   signal for both carrier and modulator paths.
 - [x] Apply valid host changes at block boundaries without smoothing or
   resetting phase/history. Reject invalid engine updates atomically.
@@ -478,16 +459,16 @@ parameters as the editor's only control interface.
 **Acceptance criteria**
 
 - [x] Each operator panel exposes its pitch reference (MIDI note, constant 60,
-  or another operator's base pitch), semitone tuning, carrier amplitude,
-  modulator amplitude, and octave blend.
-- [x] Reference and tuning controls and carrier amplitudes are host parameters;
+  or another operator's base pitch), semitone tuning, modulator amplitude, and
+  octave blend. Carrier levels are controlled by envelope assignments.
+- [x] Reference and tuning controls are host parameters;
   existing modulator-amplitude and octave-blend parameters are reused.
   Defaults preserve the existing sound, and new parameter values round-trip
   through the available host-state facilities.
 - [x] The host tuning controls use the agreed -64..=64 semitone range. The
   engine-side tune contract remains any finite semitone value, without a fixed
   numeric bound.
-- [x] Valid reference, tuning, and carrier changes apply to active voices at
+- [x] Valid reference, tuning, and assignment changes apply to active voices at
   the next block boundary without resetting phase or routing history. Invalid
   or cyclic reference configurations retain the last valid engine setting and
   display editor feedback.
@@ -505,9 +486,9 @@ do not expose mutable DSP state to the editor.
 **Acceptance criteria**
 
 - [x] A labeled modulation matrix has operator and envelope source rows,
-  and frequency and amplitude columns for each operator. Operator-to-frequency
-  cells include self-feedback; envelope-to-amplitude cells use the existing
-  signed assignments. Unsupported cells remain empty.
+  and frequency, carrier, and modulator columns for each operator.
+  Operator-to-frequency cells include self-feedback; envelope cells use
+  destination-specific signed assignments. Unsupported cells remain empty.
 - [x] Route and assignment cells use host edit gestures, follow host changes,
   and preserve signed values through available state round trips.
 - [x] Route and assignment changes are applied at process-block boundaries;
@@ -536,15 +517,14 @@ reference for review.
 - Keep the displayed pitch range fixed at -64..=190 semitones. Preserve actual
   DSP pitches outside that range and show clear off-scale indicators; finite
   extreme values must never create invalid geometry.
-- The dataflow diagram reflects the actual routing delay, envelope
-  amplitude shaping, oscillator blend, carrier summing, and final output path.
+- The dataflow diagram reflects the actual routing delay, independent envelope
+  destinations, oscillator blend, carrier summing, and final output path.
 
 The current diagram was checked against the engine, oscillator, operator
 signal, and plugin processing code. It already matches the one-sample routing
 delay (including self-feedback), shared-phase lower/upper oscillator blend,
-unclamped envelope shaping, carrier sum, velocity and voice-stealing fade,
-voice sum, and per-sample master gain, so no signal-flow edit is needed for
-this increment.
+unclamped envelope contributions, independent carrier and modulator paths,
+carrier sum, velocity and voice-stealing fade, voice sum, and master gain.
 
 ## Iteration and completion rules
 

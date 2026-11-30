@@ -210,12 +210,13 @@ pub(super) mod tests {
     #[test]
     fn assignment_knob_uses_signed_host_mapping_and_tracks_host_updates() {
         let (params, state, bridge) = test_context();
-        let id = P::Env0Op0;
+        let id = P::Env0Op0Carrier;
 
+        params.env0_op0_carrier.set_value(0.0);
         drag_knob(&state, id, -25.0);
-        assert!((params.env0_op0.read() - 0.5).abs() < 1e-6);
+        assert!((params.env0_op0_carrier.read() - 0.5).abs() < 1e-6);
 
-        params.env0_op0.set_value(-0.75);
+        params.env0_op0_carrier.set_value(-0.75);
         render_knob(&egui::Context::default(), &state, id, Vec::new());
         let formatted = params
             .format_value(u32::from(id), -0.75)

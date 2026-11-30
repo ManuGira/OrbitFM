@@ -1,9 +1,5 @@
-pub fn shape_signal(raw_signal: f32, shaping_amplitude: f32) -> f32 {
-    raw_signal * shaping_amplitude
-}
-
-pub fn carrier_signal(base_signal: f32, carrier_amplitude: f32) -> f32 {
-    base_signal * carrier_amplitude
+pub fn carrier_signal(raw_signal: f32, carrier_level: f32) -> f32 {
+    raw_signal * carrier_level
 }
 
 pub fn sum_carriers(carrier_signals: &[f32]) -> f32 {
@@ -12,20 +8,14 @@ pub fn sum_carriers(carrier_signals: &[f32]) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{carrier_signal, shape_signal, sum_carriers};
+    use super::{carrier_signal, sum_carriers};
 
     #[test]
-    fn neutral_shaping_preserves_the_raw_signal() {
-        let raw_signal = -0.375;
-        assert_eq!(shape_signal(raw_signal, 1.0), raw_signal);
-    }
-
-    #[test]
-    fn carrier_amplitude_scales_mutes_and_preserves_the_base_signal() {
-        let base_signal = -0.75;
-        assert_eq!(carrier_signal(base_signal, 0.0), 0.0);
-        assert_eq!(carrier_signal(base_signal, 1.0), base_signal);
-        assert_eq!(carrier_signal(base_signal, 0.25), -0.1875);
+    fn carrier_level_scales_mutes_and_inverts_the_raw_signal() {
+        let raw_signal = -0.75;
+        assert_eq!(carrier_signal(raw_signal, 0.0), 0.0);
+        assert_eq!(carrier_signal(raw_signal, 1.0), raw_signal);
+        assert_eq!(carrier_signal(raw_signal, -2.0), 1.5);
     }
 
     #[test]

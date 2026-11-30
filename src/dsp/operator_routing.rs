@@ -56,8 +56,8 @@ pub enum OperatorRoutingError {
     OutOfRange { source: usize, destination: usize },
 }
 
-pub fn modulator_signal(base_signal: f32, modulator_amplitude: f32) -> f32 {
-    base_signal * modulator_amplitude
+pub fn modulator_signal(raw_signal: f32, modulator_level: f32) -> f32 {
+    raw_signal * modulator_level
 }
 
 #[cfg(test)]
@@ -102,7 +102,7 @@ mod tests {
     }
 
     #[test]
-    fn modulator_signal_uses_the_signed_unclamped_base_signal() {
+    fn modulator_signal_uses_the_signed_unclamped_level() {
         assert_eq!(modulator_signal(-0.5, 12.0), -6.0);
         assert_eq!(modulator_signal(0.5, 12.0), 6.0);
         assert_eq!(modulator_signal(1.5, 12.0), 18.0);

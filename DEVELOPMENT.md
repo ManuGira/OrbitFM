@@ -102,8 +102,9 @@ Run the optimized benchmark from the repository root:
 cargo bench --locked --bench dsp_bench
 ```
 
-It measures held voices at 48 kHz with three carrier operators, both with and
-without pitch routing, as well as isolated component calls. It reports the
+It measures held voices at 48 kHz with three carrier operators and both
+envelopes assigned to their modulators, with and without pitch routing, as
+well as isolated component calls. It reports the
 median and range of five runs and estimates the percentage of one CPU core
 needed for real-time processing. These are elapsed-time microbenchmarks, not
 call-stack profiles or total process CPU usage. They omit the plugin callback,

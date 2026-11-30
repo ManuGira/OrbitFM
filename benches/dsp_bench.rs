@@ -38,12 +38,9 @@ fn engine(voices: u8, routed: bool) -> SynthEngine {
     engine
         .set_envelope_config(EnvelopeConfig {
             params: [envelope; 2],
-            assignments: [[1.0, 0.0], [1.0, 0.0], [1.0, 0.0], [0.0, 0.0]],
+            carrier_assignments: [[0.3, 0.0], [0.3, 0.0], [0.3, 0.0], [0.0, 0.0]],
+            modulator_assignments: [[6.0, 6.0], [6.0, 6.0], [6.0, 6.0], [0.0; 2]],
         })
-        .unwrap();
-    engine.set_carrier_amplitudes([0.3, 0.3, 0.3, 0.0]).unwrap();
-    engine
-        .set_modulator_amplitudes([12.0, 12.0, 12.0, 0.0])
         .unwrap();
     let mut routing = OperatorRoutingMatrix::default();
     if routed {

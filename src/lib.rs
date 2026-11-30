@@ -37,8 +37,8 @@ mod tests {
         params.env0_attack.set_value(0.0);
         params.env0_decay.set_value(0.0);
         params.env0_sustain.set_value(1.0);
-        params.env0_op0.set_value(1.0);
-        params.env0_op1.set_value(1.0);
+        params.env0_op0_carrier.set_value(1.0);
+        params.env0_op1_carrier.set_value(1.0);
         params.modulator_amplitude_0.set_value(12.0);
         params.modulator_amplitude_1.set_value(12.0);
         params
@@ -166,6 +166,40 @@ mod tests {
     #[test]
     fn operator_control_parameters_have_expected_defaults_and_ranges() {
         let params = OrbitFmParams::default();
+        let carrier_assignments = [
+            &params.env0_op0_carrier,
+            &params.env0_op1_carrier,
+            &params.env0_op2_carrier,
+            &params.env0_op3_carrier,
+            &params.env1_op0_carrier,
+            &params.env1_op1_carrier,
+            &params.env1_op2_carrier,
+            &params.env1_op3_carrier,
+        ];
+        let modulator_assignments = [
+            &params.env0_op0_modulator,
+            &params.env0_op1_modulator,
+            &params.env0_op2_modulator,
+            &params.env0_op3_modulator,
+            &params.env1_op0_modulator,
+            &params.env1_op1_modulator,
+            &params.env1_op2_modulator,
+            &params.env1_op3_modulator,
+        ];
+        assert_eq!(carrier_assignments[0].read(), 1.0);
+        assert!(
+            carrier_assignments[1..]
+                .iter()
+                .all(|param| param.read() == 0.0)
+        );
+        assert!(
+            carrier_assignments
+                .iter()
+                .all(|param| param.info.range.min() == -1.0 && param.info.range.max() == 1.0)
+        );
+        assert!(modulator_assignments.iter().all(|param| param.read() == 0.0
+            && param.info.range.min() == -64.0
+            && param.info.range.max() == 64.0));
         assert_eq!(
             [
                 params.pitch_reference_0.value(),
@@ -184,15 +218,6 @@ mod tests {
             ],
             [0.0; 4]
         );
-        assert_eq!(
-            [
-                params.carrier_amplitude_0.read(),
-                params.carrier_amplitude_1.read(),
-                params.carrier_amplitude_2.read(),
-                params.carrier_amplitude_3.read(),
-            ],
-            [1.0, 0.0, 0.0, 0.0]
-        );
         for tune in [
             &params.tune_pitch_0,
             &params.tune_pitch_1,
@@ -208,14 +233,14 @@ mod tests {
             .set_value(OperatorPitchReference::Operator3);
         params.tune_pitch_0.set_value(-64.0);
         params.tune_pitch_3.set_value(64.0);
-        params.carrier_amplitude_2.set_value(0.75);
+        params.env0_op2_carrier.set_value(0.75);
         assert_eq!(
             params.pitch_reference_0.value(),
             OperatorPitchReference::Operator3
         );
         assert_eq!(params.tune_pitch_0.read(), -64.0);
         assert_eq!(params.tune_pitch_3.read(), 64.0);
-        assert_eq!(params.carrier_amplitude_2.read(), 0.75);
+        assert_eq!(params.env0_op2_carrier.read(), 0.75);
     }
 
     #[test]
@@ -303,8 +328,10 @@ mod tests {
     fn host_assignment_changes_apply_at_the_next_block_for_active_voices() {
         let changed_params = routed_params();
         let baseline_params = routed_params();
-        changed_params.env0_op0.set_value(0.0);
-        baseline_params.env0_op0.set_value(0.0);
+        changed_params.env0_op0_carrier.set_value(0.0);
+        baseline_params.env0_op0_carrier.set_value(0.0);
+        changed_params.env0_op1_carrier.set_value(0.0);
+        baseline_params.env0_op1_carrier.set_value(0.0);
         let mut changed = BlockRunner::<OrbitFm>::new(&changed_params).sample_rate(48_000.0);
         let mut baseline = BlockRunner::<OrbitFm>::new(&baseline_params).sample_rate(48_000.0);
         let mut note = EventList::with_capacity(1);
@@ -324,7 +351,7 @@ mod tests {
         assert_eq!(changed_first.audio[0], baseline_first.audio[0]);
         assert!(changed_first.audio[0].iter().all(|sample| *sample == 0.0));
 
-        changed_params.env0_op0.set_value(-1.0);
+        changed_params.env0_op0_carrier.set_value(-1.0);
         let empty_events = EventList::with_capacity(0);
         let next = [0.0; 8];
         let changed_next = changed.run(&changed_params, &[&next], &empty_events);
@@ -340,6 +367,47 @@ mod tests {
                 .iter()
                 .all(|sample| sample.is_finite())
         );
+    }
+
+    #[test]
+    fn modulator_assignment_automation_preserves_base_and_one_sample_feedback() {
+        let baseline_params = routed_params();
+        let changed_params = routed_params();
+        for params in [&baseline_params, &changed_params] {
+            params.env0_op1_carrier.set_value(0.0);
+            params.route_0_to_0.set_value(1.0);
+        }
+        let mut baseline = BlockRunner::<OrbitFm>::new(&baseline_params).sample_rate(48_000.0);
+        let mut changed = BlockRunner::<OrbitFm>::new(&changed_params).sample_rate(48_000.0);
+        let mut events = EventList::with_capacity(1);
+        events.push(Event::new(
+            0,
+            EventBody::NoteOn {
+                group: 0,
+                channel: 0,
+                note: 69,
+                velocity: 127,
+            },
+        ));
+        let first = [0.0; 128];
+        assert_eq!(
+            baseline.run(&baseline_params, &[&first], &events).audio,
+            changed.run(&changed_params, &[&first], &events).audio
+        );
+        changed_params.env0_op0_modulator.set_value(64.0);
+        let empty = EventList::with_capacity(0);
+        let baseline_audio = baseline.run(&baseline_params, &[&[0.0; 8]], &empty).audio;
+        let changed_audio = changed.run(&changed_params, &[&[0.0; 8]], &empty).audio;
+        assert_eq!(baseline_audio[0][0], changed_audio[0][0]);
+        assert_eq!(baseline_audio[0][1], changed_audio[0][1]);
+        assert!(
+            baseline_audio[0][2..]
+                .iter()
+                .zip(&changed_audio[0][2..])
+                .any(|(a, b)| (a - b).abs() > 1e-5)
+        );
+        assert_eq!(changed_params.modulator_amplitude_0.read(), 12.0);
+        assert_eq!(changed_params.env0_op0_modulator.read(), 64.0);
     }
 
     #[test]
@@ -367,7 +435,7 @@ mod tests {
             .pitch_reference_0
             .set_value(OperatorPitchReference::Constant60);
         changed_params.tune_pitch_0.set_value(12.0);
-        changed_params.carrier_amplitude_0.set_value(0.5);
+        changed_params.env0_op0_carrier.set_value(0.5);
         let empty_events = EventList::with_capacity(0);
         let next_input = [0.0; 32];
         let baseline_next = baseline.run(&baseline_params, &[&next_input], &empty_events);
@@ -529,8 +597,8 @@ mod tests {
                     .set_param(P::Env0Attack, 0.0)
                     .set_param(P::Env0Decay, 0.0)
                     .set_param(P::Env0Sustain, 1.0)
-                    .set_param(P::Env0Op0, 1.0)
-                    .set_param(P::Env0Op1, 1.0)
+                    .set_param(P::Env0Op0Carrier, 1.0)
+                    .set_param(P::Env0Op1Carrier, 1.0)
                     .set_param(P::ModulatorAmplitude0, normalize(12.0, -64.0, 64.0))
                     .set_param(P::ModulatorAmplitude1, normalize(12.0, -64.0, 64.0))
                     .sample_rate(48_000.0)
@@ -588,7 +656,7 @@ mod tests {
             .set_param(P::Env0Attack, 0.0)
             .set_param(P::Env0Decay, 0.0)
             .set_param(P::Env0Sustain, 1.0)
-            .set_param(P::Env0Op0, 1.0)
+            .set_param(P::Env0Op0Carrier, 1.0)
             .set_param(P::ModulatorAmplitude0, normalize(64.0, -64.0, 64.0))
             .set_param(P::Route0To0, normalize(1.0, -1.0, 1.0))
             .sample_rate(48_000.0)
@@ -617,7 +685,7 @@ mod tests {
             .set_param(P::Env0Attack, 0.0)
             .set_param(P::Env0Decay, 0.0)
             .set_param(P::Env0Sustain, 1.0)
-            .set_param(P::Env0Op0, 1.0)
+            .set_param(P::Env0Op0Carrier, 1.0)
             .sample_rate(8_000.0)
             .channels(1)
             .block_size(64)
@@ -636,7 +704,7 @@ mod tests {
     #[test]
     fn midi_note_renders_finite_audio() {
         let result = driver!(Plugin)
-            .set_param(P::Env0Op0, 1.0)
+            .set_param(P::Env0Op0Carrier, 1.0)
             .duration(Duration::from_millis(100))
             .input(InputSource::Constant(0.0))
             .script(|script| {
@@ -655,7 +723,7 @@ mod tests {
         for channels in [1, 2] {
             let render = |first: bool, second: bool| {
                 driver!(Plugin)
-                    .set_param(P::Env0Op0, 1.0)
+                    .set_param(P::Env0Op0Carrier, 1.0)
                     .sample_rate(48_000.0)
                     .channels(channels)
                     .block_size(64)
@@ -747,7 +815,7 @@ mod tests {
         }
 
         let params = OrbitFmParams::default();
-        params.env0_op0.set_value(1.0);
+        params.env0_op0_carrier.set_value(1.0);
         let single_note = render(false, &params);
         let overlapping_notes = render(true, &params);
         assert_eq!(single_note.len(), 360);
@@ -763,8 +831,10 @@ mod tests {
     fn full_voice_pool_processes_without_nonfinite_audio() {
         let result = truce_test::assert_realtime_clean(|| {
             driver!(Plugin)
-                .set_param(P::Env0Op0, 1.0)
-                .set_param(P::Env0Op1, 1.0)
+                .set_param(P::Env0Op0Carrier, 1.0)
+                .set_param(P::Env0Op1Carrier, 1.0)
+                .set_param(P::Env0Op0Modulator, 1.0)
+                .set_param(P::Env1Op1Modulator, 0.0)
                 .set_param(P::ModulatorAmplitude0, normalize(12.0, -64.0, 64.0))
                 .set_param(P::ModulatorAmplitude1, normalize(-12.0, -64.0, 64.0))
                 .set_param(P::Route0To0, normalize(0.5, -1.0, 1.0))
@@ -824,11 +894,12 @@ mod tests {
         }
 
         let unassigned_params = OrbitFmParams::default();
+        unassigned_params.env0_op0_carrier.set_value(0.0);
         let assigned_params = OrbitFmParams::default();
-        assigned_params.env0_op0.set_value(1.0);
+        assigned_params.env0_op0_carrier.set_value(1.0);
         let slow_params = OrbitFmParams::default();
         slow_params.env0_attack.set_value(1.0);
-        slow_params.env0_op0.set_value(1.0);
+        slow_params.env0_op0_carrier.set_value(1.0);
 
         assert_eq!(peak_of_first_blocks(&unassigned_params), 0.0);
         assert!(peak_of_first_blocks(&assigned_params) > 0.4);
@@ -843,7 +914,7 @@ mod tests {
             params.env0_attack.set_value(0.0);
             params.env0_decay.set_value(0.0);
             params.env0_sustain.set_value(1.0);
-            params.env0_op0.set_value(1.0);
+            params.env0_op0_carrier.set_value(1.0);
         };
         let params = OrbitFmParams::default();
         let lower_params = OrbitFmParams::default();
@@ -896,7 +967,7 @@ mod tests {
             params.env0_attack.set_value(0.0);
             params.env0_decay.set_value(0.0);
             params.env0_sustain.set_value(1.0);
-            params.env0_op0.set_value(1.0);
+            params.env0_op0_carrier.set_value(1.0);
 
             let mut runner = BlockRunner::<OrbitFm>::new(&params);
             let mut events = EventList::with_capacity(1);
@@ -944,10 +1015,11 @@ mod tests {
             .set_value(OperatorPitchReference::Operator1);
         source.params().tune_pitch_0.set_value(-17.25);
         source.params().tune_pitch_3.set_value(64.0);
-        source.params().carrier_amplitude_0.set_value(0.625);
-        source.params().carrier_amplitude_3.set_value(1.0);
-        source.params().env0_op0.set_value(-1.0);
-        source.params().env1_op1.set_value(1.0);
+        source.params().env0_op3_carrier.set_value(0.625);
+        source.params().env1_op3_modulator.set_value(-52.5);
+        source.params().env0_op2_modulator.set_value(64.0);
+        source.params().env0_op0_carrier.set_value(-1.0);
+        source.params().env1_op1_carrier.set_value(1.0);
         let state = truce::core::state::snapshot_plugin(&source);
 
         let mut restored = Plugin::create();
@@ -969,9 +1041,10 @@ mod tests {
         );
         assert_eq!(restored.params().tune_pitch_0.read(), -17.25);
         assert_eq!(restored.params().tune_pitch_3.read(), 64.0);
-        assert_eq!(restored.params().carrier_amplitude_0.read(), 0.625);
-        assert_eq!(restored.params().carrier_amplitude_3.read(), 1.0);
-        assert_eq!(restored.params().env0_op0.read(), -1.0);
-        assert_eq!(restored.params().env1_op1.read(), 1.0);
+        assert_eq!(restored.params().env0_op3_carrier.read(), 0.625);
+        assert_eq!(restored.params().env1_op3_modulator.read(), -52.5);
+        assert_eq!(restored.params().env0_op2_modulator.read(), 64.0);
+        assert_eq!(restored.params().env0_op0_carrier.read(), -1.0);
+        assert_eq!(restored.params().env1_op1_carrier.read(), 1.0);
     }
 }

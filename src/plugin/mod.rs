@@ -44,11 +44,41 @@ fn envelope_config(params: &OrbitFmParams) -> EnvelopeConfig {
                 &params.env1_release,
             ),
         ],
-        assignments: [
-            [params.env0_op0.read(), params.env1_op0.read()],
-            [params.env0_op1.read(), params.env1_op1.read()],
-            [params.env0_op2.read(), params.env1_op2.read()],
-            [params.env0_op3.read(), params.env1_op3.read()],
+        carrier_assignments: [
+            [
+                params.env0_op0_carrier.read(),
+                params.env1_op0_carrier.read(),
+            ],
+            [
+                params.env0_op1_carrier.read(),
+                params.env1_op1_carrier.read(),
+            ],
+            [
+                params.env0_op2_carrier.read(),
+                params.env1_op2_carrier.read(),
+            ],
+            [
+                params.env0_op3_carrier.read(),
+                params.env1_op3_carrier.read(),
+            ],
+        ],
+        modulator_assignments: [
+            [
+                params.env0_op0_modulator.read(),
+                params.env1_op0_modulator.read(),
+            ],
+            [
+                params.env0_op1_modulator.read(),
+                params.env1_op1_modulator.read(),
+            ],
+            [
+                params.env0_op2_modulator.read(),
+                params.env1_op2_modulator.read(),
+            ],
+            [
+                params.env0_op3_modulator.read(),
+                params.env1_op3_modulator.read(),
+            ],
         ],
     }
 }
@@ -124,15 +154,6 @@ pub(crate) fn operator_pitch_config(params: &OrbitFmParams) -> OperatorPitchConf
     }
 }
 
-fn carrier_amplitudes(params: &OrbitFmParams) -> [f32; OPERATOR_COUNT] {
-    [
-        params.carrier_amplitude_0.read(),
-        params.carrier_amplitude_1.read(),
-        params.carrier_amplitude_2.read(),
-        params.carrier_amplitude_3.read(),
-    ]
-}
-
 impl PluginLogic for OrbitFm {
     type Params = OrbitFmParams;
     type DspState = SynthEngine;
@@ -158,7 +179,6 @@ impl PluginLogic for OrbitFm {
         let _ = state.set_modulator_amplitudes(modulator_amplitudes(params));
         let _ = state.set_octave_ups(octave_ups(params));
         let _ = state.set_pitch_config(operator_pitch_config(params));
-        let _ = state.set_carrier_amplitudes(carrier_amplitudes(params));
 
         for sample_index in 0..num_samples {
             while let Some(event) = events.get(next_event) {

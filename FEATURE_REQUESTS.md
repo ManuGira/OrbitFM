@@ -41,12 +41,10 @@ arbitrary routing cycles with a one-sample delay. The matrix is indexed
   frequency to 0..=0.245 times the sample rate; the octave-up output is twice
   that frequency and remains at or below 0.49 times the sample rate. Very low
   finite pitches may underflow to 0 Hz.
-- With the two envelope assignment weights in -1..=1 and their source
-  outputs in 0..=1, the shaping sum is in -2..=2. `base_signal` can therefore
-  exceed unit magnitude; with `modulator_amplitude` in -64..=64,
-  `modulator_signal` can reach -128..=128 semitones. Four signed routes can
-  sum to pitch modulation in -512..=512 semitones. These are modulation
-  bounds, not a global `result_pitch` bound.
+- Two modulator assignments in -64..=64 semitones plus the knob in
+  -64..=64 yield an unclamped modulator level in -192..=192 semitones.
+  Four signed routes can sum to pitch modulation in -768..=768 semitones.
+  These are modulation bounds, not a global `result_pitch` bound.
 - Previous-sample history starts at zero independently for each voice and is
   cleared on note-on/retrigger, voice stealing, retirement, reset, and
   sample-rate reset. It is preserved through release and block boundaries.
@@ -90,46 +88,39 @@ to any of the four operators.
   0.001..=10; sustain is in 0..1. Defaults for both sources are A=0.005 s,
   D=0.1 s, S=0.7, R=0.1 s. The independent DSP component still accepts
   zero-duration stages, which complete immediately.
-- Each operator has a float assignment weight for each envelope source, in
-  -1..=1. Each envelope can feed multiple operators, but is advanced only once
-  per voice per sample. ADSR values and assignment weights are shared host
-  parameters. A source contributes its output multiplied by its weight; a zero
-  weight means unassigned.
-- Envelope outputs are in 0..1. Weighted envelope outputs add without
-  clamping. An operator with both envelope weights at zero has zero envelope
-  amplitude. Assignment weights are bounded to -1..=1.
+- Each operator has independent carrier and modulator amounts for each
+  envelope: carrier amounts are in -1..=1 and modulator amounts in
+  -64..=64 semitones. Each envelope advances once per voice per sample,
+  regardless of the number of assignments.
+- Envelope outputs are in 0..=1 and weighted contributions add without
+  clamping. Zero means unassigned. Invalid updates are rejected atomically.
 - Note-on starts envelope state at zero; note-off releases from its current
   level. Voice stealing and reset clear that voice's state. Envelope times
   remain time-based across sample-rate changes. Parameter and assignment
   changes take effect at the next audio block boundary without retriggering.
-- No envelopes are assigned by default, so the default instrument is silent
-  until an envelope is assigned. Operator 0 remains the sole audible
-  carrier by default, other carrier levels are zero, and velocity scaling is
-  unchanged. Keep the separate 5 ms fade-in after voice stealing. Retire a
-  released voice only after every assigned envelope tail has finished; if no
-  envelope is assigned, a released voice can retire immediately.
+- Envelope 0 to operator 0 carrier defaults to 1; all other assignments and
+  modulator knobs default to 0. No note means silence. Velocity scaling and
+  the 5 ms fade-in after stealing are unchanged. Retire a released voice only
+  after every envelope assigned to either destination finishes; if none is
+  assigned, it can retire immediately.
 ### Operator signal
 _Note: in this section, variables prepended with `this.` refer to the current operator, and variables prepended with `other.` refer to other operators that can modulate the current operator, or be modulated by it._
 
 The oscillator output of each operator ranges from -1 to 1. We call it the
 operator's `this.raw_signal` (this `this.raw_signal` is already modulated in
 frequency by routed previous-sample `other.modulator_signal` values, including
-self-feedback). Each source output is multiplied by its assignment weight before
-being added. An unassigned source contributes zero:
- - `this.base_signal=this.raw_signal*envelope_amplitude`
- - `envelope_amplitude = sum(envelope_output * assignment_weight)`
-
-The `this.base_signal` is then used to create 2 other signals:
- - `this.modulator_signal=this.base_signal*this.modulator_amplitude`
- - `this.carrier_signal=this.base_signal*this.carrier_amplitude`
+self-feedback). The raw signal feeds two independent paths:
+ - `carrier_level = sum(envelope_output * carrier_assignment)`
+ - `modulator_level = modulator_amplitude + sum(envelope_output * modulator_assignment)`
+ - `carrier_signal = raw_signal * carrier_level`
+ - `modulator_signal = raw_signal * modulator_level`
 
 The `this.modulator_amplitude` is a linear host control in -64..=64 semitones
 and defaults to 0. The `this.modulator_signal` is interpreted in semitones and
-is used to modulate another operator's pitch. For example, when
-`modulator_amplitude` is 6 and `base_signal` is in -1..=1,
-`modulator_signal` is in -6..=6 semitones. Since the weighted envelope
-shaping sum is not clamped, `base_signal` may exceed unit magnitude and the
-modulator signal may exceed that example range.
+is used to modulate another operator's pitch. The host knob is not overwritten
+by the per-voice envelope contributions. A negative carrier level inverts its
+signal, and the carrier and modulator levels can exceed their individual
+control ranges.
 
 Each destination sums its incoming `previous_sample(modulator_signal) *
 routing_amount` contributions. Route amounts are finite values in -1..=1;
@@ -140,10 +131,11 @@ frequency to 0..=0.245 times the sample rate; the upper output is exactly twice
 the lower frequency and is consequently limited to 0..=0.49 times the sample
 rate.
 
-The `this.carrier_signal` is used to produce the final output signal. The `this.carrier_amplitude` is a float in range 0 to 1.
+The `this.carrier_signal` is used to produce the final output signal.
 
 #### Sound output
-Each operators can contribute to the vst output. Each operators must have a volume control the user can adjust to set the level of that operator in the final mix. This volume control is called `carrier_amplitude`.
+Each operator can contribute to the output through its carrier assignments.
+There is no separate carrier volume parameter.
 
 `final_signal = sum(operator.carrier_signal for each operator)`
 
@@ -156,7 +148,7 @@ from it even when the blend selects only one endpoint. Blend changes and
 pitch modulation change neither phase nor routing history.
 
 Each operator has a linear host parameter `octave_up` in 0..=1, default 0.
-Before envelope shaping, calculate
+Calculate
 `raw_signal = (1 - octave_up) * lower + octave_up * upper`. Endpoints select
 their respective sine output and intermediate values are a linear crossfade.
 The same blended raw signal feeds both carrier and modulator paths.
