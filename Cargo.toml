@@ -26,6 +26,8 @@ default = ["clap", "vst3", "standalone"]
 clap = ["dep:truce-clap", "dep:clap-sys"]
 vst3 = ["dep:truce-vst3"]
 standalone = ["dep:truce-standalone"]
+# Enables the debug sequencer at startup in the standalone executable.
+debug-sequencer = []
 shell = ["truce/shell"]
 # Flags any allocation your DSP makes on the audio thread in `process`.
 # Dev/test only: `cargo test --features rt-paranoid`. Off, zero-cost by

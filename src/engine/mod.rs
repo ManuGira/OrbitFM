@@ -14,6 +14,9 @@ use crate::dsp::{
 };
 use crate::visualization::{PitchSnapshot, PitchSnapshotFrame};
 
+#[cfg(debug_assertions)]
+mod debug_sequencer;
+
 const NOTE_FADE_SECONDS: f32 = 0.005;
 const VOICE_CAPACITY: usize = 16;
 const DEFAULT_OCTAVE_UPS: [f32; OPERATOR_COUNT] = [0.0; OPERATOR_COUNT];
@@ -32,6 +35,8 @@ struct Voice {
     previous_modulator_signals: [f32; OPERATOR_COUNT],
     note: Option<Note>,
     held: bool,
+    #[cfg(debug_assertions)]
+    sequencer: bool,
     velocity_gain: f32,
     // Fade-in applied only when a sounding voice is stolen.
     fade_gain: f32,
@@ -157,6 +162,8 @@ pub struct SynthEngine {
     note_generation: u64,
     sample_rate_hz: f32,
     fade_step: f32,
+    #[cfg(debug_assertions)]
+    debug_sequencer: debug_sequencer::DebugSequencer,
 }
 
 impl Default for SynthEngine {
@@ -173,6 +180,8 @@ impl Default for SynthEngine {
             note_generation: 0,
             sample_rate_hz: 44_100.0,
             fade_step: 1.0 / (44_100.0 * NOTE_FADE_SECONDS),
+            #[cfg(debug_assertions)]
+            debug_sequencer: debug_sequencer::DebugSequencer::default(),
         }
     }
 }
@@ -213,9 +222,31 @@ impl SynthEngine {
         self.last_started_voice = None;
         self.note_generation = 0;
         self.fade_step = 1.0 / (self.sample_rate_hz * NOTE_FADE_SECONDS);
+        #[cfg(debug_assertions)]
+        {
+            self.debug_sequencer = debug_sequencer::DebugSequencer::default();
+        }
     }
 
     pub fn handle_event(&mut self, event: &EventBody) {
+        self.handle_event_from(event, false);
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn advance_debug_sequencer(&mut self, enabled: bool) {
+        for event in self
+            .debug_sequencer
+            .next(enabled, self.sample_rate_hz)
+            .into_iter()
+            .flatten()
+        {
+            self.handle_event_from(&event, true);
+        }
+    }
+
+    fn handle_event_from(&mut self, event: &EventBody, sequencer: bool) {
+        #[cfg(not(debug_assertions))]
+        let _ = sequencer;
         match *event {
             EventBody::NoteOn {
                 group,
@@ -244,6 +275,10 @@ impl SynthEngine {
                 };
                 if let Ok(operator_pitches) = self.pitch_config.resolve(f32::from(note.pitch)) {
                     self.voices[index].start(note, velocity, self.sample_rate_hz, operator_pitches);
+                    #[cfg(debug_assertions)]
+                    {
+                        self.voices[index].sequencer = sequencer;
+                    }
                     self.last_started_voice = Some(index);
                 }
             }
@@ -264,11 +299,18 @@ impl SynthEngine {
                     channel,
                     pitch: note,
                 };
-                if let Some(index) =
-                    self.order.iter().copied().find(|&index| {
-                        self.voices[index].held && self.voices[index].note == Some(note)
-                    })
-                {
+                if let Some(index) = self.order.iter().copied().find(|&index| {
+                    self.voices[index].held && self.voices[index].note == Some(note) && {
+                        #[cfg(debug_assertions)]
+                        {
+                            self.voices[index].sequencer == sequencer
+                        }
+                        #[cfg(not(debug_assertions))]
+                        {
+                            true
+                        }
+                    }
+                }) {
                     self.voices[index].release(&self.envelope_config);
                 }
             }
@@ -436,6 +478,45 @@ mod tests {
             .set_envelope_config(constant_envelope_config(release_s))
             .unwrap();
         engine
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn sequencer_and_host_note_offs_release_only_their_own_voices() {
+        let mut engine = audible_engine(0.1);
+        engine.advance_debug_sequencer(true);
+        engine.handle_event(&note_on(0, 0, 60, 127));
+        for _ in 0..10 {
+            engine.next_sample();
+        }
+        engine.handle_event(&note_off(0, 0, 60));
+        assert!(engine.voices[0].held);
+        assert!(!engine.voices[1].held);
+
+        engine.handle_event(&note_on(0, 0, 60, 127));
+        engine.advance_debug_sequencer(false);
+        assert!(!engine.voices[0].held);
+        assert!(engine.voices[2].held);
+        engine.advance_debug_sequencer(true);
+        assert_eq!(engine.voices[3].note.unwrap().pitch, 60);
+        engine.reset(&AudioConfig::new(8_000.0, 64));
+        engine.advance_debug_sequencer(true);
+        assert_eq!(engine.voices[0].note.unwrap().pitch, 60);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn sequencer_renders_without_realtime_allocations() {
+        let mut engine = audible_engine(0.1);
+        truce_test::assert_realtime_clean(|| {
+            let _guard = truce::core::rt::RtSection::enter();
+            for _ in 0..22_051 {
+                engine.advance_debug_sequencer(true);
+                engine.next_sample();
+            }
+            engine.advance_debug_sequencer(false);
+            engine.next_sample();
+        });
     }
 
     #[test]
