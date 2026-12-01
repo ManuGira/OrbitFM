@@ -92,6 +92,15 @@ It runs independently of host transport. Its note-offs do not release host
 notes, though both sources share the voice pool. The switch is per plugin
 instance and is not saved. Release builds do not include the tab or sequencer.
 
+To start the standalone debug build with the checkbox already enabled, use:
+
+```powershell
+cargo truce run --debug --features debug-sequencer
+```
+
+The option applies only to the standalone executable, and the checkbox can
+still be switched off. Without `--debug`, it has no effect.
+
 The live pitch spiral requests a repaint only when its displayed snapshot
 changes. An editor-side worker checks for changes every 5 ms while the editor
 is open; spiral-triggered requests are spaced at least 33 ms apart. Mouse,

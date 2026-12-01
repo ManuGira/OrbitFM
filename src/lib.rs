@@ -8,6 +8,8 @@ mod gui;
 mod plugin;
 mod visualization;
 
+#[cfg(all(debug_assertions, feature = "standalone", feature = "debug-sequencer"))]
+pub use plugin::enable_standalone_debug_sequencer;
 pub use plugin::{OrbitFm, OrbitFmParams};
 
 truce::plugin! {

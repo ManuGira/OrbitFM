@@ -1,5 +1,7 @@
 mod parameters;
 
+#[cfg(all(debug_assertions, feature = "standalone", feature = "debug-sequencer"))]
+pub use parameters::enable_standalone_debug_sequencer;
 pub use parameters::{OperatorPitchReference, OrbitFmParams, OrbitFmParamsParamId};
 
 use std::sync::Arc;

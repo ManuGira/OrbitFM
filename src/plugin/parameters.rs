@@ -4,6 +4,41 @@ use truce::prelude::{EnumParam, FloatParam, ParamEnum, Params};
 
 use crate::visualization::PitchSnapshot;
 
+#[cfg(debug_assertions)]
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[cfg(debug_assertions)]
+// Truce constructs parameters inside its standalone host, after the entry point sets this default.
+static STANDALONE_SEQUENCER_ENABLED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(all(debug_assertions, feature = "standalone", feature = "debug-sequencer"))]
+pub fn enable_standalone_debug_sequencer() {
+    STANDALONE_SEQUENCER_ENABLED.store(true, Ordering::Relaxed);
+}
+
+#[cfg(debug_assertions)]
+pub struct DebugSequencerControl(AtomicBool);
+
+#[cfg(debug_assertions)]
+impl Default for DebugSequencerControl {
+    fn default() -> Self {
+        Self(AtomicBool::new(
+            STANDALONE_SEQUENCER_ENABLED.load(Ordering::Relaxed),
+        ))
+    }
+}
+
+#[cfg(debug_assertions)]
+impl DebugSequencerControl {
+    pub fn load(&self, order: Ordering) -> bool {
+        self.0.load(order)
+    }
+
+    pub fn store(&self, value: bool, order: Ordering) {
+        self.0.store(value, order);
+    }
+}
+
 #[derive(Debug, ParamEnum)]
 pub enum OperatorPitchReference {
     #[name = "MIDI note"]
@@ -27,7 +62,7 @@ pub struct OrbitFmParams {
 
     #[cfg(debug_assertions)]
     #[skip]
-    pub debug_sequencer_enabled: std::sync::atomic::AtomicBool,
+    pub debug_sequencer_enabled: DebugSequencerControl,
 
     #[param(
         name = "Master Volume",
