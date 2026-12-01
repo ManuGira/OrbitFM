@@ -25,6 +25,10 @@ pub struct OrbitFmParams {
     #[skip]
     pub pitch_snapshot: Arc<PitchSnapshot>,
 
+    #[cfg(debug_assertions)]
+    #[skip]
+    pub debug_sequencer_enabled: std::sync::atomic::AtomicBool,
+
     #[param(
         name = "Master Volume",
         short_name = "Volume",

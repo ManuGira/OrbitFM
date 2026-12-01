@@ -85,6 +85,13 @@ cargo truce run
 
 Use `cargo truce run --debug` for faster development builds.
 
+Debug builds include a Debug tab with an optional MIDI sequencer. It loops
+notes 60, 64, 67, and 72 at velocity 120, one note per beat at 120 BPM.
+Enabling starts the sequence immediately; disabling releases its current note.
+It runs independently of host transport. Its note-offs do not release host
+notes, though both sources share the voice pool. The switch is per plugin
+instance and is not saved. Release builds do not include the tab or sequencer.
+
 The live pitch spiral requests a repaint only when its displayed snapshot
 changes. An editor-side worker checks for changes every 5 ms while the editor
 is open; spiral-triggered requests are spaced at least 33 ms apart. Mouse,

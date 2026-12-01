@@ -172,6 +172,10 @@ impl PluginLogic for OrbitFm {
     ) -> ProcessStatus {
         let mut next_event = 0;
         let num_samples = buffer.num_samples();
+        #[cfg(debug_assertions)]
+        let sequencer_enabled = params
+            .debug_sequencer_enabled
+            .load(std::sync::atomic::Ordering::Relaxed);
 
         // Settings and assignments change only at block boundaries.
         let _ = state.set_envelope_config(envelope_config(params));
@@ -188,6 +192,9 @@ impl PluginLogic for OrbitFm {
                 state.handle_event(&event.body);
                 next_event += 1;
             }
+
+            #[cfg(debug_assertions)]
+            state.advance_debug_sequencer(sequencer_enabled);
 
             let sample = state.next_sample() * params.master_volume.read();
             for channel in 0..buffer.num_output_channels() {

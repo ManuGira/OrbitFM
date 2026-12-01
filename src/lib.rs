@@ -77,6 +77,94 @@ mod tests {
         truce_test::assert_has_editor::<Plugin>();
     }
 
+    #[cfg(debug_assertions)]
+    #[test]
+    fn debug_sequencer_drives_audio_and_releases_when_disabled() {
+        use std::sync::atomic::Ordering;
+
+        let params = OrbitFmParams::default();
+        params.env0_release.set_value(0.001);
+        let mut runner = BlockRunner::<OrbitFm>::new(&params).sample_rate(48_000.0);
+        let input = [0.0; 128];
+        let events = EventList::with_capacity(0);
+        let silent = runner.run(&params, &[&input], &events);
+        assert!(silent.audio[0].iter().all(|sample| *sample == 0.0));
+
+        params
+            .debug_sequencer_enabled
+            .store(true, Ordering::Relaxed);
+        let playing = runner.run(&params, &[&input], &events);
+        assert!(playing.audio[0].iter().any(|sample| *sample != 0.0));
+        assert_eq!(
+            params.pitch_snapshot.read_latest().unwrap().result_pitches[0][0],
+            60.0
+        );
+
+        params
+            .debug_sequencer_enabled
+            .store(false, Ordering::Relaxed);
+        let released = runner.run(&params, &[&input], &events);
+        assert!(released.audio[0][100..].iter().all(|sample| *sample == 0.0));
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn debug_sequencer_matches_host_midi_across_block_boundaries() {
+        use std::sync::atomic::Ordering;
+
+        truce_test::assert_realtime_clean(|| {
+            let params = OrbitFmParams::default();
+            let reference_params = OrbitFmParams::default();
+            params
+                .debug_sequencer_enabled
+                .store(true, Ordering::Relaxed);
+            let mut runner = BlockRunner::<OrbitFm>::new(&params).sample_rate(44_100.0);
+            let mut reference =
+                BlockRunner::<OrbitFm>::new(&reference_params).sample_rate(44_100.0);
+            for (index, length) in [10_000, 12_000, 200].into_iter().enumerate() {
+                let mut events = EventList::with_capacity(2);
+                if index == 0 {
+                    events.push(Event::new(
+                        0,
+                        EventBody::NoteOn {
+                            group: 0,
+                            channel: 0,
+                            note: 60,
+                            velocity: 120,
+                        },
+                    ));
+                }
+                if index == 2 {
+                    events.push(Event::new(
+                        50,
+                        EventBody::NoteOff {
+                            group: 0,
+                            channel: 0,
+                            note: 60,
+                            velocity: 0,
+                        },
+                    ));
+                    events.push(Event::new(
+                        50,
+                        EventBody::NoteOn {
+                            group: 0,
+                            channel: 0,
+                            note: 64,
+                            velocity: 120,
+                        },
+                    ));
+                }
+                let input = vec![0.0; length];
+                let actual = runner.run(&params, &[&input], &EventList::with_capacity(0));
+                let expected = reference.run(&reference_params, &[&input], &events);
+                assert!(
+                    actual.audio[0] == expected.audio[0],
+                    "audio differed in block {index}"
+                );
+            }
+        });
+    }
+
     #[test]
     fn routing_parameters_default_to_zero_and_keep_their_full_ranges() {
         let params = OrbitFmParams::default();

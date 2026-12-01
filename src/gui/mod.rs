@@ -306,6 +306,8 @@ pub fn editor(params: Arc<OrbitFmParams>) -> Box<dyn Editor> {
 enum EditorTab {
     Main,
     Matrix,
+    #[cfg(debug_assertions)]
+    Debug,
 }
 
 fn editor_contents(
@@ -318,17 +320,31 @@ fn editor_contents(
     ui.horizontal(|ui| {
         ui.selectable_value(tab, EditorTab::Main, "Main");
         ui.selectable_value(tab, EditorTab::Matrix, "Matrix");
+        #[cfg(debug_assertions)]
+        ui.selectable_value(tab, EditorTab::Debug, "Debug");
     });
     ui.separator();
 
     let scroll_id = match tab {
         EditorTab::Main => "orbitfm.main.scroll",
         EditorTab::Matrix => "orbitfm.matrix.scroll",
+        #[cfg(debug_assertions)]
+        EditorTab::Debug => "orbitfm.debug.scroll",
     };
     egui::ScrollArea::both()
         .id_salt(scroll_id)
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            #[cfg(debug_assertions)]
+            if *tab == EditorTab::Debug {
+                refresh_state.hidden();
+                let enabled = &state.params().debug_sequencer_enabled;
+                let mut value = enabled.load(std::sync::atomic::Ordering::Relaxed);
+                if ui.checkbox(&mut value, "Enable MIDI sequencer").changed() {
+                    enabled.store(value, std::sync::atomic::Ordering::Relaxed);
+                }
+                return;
+            }
             if *tab == EditorTab::Matrix {
                 refresh_state.hidden();
                 modulation_matrix(ui, state);
@@ -455,6 +471,8 @@ mod tests {
                 let id = match tab {
                     EditorTab::Main => "orbitfm.main.scroll",
                     EditorTab::Matrix => "orbitfm.matrix.scroll",
+                    #[cfg(debug_assertions)]
+                    EditorTab::Debug => "orbitfm.debug.scroll",
                 };
                 scroll_id = Some(ui.make_persistent_id(egui::Id::new(id)));
             },
@@ -673,6 +691,58 @@ mod tests {
                     && !shape.galley.job.text.contains("use of ScrollArea ID"),
             _ => true,
         }));
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn debug_tab_toggles_the_sequencer() {
+        use std::sync::atomic::Ordering;
+
+        let context = egui::Context::default();
+        let state = knob_tests::tests::layout_test_context();
+        let size = egui::vec2(1040.0, 900.0);
+        let mut tab = EditorTab::Main;
+        let (output, _) = render_layout(&context, &state, size, &mut tab, Vec::new());
+        let debug_button = text_position(&output, "Debug") + egui::vec2(4.0, 4.0);
+        let debug_output = click_tab(&context, &state, size, &mut tab, debug_button);
+        assert_eq!(tab, EditorTab::Debug);
+        assert!(
+            !state
+                .params()
+                .debug_sequencer_enabled
+                .load(Ordering::Relaxed)
+        );
+        let checkbox = text_position(&debug_output, "Enable MIDI sequencer") + egui::vec2(4.0, 4.0);
+        click_tab(&context, &state, size, &mut tab, checkbox);
+        assert!(
+            state
+                .params()
+                .debug_sequencer_enabled
+                .load(Ordering::Relaxed)
+        );
+        click_tab(&context, &state, size, &mut tab, checkbox);
+        assert!(
+            !state
+                .params()
+                .debug_sequencer_enabled
+                .load(Ordering::Relaxed)
+        );
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn release_editor_has_no_debug_tab() {
+        let context = egui::Context::default();
+        let state = knob_tests::tests::layout_test_context();
+        let mut tab = EditorTab::Main;
+        let (output, _) = render_layout(
+            &context,
+            &state,
+            egui::vec2(1040.0, 900.0),
+            &mut tab,
+            Vec::new(),
+        );
+        assert!(!has_text(&output, "Debug"));
     }
 
     #[test]
