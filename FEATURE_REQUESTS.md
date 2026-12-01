@@ -64,7 +64,7 @@ In the core of the vst, Operator frequencies are defined in Hz. But for the user
  - `result_pitch=base_pitch+sum(previous_sample(other.modulator_signal) * routing_amount)`
    - `base_pitch=ref_pitch+tune_pitch`
      - `ref_pitch` is the reference pitch of the operator (see Operator references)
-     - `tune_pitch` is the finite semitone tuning pitch applied to the operator; it has no fixed numeric range.
+     - `tune_pitch` is the finite semitone tuning pitch applied to the operator; it has no fixed numeric range. Its effective value is the host tuning plus the signed envelope tune contributions.
    - Each `other.modulator_signal` is the pitch modulation from one operator. Each previous-sample signal is multiplied by its route amount from the modulation matrix before the contributions are summed.
 
 #### Operator references
@@ -92,6 +92,12 @@ to any of the four operators.
   envelope: carrier amounts are in -1..=1 and modulator amounts in
   -64..=64 semitones. Each envelope advances once per voice per sample,
   regardless of the number of assignments.
+- Each envelope also has independent tune amounts in -64..=64 semitones and
+  octave-blend amounts in -1..=1 for every operator. All new amounts default
+  to zero. Add the weighted tune contributions to the host tune before
+  resolving base pitch, so dependent operator references follow them. Add
+  weighted octave contributions to the host octave blend and clamp the final
+  blend to 0..=1. Host parameter values are never overwritten.
 - Envelope outputs are in 0..=1 and weighted contributions add without
   clamping. Zero means unassigned. Invalid updates are rejected atomically.
 - Note-on starts envelope state at zero; note-off releases from its current
@@ -101,7 +107,7 @@ to any of the four operators.
 - Envelope 0 to operator 0 carrier defaults to 1; all other assignments and
   modulator knobs default to 0. No note means silence. Velocity scaling and
   the 5 ms fade-in after stealing are unchanged. Retire a released voice only
-  after every envelope assigned to either destination finishes; if none is
+  after every envelope assigned to any destination finishes; if none is
   assigned, it can retire immediately.
 ### Operator signal
 _Note: in this section, variables prepended with `this.` refer to the current operator, and variables prepended with `other.` refer to other operators that can modulate the current operator, or be modulated by it._
@@ -148,6 +154,8 @@ from it even when the blend selects only one endpoint. Blend changes and
 pitch modulation change neither phase nor routing history.
 
 Each operator has a linear host parameter `octave_up` in 0..=1, default 0.
+The per-voice `octave_up` used below is the host value plus the envelope
+contributions, clamped to 0..=1.
 Calculate
 `raw_signal = (1 - octave_up) * lower + octave_up * upper`. Endpoints select
 their respective sine output and intermediate values are a linear crossfade.
@@ -200,9 +208,11 @@ being clamped into the spiral. Non-finite values must not produce invalid UI
 geometry.
 
 The coordinates follow the example below: X increases right, Y increases up,
-and `octave_up` adds a radial offset of up to one spiral turn without changing
+and the selected voice's effective `octave_up` adds a radial offset of up to one spiral turn without changing
 the angle. At 0.5 the point lies halfway between turns. This display offset
-does not change DSP pitch, oscillator frequency, or sound.
+does not change DSP pitch or oscillator frequency; the same effective blend
+also controls the oscillator's audible crossfade. Retain the last effective
+blend with the last pitch after the voice ends.
 
 Here is some javascript code as an example:
 ```javascript

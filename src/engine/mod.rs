@@ -3,7 +3,9 @@ use truce::prelude::{AudioConfig, EventBody};
 use crate::dsp::{
     envelope::{EnvParamError, EnvelopeState},
     envelope_config::{ENVELOPE_COUNT, EnvelopeConfig},
-    operator_pitch::{OPERATOR_COUNT, OperatorPitchConfig, OperatorPitchState, PitchConfigError},
+    operator_pitch::{
+        OPERATOR_COUNT, OperatorPitchConfig, OperatorPitchState, PitchConfigError, PitchReference,
+    },
     operator_routing::{
         MAX_MODULATOR_AMPLITUDE, MIN_MODULATOR_AMPLITUDE, OperatorRoutingError,
         OperatorRoutingMatrix, modulator_signal,
@@ -32,6 +34,8 @@ struct Note {
 struct Voice {
     oscillators: [SineOscillator; OPERATOR_COUNT],
     operator_pitches: [OperatorPitchState; OPERATOR_COUNT],
+    effective_octave_ups: [f32; OPERATOR_COUNT],
+    pitch_modulated: bool,
     previous_modulator_signals: [f32; OPERATOR_COUNT],
     note: Option<Note>,
     held: bool,
@@ -50,6 +54,9 @@ struct VoiceSettings<'a> {
     octave_ups: [f32; OPERATOR_COUNT],
     routing_matrix: &'a OperatorRoutingMatrix,
     envelope_config: &'a EnvelopeConfig,
+    pitch_config: &'a OperatorPitchConfig,
+    reference_order: [usize; OPERATOR_COUNT],
+    has_tune_assignments: bool,
 }
 
 impl Voice {
@@ -59,12 +66,15 @@ impl Voice {
         velocity: u8,
         sample_rate_hz: f32,
         operator_pitches: [OperatorPitchState; OPERATOR_COUNT],
+        octave_ups: [f32; OPERATOR_COUNT],
     ) {
         for oscillator in &mut self.oscillators {
             oscillator.reset(sample_rate_hz);
         }
         self.previous_modulator_signals = [0.0; OPERATOR_COUNT];
         self.set_operator_pitches(operator_pitches);
+        self.effective_octave_ups = octave_ups;
+        self.pitch_modulated = false;
         self.fade_gain = if self.note.is_some() { 0.0 } else { 1.0 };
         self.note = Some(note);
         self.held = true;
@@ -104,9 +114,7 @@ impl Voice {
     }
 
     fn next_sample(&mut self, settings: &VoiceSettings<'_>) -> f32 {
-        if self.note.is_none() {
-            return 0.0;
-        }
+        let Some(note) = self.note else { return 0.0 };
         self.fade_gain = (self.fade_gain + settings.fade_step).min(1.0);
 
         // Each envelope advances once per sample however many operators use it.
@@ -120,6 +128,23 @@ impl Voice {
             envelope.advance(param, settings.sample_rate_hz);
             *output = envelope.output();
         }
+        // Recompute once after removing the last tune assignment, then reuse static base pitches.
+        if settings.has_tune_assignments || self.pitch_modulated {
+            for index in settings.reference_order {
+                let pitch_setting = settings.pitch_config.operators[index];
+                let reference = match pitch_setting.reference {
+                    PitchReference::MidiNote => f32::from(note.pitch),
+                    PitchReference::Constant60 => 60.0,
+                    PitchReference::Operator(source) => self.operator_pitches[source].base_pitch,
+                };
+                let tune = pitch_setting.tune_pitch
+                    + settings
+                        .envelope_config
+                        .tune_offset(index, envelope_outputs);
+                self.operator_pitches[index].base_pitch = reference + tune;
+            }
+            self.pitch_modulated = settings.has_tune_assignments;
+        }
         let mut carrier_signals = [0.0; OPERATOR_COUNT];
         let previous_modulator_signals = self.previous_modulator_signals;
         let mut current_modulator_signals = [0.0; OPERATOR_COUNT];
@@ -132,7 +157,13 @@ impl Voice {
             let frequency_hz = pitch_to_frequency(result_pitch);
             oscillator.set_frequency(frequency_hz);
             self.operator_pitches[index].frequency_hz = oscillator.frequency_hz();
-            let raw_signal = oscillator.next_sample(settings.octave_ups[index]);
+            let octave_up = settings.envelope_config.octave_blend(
+                index,
+                envelope_outputs,
+                settings.octave_ups[index],
+            );
+            self.effective_octave_ups[index] = octave_up;
+            let raw_signal = oscillator.next_sample(octave_up);
             let (carrier_level, modulator_level) = settings.envelope_config.levels(
                 index,
                 envelope_outputs,
@@ -152,6 +183,8 @@ impl Voice {
 pub struct SynthEngine {
     voices: [Voice; VOICE_CAPACITY],
     pitch_config: OperatorPitchConfig,
+    reference_order: [usize; OPERATOR_COUNT],
+    has_tune_assignments: bool,
     envelope_config: EnvelopeConfig,
     modulator_amplitudes: [f32; OPERATOR_COUNT],
     octave_ups: [f32; OPERATOR_COUNT],
@@ -171,6 +204,8 @@ impl Default for SynthEngine {
         Self {
             voices: [Voice::default(); VOICE_CAPACITY],
             pitch_config: OperatorPitchConfig::default(),
+            reference_order: std::array::from_fn(|index| index),
+            has_tune_assignments: false,
             envelope_config: EnvelopeConfig::default(),
             modulator_amplitudes: [0.0; OPERATOR_COUNT],
             octave_ups: DEFAULT_OCTAVE_UPS,
@@ -189,7 +224,6 @@ impl Default for SynthEngine {
 impl SynthEngine {
     pub(crate) fn publish_pitch_snapshot(&self, snapshot: &PitchSnapshot) {
         let mut frame = PitchSnapshotFrame {
-            octave_ups: self.octave_ups,
             displayed_voice: self.last_started_voice,
             note_generation: self.note_generation,
             ..PitchSnapshotFrame::default()
@@ -203,6 +237,7 @@ impl SynthEngine {
             }
         }
         if let Some(index) = self.last_started_voice {
+            frame.octave_ups = self.voices[index].effective_octave_ups;
             for (operator, pitch) in self.voices[index].operator_pitches.iter().enumerate() {
                 frame.result_pitches[index][operator] = pitch.result_pitch;
             }
@@ -214,6 +249,8 @@ impl SynthEngine {
         self.sample_rate_hz = (config.sample_rate as f32).max(1.0);
         self.voices = [Voice::default(); VOICE_CAPACITY];
         self.pitch_config = OperatorPitchConfig::default();
+        self.reference_order = std::array::from_fn(|index| index);
+        self.has_tune_assignments = false;
         self.envelope_config = EnvelopeConfig::default();
         self.modulator_amplitudes = [0.0; OPERATOR_COUNT];
         self.octave_ups = DEFAULT_OCTAVE_UPS;
@@ -274,7 +311,13 @@ impl SynthEngine {
                     pitch: note,
                 };
                 if let Ok(operator_pitches) = self.pitch_config.resolve(f32::from(note.pitch)) {
-                    self.voices[index].start(note, velocity, self.sample_rate_hz, operator_pitches);
+                    self.voices[index].start(
+                        note,
+                        velocity,
+                        self.sample_rate_hz,
+                        operator_pitches,
+                        self.octave_ups,
+                    );
                     #[cfg(debug_assertions)]
                     {
                         self.voices[index].sequencer = sequencer;
@@ -326,6 +369,9 @@ impl SynthEngine {
             octave_ups: self.octave_ups,
             routing_matrix: &self.routing_matrix,
             envelope_config: &self.envelope_config,
+            pitch_config: &self.pitch_config,
+            reference_order: self.reference_order,
+            has_tune_assignments: self.has_tune_assignments,
         };
         self.voices
             .iter_mut()
@@ -337,6 +383,11 @@ impl SynthEngine {
     /// block boundary; running envelopes continue without retriggering.
     pub fn set_envelope_config(&mut self, config: EnvelopeConfig) -> Result<(), EnvParamError> {
         config.validate()?;
+        self.has_tune_assignments = config
+            .tune_assignments
+            .iter()
+            .flatten()
+            .any(|amount| *amount != 0.0);
         self.envelope_config = config;
         Ok(())
     }
@@ -393,7 +444,7 @@ impl SynthEngine {
             return Ok(());
         }
 
-        pitch_config.validate()?;
+        let reference_order = pitch_config.reference_order()?;
         for midi_pitch in u8::MIN..=u8::MAX {
             pitch_config.resolve(f32::from(midi_pitch))?;
         }
@@ -406,6 +457,7 @@ impl SynthEngine {
         }
 
         self.pitch_config = pitch_config;
+        self.reference_order = reference_order;
         for (voice, operator_pitches) in self.voices.iter_mut().zip(resolved_pitches) {
             if let Some(operator_pitches) = operator_pitches {
                 voice.set_operator_pitches(operator_pitches);
@@ -469,6 +521,7 @@ mod tests {
             params: [param; 2],
             carrier_assignments: [[1.0, 0.0], [0.0; 2], [0.0; 2], [0.0; 2]],
             modulator_assignments: [[0.0; 2]; 4],
+            ..EnvelopeConfig::default()
         }
     }
 
@@ -1351,6 +1404,16 @@ mod tests {
         invalid.modulator_assignments[1][1] = -64.1;
         assert!(engine.set_envelope_config(invalid).is_err());
         assert_eq!(engine.envelope_config, previous);
+
+        invalid = previous;
+        invalid.tune_assignments[1][1] = f32::NAN;
+        assert!(engine.set_envelope_config(invalid).is_err());
+        assert_eq!(engine.envelope_config, previous);
+
+        invalid = previous;
+        invalid.octave_assignments[2][0] = 1.01;
+        assert!(engine.set_envelope_config(invalid).is_err());
+        assert_eq!(engine.envelope_config, previous);
     }
 
     #[test]
@@ -1416,6 +1479,106 @@ mod tests {
             engine.next_sample();
         }
         assert!(engine.voices[0].note.is_none());
+    }
+
+    #[test]
+    fn envelope_tune_propagates_through_reversed_reference_chain_per_voice() {
+        let mut engine = SynthEngine::default();
+        let mut pitch = OperatorPitchConfig::default();
+        pitch.operators[0].reference = PitchReference::Operator(1);
+        pitch.operators[1].reference = PitchReference::Operator(2);
+        pitch.operators[0].tune_pitch = 2.0;
+        pitch.operators[1].tune_pitch = -1.0;
+        engine.set_pitch_config(pitch).unwrap();
+        let mut config = constant_envelope_config(0.01);
+        config.params[0].attack_s = 0.1;
+        config.tune_assignments[2][0] = 12.0;
+        config.tune_assignments[1][0] = -4.0;
+        engine.set_envelope_config(config).unwrap();
+        engine.handle_event(&note_on(0, 0, 60, 127));
+        for _ in 0..100 {
+            engine.next_sample();
+        }
+        engine.handle_event(&note_on(0, 0, 72, 127));
+        engine.next_sample();
+        for (voice, midi) in [(0, 60.0), (1, 72.0)] {
+            let level = engine.voices[voice].envelopes[0].output();
+            let pitches = engine.voices[voice].operator_pitches;
+            assert!((pitches[2].base_pitch - (midi + 12.0 * level)).abs() < 1e-4);
+            assert!((pitches[1].base_pitch - (midi + 8.0 * level - 1.0)).abs() < 1e-4);
+            assert!((pitches[0].result_pitch - (midi + 8.0 * level + 1.0)).abs() < 1e-4);
+        }
+        assert!(engine.voices[0].envelopes[0].output() > engine.voices[1].envelopes[0].output());
+        config.tune_assignments = [[0.0; 2]; 4];
+        let phase = engine.voices[0].oscillators[0].phase();
+        let history = engine.voices[0].previous_modulator_signals;
+        engine.set_envelope_config(config).unwrap();
+        assert_eq!(phase, engine.voices[0].oscillators[0].phase());
+        assert_eq!(history, engine.voices[0].previous_modulator_signals);
+        engine.next_sample();
+        assert_eq!(engine.voices[0].operator_pitches[0].base_pitch, 61.0);
+    }
+
+    #[test]
+    fn tune_and_octave_assignments_keep_release_and_snapshot_voice_specific() {
+        for tune_only in [true, false] {
+            let mut engine = SynthEngine::default();
+            engine.set_octave_ups([0.25, 0.0, 0.0, 0.0]).unwrap();
+            let mut config = constant_envelope_config(0.01);
+            config.carrier_assignments = [[0.0; 2]; 4];
+            config.params[0].attack_s = 0.01;
+            if tune_only {
+                config.tune_assignments[0][0] = 12.0;
+            } else {
+                config.octave_assignments[0][0] = 1.0;
+            }
+            engine.set_envelope_config(config).unwrap();
+            engine.handle_event(&note_on(0, 0, 60, 127));
+            for _ in 0..200 {
+                engine.next_sample();
+            }
+            engine.handle_event(&note_on(0, 0, 72, 127));
+            engine.next_sample();
+            let snapshot = PitchSnapshot::default();
+            engine.publish_pitch_snapshot(&snapshot);
+            let frame = snapshot.read_latest().unwrap();
+            assert_eq!(frame.displayed_voice, Some(1));
+            assert_eq!(
+                frame.octave_ups[0],
+                engine.voices[1].effective_octave_ups[0]
+            );
+            if !tune_only {
+                assert!(engine.voices[0].effective_octave_ups[0] > frame.octave_ups[0]);
+            }
+            engine.handle_event(&note_off(0, 0, 72));
+            assert!(engine.voices[1].note.is_some());
+            for _ in 0..600 {
+                engine.next_sample();
+            }
+            assert!(engine.voices[1].note.is_none());
+            engine.publish_pitch_snapshot(&snapshot);
+            let ended = snapshot.read_latest().unwrap();
+            assert_eq!(ended.octave_ups, engine.voices[1].effective_octave_ups);
+            assert_eq!(
+                ended.result_pitches[1][0],
+                engine.voices[1].operator_pitches[0].result_pitch
+            );
+            engine.set_octave_ups([0.75, 0.0, 0.0, 0.0]).unwrap();
+            engine.publish_pitch_snapshot(&snapshot);
+            assert_eq!(snapshot.read_latest().unwrap().octave_ups, ended.octave_ups);
+        }
+    }
+
+    #[test]
+    fn octave_envelope_changes_the_oscillator_crossfade() {
+        let mut engine = SynthEngine::default();
+        let mut config = constant_envelope_config(0.01);
+        config.octave_assignments[0][0] = 1.0;
+        engine.set_envelope_config(config).unwrap();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+        assert_eq!(engine.next_sample(), 0.0);
+        let expected = (std::f32::consts::TAU * 880.0 / engine.sample_rate_hz).sin();
+        assert!((engine.next_sample() - expected).abs() < 1e-5);
     }
 
     #[test]

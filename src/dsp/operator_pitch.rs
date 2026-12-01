@@ -55,6 +55,30 @@ pub struct OperatorPitchState {
 }
 
 impl OperatorPitchConfig {
+    /// Returns a dependency-first order for a validated pitch-reference graph.
+    pub fn reference_order(&self) -> Result<[usize; OPERATOR_COUNT], PitchConfigError> {
+        self.validate()?;
+        let mut order = [0; OPERATOR_COUNT];
+        let mut resolved = [false; OPERATOR_COUNT];
+        let mut count = 0;
+        while count < OPERATOR_COUNT {
+            for operator in 0..OPERATOR_COUNT {
+                if resolved[operator] {
+                    continue;
+                }
+                if let PitchReference::Operator(source) = self.operators[operator].reference
+                    && !resolved[source]
+                {
+                    continue;
+                }
+                order[count] = operator;
+                count += 1;
+                resolved[operator] = true;
+            }
+        }
+        Ok(order)
+    }
+
     pub fn validate(&self) -> Result<(), PitchConfigError> {
         let mut visit_state = [0; OPERATOR_COUNT];
         for operator in 0..OPERATOR_COUNT {

@@ -40,6 +40,7 @@ fn engine(voices: u8, routed: bool) -> SynthEngine {
             params: [envelope; 2],
             carrier_assignments: [[0.3, 0.0], [0.3, 0.0], [0.3, 0.0], [0.0, 0.0]],
             modulator_assignments: [[6.0, 6.0], [6.0, 6.0], [6.0, 6.0], [0.0; 2]],
+            ..EnvelopeConfig::default()
         })
         .unwrap();
     let mut routing = OperatorRoutingMatrix::default();

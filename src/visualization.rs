@@ -12,6 +12,7 @@ const SNAPSHOT_READ_RETRIES: usize = 8;
 pub struct PitchSnapshotFrame {
     pub active_voices: [bool; VOICE_CAPACITY],
     pub result_pitches: [[f32; OPERATOR_COUNT]; VOICE_CAPACITY],
+    /// Effective blends of the displayed voice, retained after it ends.
     pub octave_ups: [f32; OPERATOR_COUNT],
     pub displayed_voice: Option<usize>,
     pub note_generation: u64,

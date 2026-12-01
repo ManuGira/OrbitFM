@@ -23,13 +23,16 @@ tails until finished or stolen. Voice signals are summed before master volume, s
 chords can exceed the single-voice output range.
 
 Each voice has two independent ADSR states with shared host settings. Each
-envelope can independently feed each operator's carrier (-1..=1) and
-modulator (-64..=64 semitones). Carrier level is the unclamped weighted
+envelope can independently feed each operator's carrier (-1..=1),
+modulator and tune (-64..=64 semitones), and octave blend (-1..=1).
+Tune contributions are summed into the base-pitch reference chain; octave
+contributions are summed with the knob then clamped to 0..=1.
+Carrier level is the unclamped weighted
 envelope sum; modulator level is the unclamped sum of its knob and weighted
 envelopes. Each level multiplies the raw oscillator independently. Envelope 0
 to operator 0 carrier defaults to 1; other assignments and modulator knobs
 default to 0. No note means silence. Changes apply at block boundaries without
-retriggering; a released voice retires after all envelopes assigned to either
+retriggering; a released voice retires after all envelopes assigned to any
 destination finish, or immediately if none are assigned.
 
 Pre-release policy: saved states and host automation from older builds need
@@ -106,6 +109,8 @@ flowchart TB
     envelopes["Envelope source outputs"]
     carrierAssignments["Carrier assignment amounts"]
     modAssignments["Modulator assignment amounts"]
+    tuneAssignments["Tune assignment amounts"]
+    octaveAssignments["Octave assignment amounts"]
     octaveUp["Octave blend control"]
     modAmplitude["Modulator control"]
 
@@ -126,6 +131,10 @@ flowchart TB
     carrierSum(("Σₑ"))
     modWeight(("×"))
     modSum(("Σₑ + knob"))
+    tuneWeight(("×"))
+    tuneSum(("Σₑ + knob"))
+    octaveWeight(("×"))
+    octaveSum["sum with knob; clamp to 0..1"]
     modulator(("×"))
     carrier(("×"))
 
@@ -155,12 +164,20 @@ flowchart TB
     blend -->|"raw_signal_j"| modulator
 
     reference -->|"ref_pitch_j"| basePitch
-    tuning -->|"tune_pitch_j"| basePitch
+    envelopes --> tuneWeight
+    tuneAssignments --> tuneWeight
+    tuneWeight --> tuneSum
+    tuning --> tuneSum
+    tuneSum -->|"effective_tune_pitch_j"| basePitch
     previousModulators -->|"previous_modulator_signal_i"| route
     routing -->|"routing_amount_i_j"| route
     sampleRateSplit --> limit
     sampleRateSplit --> oscillator
-    octaveUp -->|"octave_up_j"| blend
+    envelopes --> octaveWeight
+    octaveAssignments --> octaveWeight
+    octaveWeight --> octaveSum
+    octaveUp --> octaveSum
+    octaveSum -->|"effective_octave_up_j"| blend
     carrier -->|"carrier_signal_j"| carrierOutput["carrier_signal_j"]
     modulator -->|"modulator_signal_j"| modulatorOutput["modulator_signal_j"]
 ```
@@ -513,18 +530,32 @@ reference for review.
 - Map in-range pitches with
   `angle = pi/2 - result_pitch * 2*pi/12` and
   `radius = result_pitch - (-64) + 12 * octave_up`; X increases right and Y up.
-  `octave_up` is a visualization-only radial offset of up to one turn.
+  The selected voice's effective `octave_up` is a radial offset of up to one
+  turn, and is also used for the audio crossfade. The display offset itself
+  does not alter the DSP pitch.
 - Keep the displayed pitch range fixed at -64..=190 semitones. Preserve actual
   DSP pitches outside that range and show clear off-scale indicators; finite
   extreme values must never create invalid geometry.
 - The dataflow diagram reflects the actual routing delay, independent envelope
   destinations, oscillator blend, carrier summing, and final output path.
 
-The current diagram was checked against the engine, oscillator, operator
-signal, and plugin processing code. It already matches the one-sample routing
-delay (including self-feedback), shared-phase lower/upper oscillator blend,
-unclamped envelope contributions, independent carrier and modulator paths,
-carrier sum, velocity and voice-stealing fade, voice sum, and master gain.
+The diagram reflects one-sample routing, tune and octave envelope assignments,
+the shared-phase oscillator blend, independent carrier and modulator paths,
+and voice and master mixing.
+
+### 7. Envelope tune and octave assignments
+
+**Status: Complete.**
+
+- Both envelopes have signed, zero-default tune and octave assignments for
+  each operator, exposed through the host and the scrollable matrix.
+- Per-voice tune contributions propagate through acyclic base-pitch
+  references. Octave contributions are summed and clamped to 0..=1 before
+  oscillator blending; the spiral displays the selected voice's effective
+  blend, retaining it after the voice ends.
+- Changes preserve envelope, oscillator and routing history, apply at block
+  boundaries, and do not overwrite host knob values. Release waits for every
+  envelope assigned to any destination.
 
 ## Iteration and completion rules
 
