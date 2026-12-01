@@ -61,20 +61,28 @@ const MATRIX_VALUES: [f64; 201] = {
     }
     values
 };
-const MODULATION_ROWS: [(&str, [Option<P>; 12]); 6] = [
+const MODULATION_ROWS: [(&str, [Option<P>; 20]); 6] = [
     (
         "Op 0",
         [
             Some(P::Route0To0),
             None,
             None,
+            None,
+            None,
             Some(P::Route0To1),
+            None,
+            None,
             None,
             None,
             Some(P::Route0To2),
             None,
             None,
+            None,
+            None,
             Some(P::Route0To3),
+            None,
+            None,
             None,
             None,
         ],
@@ -85,13 +93,21 @@ const MODULATION_ROWS: [(&str, [Option<P>; 12]); 6] = [
             Some(P::Route1To0),
             None,
             None,
+            None,
+            None,
             Some(P::Route1To1),
+            None,
+            None,
             None,
             None,
             Some(P::Route1To2),
             None,
             None,
+            None,
+            None,
             Some(P::Route1To3),
+            None,
+            None,
             None,
             None,
         ],
@@ -102,13 +118,21 @@ const MODULATION_ROWS: [(&str, [Option<P>; 12]); 6] = [
             Some(P::Route2To0),
             None,
             None,
+            None,
+            None,
             Some(P::Route2To1),
+            None,
+            None,
             None,
             None,
             Some(P::Route2To2),
             None,
             None,
+            None,
+            None,
             Some(P::Route2To3),
+            None,
+            None,
             None,
             None,
         ],
@@ -119,13 +143,21 @@ const MODULATION_ROWS: [(&str, [Option<P>; 12]); 6] = [
             Some(P::Route3To0),
             None,
             None,
+            None,
+            None,
             Some(P::Route3To1),
+            None,
+            None,
             None,
             None,
             Some(P::Route3To2),
             None,
             None,
+            None,
+            None,
             Some(P::Route3To3),
+            None,
+            None,
             None,
             None,
         ],
@@ -136,15 +168,23 @@ const MODULATION_ROWS: [(&str, [Option<P>; 12]); 6] = [
             None,
             Some(P::Env0Op0Carrier),
             Some(P::Env0Op0Modulator),
+            Some(P::Env0Op0Tune),
+            Some(P::Env0Op0Octave),
             None,
             Some(P::Env0Op1Carrier),
             Some(P::Env0Op1Modulator),
+            Some(P::Env0Op1Tune),
+            Some(P::Env0Op1Octave),
             None,
             Some(P::Env0Op2Carrier),
             Some(P::Env0Op2Modulator),
+            Some(P::Env0Op2Tune),
+            Some(P::Env0Op2Octave),
             None,
             Some(P::Env0Op3Carrier),
             Some(P::Env0Op3Modulator),
+            Some(P::Env0Op3Tune),
+            Some(P::Env0Op3Octave),
         ],
     ),
     (
@@ -153,15 +193,23 @@ const MODULATION_ROWS: [(&str, [Option<P>; 12]); 6] = [
             None,
             Some(P::Env1Op0Carrier),
             Some(P::Env1Op0Modulator),
+            Some(P::Env1Op0Tune),
+            Some(P::Env1Op0Octave),
             None,
             Some(P::Env1Op1Carrier),
             Some(P::Env1Op1Modulator),
+            Some(P::Env1Op1Tune),
+            Some(P::Env1Op1Octave),
             None,
             Some(P::Env1Op2Carrier),
             Some(P::Env1Op2Modulator),
+            Some(P::Env1Op2Tune),
+            Some(P::Env1Op2Octave),
             None,
             Some(P::Env1Op3Carrier),
             Some(P::Env1Op3Modulator),
+            Some(P::Env1Op3Tune),
+            Some(P::Env1Op3Octave),
         ],
     ),
 ];
@@ -244,13 +292,15 @@ fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
                         ui.label(format!("Op {operator}\nFreq"));
                         ui.label(format!("Op {operator}\nCarrier"));
                         ui.label(format!("Op {operator}\nMod (st)"));
+                        ui.label(format!("Op {operator}\nTune (st)"));
+                        ui.label(format!("Op {operator}\nOctave"));
                     }
                     ui.end_row();
                     for (row, (label, ids)) in MODULATION_ROWS.into_iter().enumerate() {
                         ui.label(label);
                         for (column, id) in ids.into_iter().enumerate() {
                             if let Some(id) = id {
-                                if row >= 4 && column % 3 == 2 {
+                                if row >= 4 && matches!(column % 5, 2 | 3) {
                                     widgets::knob(ui, state, id, &PITCH_VALUES, &pitch_style);
                                 } else {
                                     widgets::knob(ui, state, id, &MATRIX_VALUES, &style);
@@ -512,7 +562,7 @@ mod tests {
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
-                    egui::vec2(800.0, 800.0),
+                    egui::vec2(1800.0, 800.0),
                 )),
                 events,
                 ..Default::default()
@@ -891,7 +941,7 @@ mod tests {
         matrix_scroll.store(&context, matrix_scroll_id);
         render_layout(&context, &state, size, &mut tab, Vec::new());
         let (matrix_output, _) = render_layout(&context, &state, size, &mut tab, Vec::new());
-        let far_column = text_position(&matrix_output, "Op 3\nCarrier");
+        let far_column = text_position(&matrix_output, "Op 3\nOctave");
         assert!((0.0..size.x).contains(&far_column.x));
         assert!((0.0..size.y).contains(&far_column.y));
     }
@@ -932,23 +982,56 @@ mod tests {
                 P::Env1Op3Modulator,
             ],
         ];
+        let tunes = [
+            [
+                P::Env0Op0Tune,
+                P::Env0Op1Tune,
+                P::Env0Op2Tune,
+                P::Env0Op3Tune,
+            ],
+            [
+                P::Env1Op0Tune,
+                P::Env1Op1Tune,
+                P::Env1Op2Tune,
+                P::Env1Op3Tune,
+            ],
+        ];
+        let octaves = [
+            [
+                P::Env0Op0Octave,
+                P::Env0Op1Octave,
+                P::Env0Op2Octave,
+                P::Env0Op3Octave,
+            ],
+            [
+                P::Env1Op0Octave,
+                P::Env1Op1Octave,
+                P::Env1Op2Octave,
+                P::Env1Op3Octave,
+            ],
+        ];
         for (row, (_, cells)) in MODULATION_ROWS.iter().enumerate() {
             for operator in 0..4 {
                 if row < 4 {
-                    assert_eq!(cells[3 * operator], Some(routing[row][operator]));
-                    assert_eq!(cells[3 * operator + 1], None);
-                    assert_eq!(cells[3 * operator + 2], None);
+                    assert_eq!(cells[5 * operator], Some(routing[row][operator]));
+                    assert!(
+                        cells[5 * operator + 1..5 * operator + 5]
+                            .iter()
+                            .all(Option::is_none)
+                    );
                 } else {
-                    assert_eq!(cells[3 * operator], None);
-                    assert_eq!(cells[3 * operator + 1], Some(carriers[row - 4][operator]));
-                    assert_eq!(cells[3 * operator + 2], Some(modulators[row - 4][operator]));
+                    assert_eq!(cells[5 * operator], None);
+                    assert_eq!(cells[5 * operator + 1], Some(carriers[row - 4][operator]));
+                    assert_eq!(cells[5 * operator + 2], Some(modulators[row - 4][operator]));
+                    assert_eq!(cells[5 * operator + 3], Some(tunes[row - 4][operator]));
+                    assert_eq!(cells[5 * operator + 4], Some(octaves[row - 4][operator]));
                 }
             }
         }
     }
 
     #[test]
-    fn matrix_renders_32_knobs_and_edits_only_supported_cells() {
+    fn matrix_renders_48_knobs_and_edits_only_supported_cells() {
         let context = egui::Context::default();
         let state = knob_tests::tests::layout_test_context();
         render_matrix(&context, &state, Vec::new());
@@ -961,13 +1044,13 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(points.len(), 32);
+        assert_eq!(points.len(), 48);
 
         for operator in 0..4 {
-            assert!(points[operator].x < points[16 + operator * 2].x);
-            assert!(points[16 + operator * 2].y > points[operator].y);
+            assert!(points[operator].x < points[16 + operator * 4].x);
+            assert!(points[16 + operator * 4].y > points[operator].y);
             if operator < 3 {
-                assert!(points[16 + operator * 2 + 1].x < points[operator + 1].x);
+                assert!(points[16 + operator * 4 + 3].x < points[operator + 1].x);
             }
         }
 
@@ -985,11 +1068,20 @@ mod tests {
         );
 
         drag_matrix_cell(&context, &state, points[6]);
-        drag_matrix_cell(&context, &state, points[18]);
-        drag_matrix_cell(&context, &state, points[19]);
+        drag_matrix_cell(&context, &state, points[20]);
+        drag_matrix_cell(&context, &state, points[21]);
+        drag_matrix_cell(&context, &state, points[22]);
+        drag_matrix_cell(&context, &state, points[23]);
         for (index, id) in ids.iter().copied().enumerate() {
             let current = state.get_param(id);
-            if id == P::Route1To2 || id == P::Env0Op1Carrier || id == P::Env0Op1Modulator {
+            if matches!(
+                id,
+                P::Route1To2
+                    | P::Env0Op1Carrier
+                    | P::Env0Op1Modulator
+                    | P::Env0Op1Tune
+                    | P::Env0Op1Octave
+            ) {
                 assert_ne!(current, before[index], "{id:?}");
             } else {
                 assert_eq!(current, before[index]);

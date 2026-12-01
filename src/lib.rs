@@ -501,6 +501,69 @@ mod tests {
     }
 
     #[test]
+    fn tune_and_octave_assignment_automation_changes_active_voice_without_overwriting_knobs() {
+        let params = routed_params();
+        params.tune_pitch_0.set_value(2.0);
+        params.octave_up_0.set_value(0.25);
+        let mut runner = BlockRunner::<OrbitFm>::new(&params).sample_rate(48_000.0);
+        let mut events = EventList::with_capacity(1);
+        events.push(Event::new(
+            0,
+            EventBody::NoteOn {
+                group: 0,
+                channel: 0,
+                note: 69,
+                velocity: 127,
+            },
+        ));
+        runner.run(&params, &[&[0.0; 128]], &events);
+        let before = params.pitch_snapshot.read_latest().unwrap();
+        assert_eq!(before.result_pitches[0][0], 71.0);
+        assert_eq!(before.octave_ups[0], 0.25);
+
+        params.env0_op0_tune.set_value(12.0);
+        params.env0_op0_octave.set_value(1.0);
+        let output = runner.run(&params, &[&[0.0; 8]], &EventList::with_capacity(0));
+        assert!(output.audio[0].iter().all(|sample| sample.is_finite()));
+        let after = params.pitch_snapshot.read_latest().unwrap();
+        assert_eq!(after.result_pitches[0][0], 83.0);
+        assert_eq!(after.octave_ups[0], 1.0);
+        assert_eq!(params.tune_pitch_0.read(), 2.0);
+        assert_eq!(params.octave_up_0.read(), 0.25);
+    }
+
+    #[test]
+    fn tune_and_octave_assignments_have_zero_defaults_and_signed_ranges() {
+        let params = OrbitFmParams::default();
+        let tunes = [
+            &params.env0_op0_tune,
+            &params.env0_op1_tune,
+            &params.env0_op2_tune,
+            &params.env0_op3_tune,
+            &params.env1_op0_tune,
+            &params.env1_op1_tune,
+            &params.env1_op2_tune,
+            &params.env1_op3_tune,
+        ];
+        let octaves = [
+            &params.env0_op0_octave,
+            &params.env0_op1_octave,
+            &params.env0_op2_octave,
+            &params.env0_op3_octave,
+            &params.env1_op0_octave,
+            &params.env1_op1_octave,
+            &params.env1_op2_octave,
+            &params.env1_op3_octave,
+        ];
+        assert!(tunes.iter().all(|param| param.read() == 0.0
+            && param.info.range.min() == -64.0
+            && param.info.range.max() == 64.0));
+        assert!(octaves.iter().all(|param| param.read() == 0.0
+            && param.info.range.min() == -1.0
+            && param.info.range.max() == 1.0));
+    }
+
+    #[test]
     fn pitch_reference_tuning_and_carrier_host_changes_apply_at_block_boundaries() {
         let baseline_params = routed_params();
         let changed_params = routed_params();
@@ -925,6 +988,8 @@ mod tests {
                 .set_param(P::Env0Op1Carrier, 1.0)
                 .set_param(P::Env0Op0Modulator, 1.0)
                 .set_param(P::Env1Op1Modulator, 0.0)
+                .set_param(P::Env0Op0Tune, 1.0)
+                .set_param(P::Env1Op1Octave, 0.0)
                 .set_param(P::ModulatorAmplitude0, normalize(12.0, -64.0, 64.0))
                 .set_param(P::ModulatorAmplitude1, normalize(-12.0, -64.0, 64.0))
                 .set_param(P::Route0To0, normalize(0.5, -1.0, 1.0))
@@ -1110,6 +1175,10 @@ mod tests {
         source.params().env0_op2_modulator.set_value(64.0);
         source.params().env0_op0_carrier.set_value(-1.0);
         source.params().env1_op1_carrier.set_value(1.0);
+        source.params().env0_op1_tune.set_value(-27.5);
+        source.params().env1_op3_tune.set_value(64.0);
+        source.params().env0_op2_octave.set_value(-0.75);
+        source.params().env1_op0_octave.set_value(1.0);
         let state = truce::core::state::snapshot_plugin(&source);
 
         let mut restored = Plugin::create();
@@ -1136,5 +1205,9 @@ mod tests {
         assert_eq!(restored.params().env0_op2_modulator.read(), 64.0);
         assert_eq!(restored.params().env0_op0_carrier.read(), -1.0);
         assert_eq!(restored.params().env1_op1_carrier.read(), 1.0);
+        assert_eq!(restored.params().env0_op1_tune.read(), -27.5);
+        assert_eq!(restored.params().env1_op3_tune.read(), 64.0);
+        assert_eq!(restored.params().env0_op2_octave.read(), -0.75);
+        assert_eq!(restored.params().env1_op0_octave.read(), 1.0);
     }
 }

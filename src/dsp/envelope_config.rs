@@ -10,6 +10,8 @@ pub struct EnvelopeConfig {
     pub params: [EnvParam; ENVELOPE_COUNT],
     pub carrier_assignments: [[f32; ENVELOPE_COUNT]; OPERATOR_COUNT],
     pub modulator_assignments: [[f32; ENVELOPE_COUNT]; OPERATOR_COUNT],
+    pub tune_assignments: [[f32; ENVELOPE_COUNT]; OPERATOR_COUNT],
+    pub octave_assignments: [[f32; ENVELOPE_COUNT]; OPERATOR_COUNT],
 }
 
 impl Default for EnvelopeConfig {
@@ -20,6 +22,8 @@ impl Default for EnvelopeConfig {
             params: [EnvParam::default(); ENVELOPE_COUNT],
             carrier_assignments,
             modulator_assignments: [[0.0; ENVELOPE_COUNT]; OPERATOR_COUNT],
+            tune_assignments: [[0.0; ENVELOPE_COUNT]; OPERATOR_COUNT],
+            octave_assignments: [[0.0; ENVELOPE_COUNT]; OPERATOR_COUNT],
         }
     }
 }
@@ -35,6 +39,8 @@ impl EnvelopeConfig {
                 MAX_MODULATOR_AMPLITUDE,
                 "modulator assignment",
             ),
+            (&self.tune_assignments, -64.0, 64.0, "tune assignment"),
+            (&self.octave_assignments, -1.0, 1.0, "octave assignment"),
         ] {
             for amount in assignments.iter().flatten() {
                 if !amount.is_finite() {
@@ -52,7 +58,25 @@ impl EnvelopeConfig {
         self.carrier_assignments
             .iter()
             .chain(&self.modulator_assignments)
+            .chain(&self.tune_assignments)
+            .chain(&self.octave_assignments)
             .any(|assigned| assigned[envelope] != 0.0)
+    }
+
+    fn weighted_sum(amounts: &[f32; ENVELOPE_COUNT], outputs: [f32; ENVELOPE_COUNT]) -> f32 {
+        amounts
+            .iter()
+            .zip(outputs)
+            .map(|(amount, output)| amount * output)
+            .sum()
+    }
+
+    pub fn tune_offset(&self, operator: usize, outputs: [f32; ENVELOPE_COUNT]) -> f32 {
+        Self::weighted_sum(&self.tune_assignments[operator], outputs)
+    }
+
+    pub fn octave_blend(&self, operator: usize, outputs: [f32; ENVELOPE_COUNT], base: f32) -> f32 {
+        (base + Self::weighted_sum(&self.octave_assignments[operator], outputs)).clamp(0.0, 1.0)
     }
 
     pub fn levels(
@@ -61,16 +85,9 @@ impl EnvelopeConfig {
         outputs: [f32; ENVELOPE_COUNT],
         modulator_base: f32,
     ) -> (f32, f32) {
-        let sum = |amounts: &[f32; ENVELOPE_COUNT]| {
-            amounts
-                .iter()
-                .zip(outputs)
-                .map(|(amount, output)| amount * output)
-                .sum::<f32>()
-        };
         (
-            sum(&self.carrier_assignments[operator]),
-            modulator_base + sum(&self.modulator_assignments[operator]),
+            Self::weighted_sum(&self.carrier_assignments[operator], outputs),
+            modulator_base + Self::weighted_sum(&self.modulator_assignments[operator], outputs),
         )
     }
 }
@@ -115,5 +132,27 @@ mod tests {
                 param: "modulator assignment"
             })
         );
+        for invalid in [f32::NAN, f32::INFINITY, -64.01, 64.01] {
+            let mut config = EnvelopeConfig::default();
+            config.tune_assignments[1][1] = invalid;
+            assert!(config.validate().is_err());
+        }
+        for invalid in [f32::NAN, f32::INFINITY, -1.01, 1.01] {
+            let mut config = EnvelopeConfig::default();
+            config.octave_assignments[1][1] = invalid;
+            assert!(config.validate().is_err());
+        }
+    }
+
+    #[test]
+    fn tune_sums_are_signed_and_octave_sums_are_clamped() {
+        let mut config = EnvelopeConfig::default();
+        config.tune_assignments[2] = [64.0, -32.0];
+        config.octave_assignments[2] = [1.0, -1.0];
+        assert_eq!(config.tune_offset(2, [0.5, 0.25]), 24.0);
+        assert_eq!(config.octave_blend(2, [0.5, 0.25], 0.5), 0.75);
+        assert_eq!(config.octave_blend(2, [1.0, 0.0], 0.5), 1.0);
+        assert_eq!(config.octave_blend(2, [0.0, 1.0], 0.5), 0.0);
+        assert!(config.uses_envelope(1));
     }
 }

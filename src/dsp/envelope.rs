@@ -1,4 +1,4 @@
-/// ADSR envelope source for amplitude modulation.
+/// ADSR envelope source for operator modulation.
 ///
 /// Two shared envelope parameter sets can be assigned to operators.
 /// Each voice maintains independent playback state for both envelopes.

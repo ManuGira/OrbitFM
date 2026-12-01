@@ -82,6 +82,18 @@ fn envelope_config(params: &OrbitFmParams) -> EnvelopeConfig {
                 params.env1_op3_modulator.read(),
             ],
         ],
+        tune_assignments: [
+            [params.env0_op0_tune.read(), params.env1_op0_tune.read()],
+            [params.env0_op1_tune.read(), params.env1_op1_tune.read()],
+            [params.env0_op2_tune.read(), params.env1_op2_tune.read()],
+            [params.env0_op3_tune.read(), params.env1_op3_tune.read()],
+        ],
+        octave_assignments: [
+            [params.env0_op0_octave.read(), params.env1_op0_octave.read()],
+            [params.env0_op1_octave.read(), params.env1_op1_octave.read()],
+            [params.env0_op2_octave.read(), params.env1_op2_octave.read()],
+            [params.env0_op3_octave.read(), params.env1_op3_octave.read()],
+        ],
     }
 }
 
