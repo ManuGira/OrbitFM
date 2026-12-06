@@ -132,6 +132,64 @@ impl PitchSnapshot {
     }
 }
 
+/// Operator raw outputs followed by the master output.
+pub const SCOPE_CHANNELS: usize = OPERATOR_COUNT + 1;
+pub const SCOPE_MASTER_CHANNEL: usize = OPERATOR_COUNT;
+pub const SCOPE_CAPACITY: usize = 4096;
+
+/// A bounded ring of recent samples per scope channel.
+///
+/// The audio thread is the sole writer; the editor copies recent samples and
+/// tolerates a torn window, which only affects what is drawn.
+#[derive(Debug)]
+pub struct ScopeBuffer {
+    written: AtomicU64,
+    samples: [[AtomicU32; SCOPE_CAPACITY]; SCOPE_CHANNELS],
+}
+
+impl Default for ScopeBuffer {
+    fn default() -> Self {
+        Self {
+            written: AtomicU64::new(0),
+            samples: std::array::from_fn(|_| {
+                std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits()))
+            }),
+        }
+    }
+}
+
+impl ScopeBuffer {
+    pub(crate) fn push(&self, frame: [f32; SCOPE_CHANNELS]) {
+        let written = self.written.load(Ordering::Relaxed);
+        let slot = written as usize % SCOPE_CAPACITY;
+        for (channel, value) in self.samples.iter().zip(frame) {
+            channel[slot].store(value.to_bits(), Ordering::Relaxed);
+        }
+        self.written
+            .store(written.wrapping_add(1), Ordering::Release);
+    }
+
+    pub(crate) fn clear(&self) {
+        for channel in &self.samples {
+            for slot in channel {
+                slot.store(0.0_f32.to_bits(), Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// Copies the most recent samples of `channel`, oldest first, into
+    /// `out`. Samples not yet written read as silence.
+    pub fn read_recent(&self, channel: usize, out: &mut [f32]) {
+        let written = self.written.load(Ordering::Acquire);
+        let len = out.len().min(SCOPE_CAPACITY);
+        let start = written.wrapping_sub(len as u64);
+        for (offset, value) in out[..len].iter_mut().enumerate() {
+            let slot = start.wrapping_add(offset as u64) as usize % SCOPE_CAPACITY;
+            *value = f32::from_bits(self.samples[channel][slot].load(Ordering::Relaxed));
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PitchDisplayRange {
     Below,
@@ -186,8 +244,31 @@ pub fn pitch_to_spiral(pitch: f32, octave_up: f32) -> Option<SpiralPoint> {
 mod tests {
     use super::{
         DISPLAY_PITCH_MAX, DISPLAY_PITCH_MIN, OPERATOR_COUNT, PitchDisplayRange, PitchSnapshot,
-        PitchSnapshotFrame, SpiralPoint, VOICE_CAPACITY, classify_pitch, pitch_to_spiral,
+        PitchSnapshotFrame, ScopeBuffer, SpiralPoint, VOICE_CAPACITY, classify_pitch,
+        pitch_to_spiral,
     };
+
+    #[test]
+    fn scope_returns_recent_samples_oldest_first_per_channel() {
+        let scope = ScopeBuffer::default();
+        for index in 0..5_000 {
+            scope.push([index as f32, -(index as f32), 0.0, 0.0, 1.0]);
+        }
+        let mut out = [0.0; 3];
+        scope.read_recent(1, &mut out);
+        assert_eq!(out, [-4997.0, -4998.0, -4999.0]);
+        scope.read_recent(4, &mut out);
+        assert_eq!(out, [1.0; 3]);
+    }
+
+    #[test]
+    fn scope_reads_silence_before_enough_samples_are_written() {
+        let scope = ScopeBuffer::default();
+        scope.push([0.5; super::SCOPE_CHANNELS]);
+        let mut out = [9.0; 3];
+        scope.read_recent(0, &mut out);
+        assert_eq!(out, [0.0, 0.0, 0.5]);
+    }
 
     fn radius(point: SpiralPoint) -> f32 {
         point.x.hypot(point.y)

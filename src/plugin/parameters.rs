@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use truce::prelude::{EnumParam, FloatParam, ParamEnum, Params};
 
-use crate::visualization::PitchSnapshot;
+use crate::visualization::{PitchSnapshot, ScopeBuffer};
 
 #[cfg(debug_assertions)]
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -142,6 +142,9 @@ fn operator_assignment_bit(source: usize, operator: usize, destination: usize) -
 pub struct OrbitFmParams {
     #[skip]
     pub pitch_snapshot: Arc<PitchSnapshot>,
+
+    #[skip]
+    pub scope: Arc<ScopeBuffer>,
 
     #[cfg(debug_assertions)]
     #[skip]

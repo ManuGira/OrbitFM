@@ -563,6 +563,19 @@ and voice and master mixing.
   boundaries, and do not overwrite host knob values. Release waits for every
   envelope assigned to any destination.
 
+### 8. Oscilloscope view
+
+**Status: Complete.**
+
+- A small Main-tab panel plots a 1024-sample window of a source chosen from a
+  dropdown: the raw oscillator output (before envelope and carrier/modulator
+  levels) of any operator in the most recently started voice, or the master
+  output after master volume. Operator sources are silent once that voice ends.
+- The audio thread writes into a preallocated lock-free ring buffer; the editor
+  only reads copies. The window starts at the latest rising zero crossing, or
+  at the newest samples if there is none. The selected source is editor-only
+  state, not a plugin parameter.
+
 ## Iteration and completion rules
 
 - Implement one coherent increment at a time; split it further into small,

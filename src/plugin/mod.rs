@@ -201,6 +201,7 @@ impl PluginLogic for OrbitFm {
     fn reset(state: &mut Self::DspState, params: &Self::Params, config: &AudioConfig) {
         state.reset(config);
         params.pitch_snapshot.clear();
+        params.scope.clear();
     }
 
     fn process(
@@ -237,6 +238,8 @@ impl PluginLogic for OrbitFm {
             state.advance_debug_sequencer(sequencer_enabled);
 
             let sample = state.next_sample() * params.master_volume.read();
+            let [op0, op1, op2, op3] = state.scope_raw_signals();
+            params.scope.push([op0, op1, op2, op3, sample]);
             for channel in 0..buffer.num_output_channels() {
                 buffer.output(channel)[sample_index] = sample;
             }
