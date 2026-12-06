@@ -1,4 +1,4 @@
-use super::{Ctx, MainKnobRange, main_knob};
+use super::{Ctx, MainKnobRange, assignment, main_knob};
 use crate::plugin::{OperatorPitchReference, OrbitFmParamsParamId as P};
 use truce::prelude::*;
 
@@ -35,9 +35,28 @@ pub(super) fn operator_panel(ui: &mut egui::Ui, state: &Ctx, operator: usize, id
             pitch_reference_dropdown(ui, state, operator, reference);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                main_knob(ui, state, tune, "Tune", MainKnobRange::Pitch);
-                main_knob(ui, state, octave, "Octave", MainKnobRange::Unit);
-                main_knob(ui, state, modulator, "Mod", MainKnobRange::Pitch);
+                let knobs = [
+                    (tune, "Tune", MainKnobRange::Pitch, assignment::TUNE),
+                    (octave, "Octave", MainKnobRange::Unit, assignment::OCTAVE),
+                    (
+                        modulator,
+                        "Mod",
+                        MainKnobRange::Pitch,
+                        assignment::MODULATOR,
+                    ),
+                ];
+                for (id, label, range, destination) in knobs {
+                    let response = main_knob(ui, state, id, label, range);
+                    assignment::register_target(
+                        ui.ctx(),
+                        response.rect,
+                        assignment::Target {
+                            operator,
+                            destination,
+                        },
+                    );
+                }
+                assignment::carrier_slot(ui, operator);
             });
         });
     });

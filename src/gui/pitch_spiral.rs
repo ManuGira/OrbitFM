@@ -1,16 +1,11 @@
 use std::sync::OnceLock;
 
+use super::theme;
 use crate::visualization::{
     DISPLAY_PITCH_MAX, DISPLAY_PITCH_MIN, PitchDisplayRange, PitchSnapshot, PitchSnapshotFrame,
     SPIRAL_TURN_PITCH, SpiralPoint, classify_pitch, pitch_to_spiral,
 };
 
-const OPERATOR_COLORS: [egui::Color32; 4] = [
-    egui::Color32::from_rgb(89, 190, 255),
-    egui::Color32::from_rgb(255, 171, 75),
-    egui::Color32::from_rgb(180, 125, 255),
-    egui::Color32::from_rgb(100, 220, 150),
-];
 static SPIRAL_COORDINATES: OnceLock<Vec<SpiralPoint>> = OnceLock::new();
 
 fn spiral_points(center: egui::Pos2, scale: f32) -> Vec<egui::Pos2> {
@@ -84,7 +79,7 @@ pub(super) fn show(ui: &mut egui::Ui, frame: &PitchSnapshotFrame) {
 
         let mut off_scale = Vec::new();
         if let Some(voice) = frame.displayed_voice {
-            for (operator, color) in OPERATOR_COLORS.iter().copied().enumerate() {
+            for (operator, color) in theme::OPERATOR_COLORS.iter().copied().enumerate() {
                 let pitch = frame.result_pitches[voice][operator];
                 let octave_up = frame.octave_ups[operator];
                 match classify_pitch(pitch) {
@@ -131,7 +126,7 @@ pub(super) fn show(ui: &mut egui::Ui, frame: &PitchSnapshotFrame) {
         }
 
         ui.horizontal_wrapped(|ui| {
-            for (operator, color) in OPERATOR_COLORS.into_iter().enumerate() {
+            for (operator, color) in theme::OPERATOR_COLORS.into_iter().enumerate() {
                 ui.colored_label(color, format!("Op {operator}"));
             }
         });
@@ -160,7 +155,7 @@ pub(super) fn show(ui: &mut egui::Ui, frame: &PitchSnapshotFrame) {
                 PitchDisplayRange::InRange => continue,
             };
             ui.colored_label(
-                OPERATOR_COLORS[operator],
+                theme::OPERATOR_COLORS[operator],
                 format!(
                     "Voice {} · Op {operator}: {pitch:.2} st ({description})",
                     voice + 1
@@ -172,7 +167,8 @@ pub(super) fn show(ui: &mut egui::Ui, frame: &PitchSnapshotFrame) {
 
 #[cfg(test)]
 mod tests {
-    use super::{OPERATOR_COLORS, cached_frame, screen_point, show, spiral_points};
+    use super::theme;
+    use super::{cached_frame, screen_point, show, spiral_points};
     use crate::visualization::{PitchSnapshot, PitchSnapshotFrame};
 
     fn render(context: &egui::Context, snapshot: &PitchSnapshot, time: f64) -> egui::FullOutput {
@@ -193,7 +189,7 @@ mod tests {
             .shapes
             .iter()
             .find_map(|clipped| match &clipped.shape {
-                egui::Shape::Circle(circle) if circle.fill == OPERATOR_COLORS[0] => {
+                egui::Shape::Circle(circle) if circle.fill == theme::OPERATOR_COLORS[0] => {
                     Some(circle.center)
                 }
                 _ => None,
