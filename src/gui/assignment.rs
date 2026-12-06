@@ -4,7 +4,7 @@
 //! [`finish`] then resolves drops, highlights, connection lines and the
 //! mini-knob popup once every rectangle is known.
 
-use super::{Ctx, MATRIX_VALUES, MODULATION_ROWS, PITCH_VALUES, knob_style, widgets};
+use super::{Ctx, MATRIX_VALUES, MODULATION_ROWS, PITCH_VALUES, UNIT_VALUES, knob_style, widgets};
 use crate::plugin::OrbitFmParamsParamId as P;
 use truce::core::editor::PluginContextReadF32;
 use truce::prelude::*;
@@ -318,11 +318,7 @@ fn mini_knob(
         knob_style(ui, 100, -450.0, 270.0)
     };
     style.active_arc_color = envelope_color(envelope);
-    let values: &[f64] = if matches!(target.destination, MODULATOR | TUNE) {
-        &PITCH_VALUES
-    } else {
-        &MATRIX_VALUES
-    };
+    let values = mini_knob_values(target.destination);
     ui.vertical(|ui| {
         let response = widgets::knob_scaled(
             ui,
@@ -345,6 +341,15 @@ fn mini_knob(
         });
         popup.keep_open |= menu.is_some();
     });
+}
+
+fn mini_knob_values(destination: usize) -> &'static [f64] {
+    match destination {
+        MODULATOR | TUNE => &PITCH_VALUES,
+        OCTAVE => &UNIT_VALUES,
+        CARRIER => &MATRIX_VALUES,
+        _ => unreachable!("assignment destinations are carrier, modulator, tune, or octave"),
+    }
 }
 
 #[cfg(test)]
@@ -451,6 +456,18 @@ mod tests {
         let state = knob_tests::tests::layout_test_context();
         drag_square(&context, &state, 0, egui::pos2(2.0, SIZE.y - 2.0));
         assert_eq!(*state.params().envelope_assignments.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn mini_knob_value_ranges_match_assignment_destinations() {
+        assert_eq!(mini_knob_values(CARRIER).first(), Some(&-1.0));
+        assert_eq!(mini_knob_values(CARRIER).last(), Some(&1.0));
+        assert_eq!(mini_knob_values(OCTAVE).first(), Some(&0.0));
+        assert_eq!(mini_knob_values(OCTAVE).last(), Some(&1.0));
+        assert_eq!(mini_knob_values(MODULATOR).first(), Some(&-64.0));
+        assert_eq!(mini_knob_values(MODULATOR).last(), Some(&64.0));
+        assert_eq!(mini_knob_values(TUNE).first(), Some(&-64.0));
+        assert_eq!(mini_knob_values(TUNE).last(), Some(&64.0));
     }
 
     #[test]
