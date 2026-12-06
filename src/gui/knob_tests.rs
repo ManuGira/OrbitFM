@@ -181,23 +181,23 @@ pub(super) mod tests {
     #[test]
     fn signed_matrix_knobs_edit_host_values_and_reach_both_endpoints() {
         let (params, state, bridge) = test_context();
-        let route_id = P::Route0To1;
+        let route_id = P::Route0To1Octave;
 
-        assert_eq!(params.route_0_to_1.read(), 0.0);
+        assert_eq!(params.route_0_to_1_octave.read(), 0.0);
         drag_knob(&state, route_id, 25.0);
-        assert!((params.route_0_to_1.read() + 0.5).abs() < 1e-6);
+        assert!((params.route_0_to_1_octave.read() + 0.5).abs() < 1e-6);
 
-        params.route_0_to_1.set_value(0.0);
+        params.route_0_to_1_octave.set_value(0.0);
         drag_knob(&state, route_id, -25.0);
-        assert!((params.route_0_to_1.read() - 0.5).abs() < 1e-6);
+        assert!((params.route_0_to_1_octave.read() - 0.5).abs() < 1e-6);
 
-        params.route_0_to_1.set_value(0.0);
+        params.route_0_to_1_octave.set_value(0.0);
         drag_knob(&state, route_id, 50.0);
-        assert_eq!(params.route_0_to_1.read(), -1.0);
+        assert_eq!(params.route_0_to_1_octave.read(), -1.0);
 
-        params.route_0_to_1.set_value(0.0);
+        params.route_0_to_1_octave.set_value(0.0);
         drag_knob(&state, route_id, -50.0);
-        assert_eq!(params.route_0_to_1.read(), 1.0);
+        assert_eq!(params.route_0_to_1_octave.read(), 1.0);
 
         let id = u32::from(route_id);
         let calls = bridge.calls.lock().unwrap();
@@ -231,13 +231,13 @@ pub(super) mod tests {
     #[test]
     fn double_click_resets_and_arrow_keys_edit_the_focused_knob() {
         let (params, state, bridge) = test_context();
-        let id = P::Route0To1;
-        params.route_0_to_1.set_value(0.5);
+        let id = P::Route0To1Octave;
+        params.route_0_to_1_octave.set_value(0.5);
         let context = egui::Context::default();
         let pos = render_knob(&context, &state, id, vec![]).center();
 
         render_knob(&context, &state, id, vec![key(egui::Key::ArrowUp)]);
-        assert_eq!(params.route_0_to_1.read(), 0.5);
+        assert_eq!(params.route_0_to_1_octave.read(), 0.5);
         for _ in 0..2 {
             render_knob(
                 &context,
@@ -247,7 +247,7 @@ pub(super) mod tests {
             );
             render_knob(&context, &state, id, vec![pointer(pos, false)]);
         }
-        assert_eq!(params.route_0_to_1.read(), 0.0);
+        assert_eq!(params.route_0_to_1_octave.read(), 0.0);
         assert_eq!(
             &*bridge.calls.lock().unwrap(),
             &[
@@ -258,9 +258,9 @@ pub(super) mod tests {
         );
 
         render_knob(&context, &state, id, vec![key(egui::Key::ArrowUp)]);
-        assert!((params.route_0_to_1.read() - 0.01).abs() < 1e-6);
+        assert!((params.route_0_to_1_octave.read() - 0.01).abs() < 1e-6);
         render_knob(&context, &state, id, vec![key(egui::Key::ArrowDown)]);
-        assert!(params.route_0_to_1.read().abs() < 1e-6);
+        assert!(params.route_0_to_1_octave.read().abs() < 1e-6);
         let calls = bridge.calls.lock().unwrap();
         assert_eq!(calls.len(), 9);
         assert_eq!(calls[3], EditCall::Begin(id.into()));
@@ -268,9 +268,9 @@ pub(super) mod tests {
         assert_eq!(calls[6], EditCall::Begin(id.into()));
         assert_eq!(calls[8], EditCall::End(id.into()));
         drop(calls);
-        params.route_0_to_1.set_value(1.0);
+        params.route_0_to_1_octave.set_value(1.0);
         render_knob(&context, &state, id, vec![key(egui::Key::ArrowUp)]);
-        assert_eq!(params.route_0_to_1.read(), 1.0);
+        assert_eq!(params.route_0_to_1_octave.read(), 1.0);
         assert_eq!(bridge.calls.lock().unwrap().len(), 9);
     }
 
@@ -297,7 +297,7 @@ pub(super) mod tests {
                             angle_max: 270.0,
                             center_index: 100,
                         };
-                        for id in [P::Route0To1, P::Route0To2] {
+                        for id in [P::Route0To1Octave, P::Route0To2Octave] {
                             rects.push(knob(ui, &state, id, &MATRIX_VALUES, &style).rect);
                         }
                         rects.push(ui.button("Other control").rect);
@@ -313,14 +313,14 @@ pub(super) mod tests {
         for _ in 0..3 {
             frame(vec![key(egui::Key::ArrowDown)]);
         }
-        assert!((params.route_0_to_1.read() + 0.03).abs() < 1e-6);
-        assert_eq!(params.route_0_to_2.read(), 0.0);
+        assert!((params.route_0_to_1_octave.read() + 0.03).abs() < 1e-6);
+        assert_eq!(params.route_0_to_2_octave.read(), 0.0);
         frame(vec![key(egui::Key::ArrowDown), key(egui::Key::ArrowDown)]);
-        assert!((params.route_0_to_1.read() + 0.05).abs() < 1e-6);
+        assert!((params.route_0_to_1_octave.read() + 0.05).abs() < 1e-6);
         frame(vec![key(egui::Key::ArrowRight)]);
         frame(vec![key(egui::Key::ArrowUp)]);
-        assert!((params.route_0_to_1.read() + 0.04).abs() < 1e-6);
-        assert_eq!(params.route_0_to_2.read(), 0.0);
+        assert!((params.route_0_to_1_octave.read() + 0.04).abs() < 1e-6);
+        assert_eq!(params.route_0_to_2_octave.read(), 0.0);
 
         let second = rects[1].center();
         frame(vec![
@@ -331,8 +331,8 @@ pub(super) mod tests {
         frame(vec![egui::Event::PointerMoved(end)]);
         frame(vec![pointer(end, false)]);
         frame(vec![key(egui::Key::ArrowUp)]);
-        assert!((params.route_0_to_1.read() + 0.04).abs() < 1e-6);
-        assert!((params.route_0_to_2.read() - 0.21).abs() < 1e-6);
+        assert!((params.route_0_to_1_octave.read() + 0.04).abs() < 1e-6);
+        assert!((params.route_0_to_2_octave.read() - 0.21).abs() < 1e-6);
 
         let button = rects[2].center();
         frame(vec![
@@ -341,7 +341,7 @@ pub(super) mod tests {
         ]);
         frame(vec![pointer(button, false)]);
         frame(vec![key(egui::Key::ArrowDown)]);
-        assert!((params.route_0_to_2.read() - 0.21).abs() < 1e-6);
+        assert!((params.route_0_to_2_octave.read() - 0.21).abs() < 1e-6);
 
         frame(vec![
             egui::Event::PointerMoved(first),
@@ -350,19 +350,19 @@ pub(super) mod tests {
         ]);
         frame(vec![key(egui::Key::ArrowDown)]);
         frame(vec![key(egui::Key::ArrowDown)]);
-        assert!((params.route_0_to_1.read() + 0.06).abs() < 1e-6);
-        assert!((params.route_0_to_2.read() - 0.21).abs() < 1e-6);
+        assert!((params.route_0_to_1_octave.read() + 0.06).abs() < 1e-6);
+        assert!((params.route_0_to_2_octave.read() - 0.21).abs() < 1e-6);
 
         frame(vec![key(egui::Key::Tab)]);
         frame(vec![key(egui::Key::ArrowUp)]);
-        assert!((params.route_0_to_1.read() + 0.06).abs() < 1e-6);
-        assert!((params.route_0_to_2.read() - 0.22).abs() < 1e-6);
+        assert!((params.route_0_to_1_octave.read() + 0.06).abs() < 1e-6);
+        assert!((params.route_0_to_2_octave.read() - 0.22).abs() < 1e-6);
     }
 
     #[test]
     fn shift_drag_is_ten_times_finer() {
         let (params, state, _) = test_context();
-        let id = P::Route0To1;
+        let id = P::Route0To1Octave;
         let context = egui::Context::default();
         let start = render_knob(&context, &state, id, vec![]).center();
         render_knob(
@@ -387,13 +387,13 @@ pub(super) mod tests {
             },
         );
         render_knob(&context, &state, id, vec![pointer(end, false)]);
-        assert!((params.route_0_to_1.read() - 0.05).abs() < 1e-6);
+        assert!((params.route_0_to_1_octave.read() - 0.05).abs() < 1e-6);
     }
 
     #[test]
     fn discrete_values_snap_edits_but_preserve_off_grid_host_values() {
         let (params, state, _) = test_context();
-        let id = P::Route0To1;
+        let id = P::Route0To1Octave;
         let values = [-1.0, -0.8, 0.0, 1.0];
         let context = egui::Context::default();
         let render = |events| {
@@ -408,20 +408,20 @@ pub(super) mod tests {
                 },
             )
         };
-        params.route_0_to_1.set_value(-0.4);
+        params.route_0_to_1_octave.set_value(-0.4);
         let pos = render(vec![]).center();
-        assert!((params.route_0_to_1.read() + 0.4).abs() < 1e-6);
+        assert!((params.route_0_to_1_octave.read() + 0.4).abs() < 1e-6);
         render(vec![egui::Event::PointerMoved(pos), pointer(pos, true)]);
         render(vec![pointer(pos, false)]);
         render(vec![key(egui::Key::ArrowUp)]);
-        assert_eq!(params.route_0_to_1.read(), 0.0);
+        assert_eq!(params.route_0_to_1_octave.read(), 0.0);
         render(vec![key(egui::Key::ArrowDown)]);
-        assert!((params.route_0_to_1.read() + 0.8).abs() < 1e-6);
+        assert!((params.route_0_to_1_octave.read() + 0.8).abs() < 1e-6);
         render(vec![pointer(pos, true)]);
         let end = pos + egui::vec2(0.0, -20.0);
         render(vec![egui::Event::PointerMoved(end)]);
         render(vec![pointer(end, false)]);
-        assert_eq!(params.route_0_to_1.read(), 0.0);
+        assert_eq!(params.route_0_to_1_octave.read(), 0.0);
     }
 
     #[test]
@@ -436,9 +436,14 @@ pub(super) mod tests {
                 .windows(2)
                 .all(|pair| (pair[1] - pair[0] - 0.01).abs() < 1e-12)
         );
-        params.route_0_to_1.set_value(-0.375);
-        render_knob(&egui::Context::default(), &state, P::Route0To1, vec![]);
-        assert_eq!(params.route_0_to_1.read(), -0.375);
+        params.route_0_to_1_octave.set_value(-0.375);
+        render_knob(
+            &egui::Context::default(),
+            &state,
+            P::Route0To1Octave,
+            vec![],
+        );
+        assert_eq!(params.route_0_to_1_octave.read(), -0.375);
         assert!(bridge.calls.lock().unwrap().is_empty());
     }
 
@@ -457,9 +462,9 @@ pub(super) mod tests {
             angle_max: 0.0,
             center_index: 1,
         };
-        params.route_0_to_1.set_value(-0.4);
+        params.route_0_to_1_octave.set_value(-0.4);
         let output = context.run_ui(Default::default(), |ui| {
-            knob(ui, &state, P::Route0To1, &values, &style);
+            knob(ui, &state, P::Route0To1Octave, &values, &style);
         });
         let shapes: Vec<_> = output.shapes.iter().map(|shape| &shape.shape).collect();
         assert!(shapes.iter().any(|shape| matches!(shape, egui::Shape::Circle(circle) if circle.fill == style.background_color)));
@@ -513,9 +518,9 @@ pub(super) mod tests {
             (0.0, 0.0),
             (1.0, 0.0),
         ] {
-            params.route_0_to_1.set_value(value);
+            params.route_0_to_1_octave.set_value(value);
             let output = context.run_ui(Default::default(), |ui| {
-                knob(ui, &state, P::Route0To1, &MATRIX_VALUES, &style);
+                knob(ui, &state, P::Route0To1Octave, &MATRIX_VALUES, &style);
             });
             let needle = output
                 .shapes
@@ -555,7 +560,7 @@ pub(super) mod tests {
     fn discrete_keyboard_steps_can_be_closer_than_continuous_drag_tolerance() {
         let (params, state, _) = test_context();
         let context = egui::Context::default();
-        let id = P::Route0To1;
+        let id = P::Route0To1Octave;
         let values = [-1.0, 0.0, 0.000002, 1.0];
         let render = |events| {
             render_with_input(
@@ -573,7 +578,7 @@ pub(super) mod tests {
         render(vec![egui::Event::PointerMoved(pos), pointer(pos, true)]);
         render(vec![pointer(pos, false)]);
         render(vec![key(egui::Key::ArrowUp)]);
-        assert!(params.route_0_to_1.read() > 0.000001);
+        assert!(params.route_0_to_1_octave.read() > 0.000001);
     }
 
     #[test]

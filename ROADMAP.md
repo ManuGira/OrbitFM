@@ -23,8 +23,8 @@ tails until finished or stolen. Voice signals are summed before master volume, s
 chords can exceed the single-voice output range.
 
 Each voice has two independent ADSR states with shared host settings. Each
-envelope can independently feed each operator's carrier (-1..=1),
-modulator and tune (-64..=64 semitones), and octave blend (-1..=1).
+envelope can independently feed each operator's carrier and modulator
+(-1..=1), tune (-64..=64 semitones), and octave blend (-1..=1).
 Tune contributions are summed into the base-pitch reference chain; octave
 contributions are summed with the knob then clamped to 0..=1.
 Carrier level is the unclamped weighted
@@ -38,12 +38,12 @@ destination finish, or immediately if none are assigned.
 Pre-release policy: saved states and host automation from older builds need
 not remain compatible; parameter IDs and sounds may change without migration.
 
-The 16 operator-to-operator route amounts and four modulator amplitudes are
+The 16 operator-to-Tune and 16 operator-to-Octave amounts and four modulator amplitudes are
 host parameters. They are read at audio block boundaries and remain separate
 from each voice's derived `modulator_signal` and `result_pitch`. The editor has
 four per-operator panels and a labeled routing and assignment matrix.
-The Main tab also offers a drag-and-drop envelope assignment shortcut; its
-assigned flags are persisted GUI state, while DSP reads only the amounts.
+The Main tab offers drag-and-drop envelope and operator assignment shortcuts;
+their separate assigned flags are persisted GUI state, while DSP reads only amounts.
 The matrix edits signed values through normalized host parameters, so host
 automation and restored state remain visible without direct DSP-state access.
 Each operator also has a host `octave_up` parameter, defaulting to zero. Its
@@ -65,10 +65,10 @@ other signal flows; the detailed diagram labels the independent paths.
 %%{init: {'themeVariables': {'fontSize': '18px'}, 'themeCSS': '.nodeLabel, .edgeLabel { font-weight: bold; }'}}%%
 flowchart TB
     operatorInputs["Pitch, envelope, octave, and amplitude inputs"] --> inputSplit(( ))
-    previousModulators["Previous-sample modulator signals"] --> routingMix["Routing matrix and per-destination pitch sums"]
+    previousModulators["Previous-sample modulator signals"] --> routingMix["Routing matrix and per-destination Tune and Octave sums"]
     routingControls["Routing matrix controls"] --> routingMix
-    routingMix -->|"pitch_modulation_1"| op1["Operator 1"]
-    routingMix -->|"pitch_modulation_2"| op2["Operator 2"]
+    routingMix -->|"Tune and Octave offsets"| op1["Operator 1"]
+    routingMix -->|"Tune and Octave offsets"| op2["Operator 2"]
     inputSplit --> op1
     inputSplit --> op2
 
@@ -118,8 +118,10 @@ flowchart TB
 
     basePitch(("+"))
     resultPitch(("+"))
-    route(("×"))
-    routeSum(("Σᵢ"))
+    tuneRoute(("×"))
+    tuneRouteSum(("Σᵢ"))
+    octaveRoute(("×"))
+    octaveRouteSum(("Σᵢ"))
     conversionPitch["min with 123"]
     hz["pitch to Hz"]
     limit["clamp to 0..0.245 * sample rate"]
@@ -141,8 +143,10 @@ flowchart TB
     carrier(("×"))
 
     basePitch -->|"base_pitch_j"| resultPitch
-    route -->|"routed_pitch_i_j"| routeSum
-    routeSum -->|"pitch_modulation_j"| resultPitch
+    tuneRoute --> tuneRouteSum
+    tuneRouteSum -->|"operator Tune sum"| tuneSum
+    octaveRoute --> octaveRouteSum
+    octaveRouteSum -->|"operator Octave sum"| octaveSum
     resultPitch -->|"result_pitch_j"| conversionPitch
     conversionPitch -->|"frequency_pitch_j"| hz
     hz -->|"frequency_hz_j"| limit
@@ -171,8 +175,10 @@ flowchart TB
     tuneWeight --> tuneSum
     tuning --> tuneSum
     tuneSum -->|"effective_tune_pitch_j"| basePitch
-    previousModulators -->|"previous_modulator_signal_i"| route
-    routing -->|"routing_amount_i_j"| route
+    previousModulators -->|"previous_modulator_signal_i"| tuneRoute
+    previousModulators --> octaveRoute
+    routing -->|"Tune amount"| tuneRoute
+    routing -->|"Octave amount"| octaveRoute
     sampleRateSplit --> limit
     sampleRateSplit --> oscillator
     envelopes --> octaveWeight
@@ -283,9 +289,9 @@ implemented and validated.
 - Both parameter sets default to A=0.005 s, D=0.1 s, S=0.7, R=0.1 s. The
   settings and the four operators' assignment sets are shared host parameters;
   each of the 16 voices has independent playback state for both envelopes.
-- Each operator has separate carrier (-1..=1) and modulator (-64..=64 st)
+- Each operator has separate carrier (-1..=1) and modulator (-1..=1)
   assignments for each envelope. Each voice advances each envelope once per
-  sample. Contributions sum without clamping; zero means unassigned.
+  sample. Contributions sum without clamping; a zero amount contributes nothing.
 - Note-on starts each voice's envelopes at zero. Note-off begins release from
   the current level. Voice stealing and reset clear the voice's envelope
   state. Durations remain time-based across sample-rate changes. Parameter
@@ -350,14 +356,14 @@ envelope amplitude assignments.
 
 **Acceptance criteria**
 
-- Any operator can route to any operator, including itself; route amounts are
-  finite floats in the range -1..=1.
+- Any operator can route to any operator, including itself; Tune amounts are
+  finite floats in -64..=64 semitones and Octave amounts are in -1..=1.
 - `modulator_signal = raw_signal * modulator_level`; each destination's
-  pitch modulation is the sum of incoming previous-sample modulator signals
-  multiplied by their route amounts.
+  Tune and Octave offsets are separate sums of incoming previous-sample
+  modulator signals multiplied by their destination-specific route amounts.
 - All routes use exactly one sample of delay, permitting arbitrary cycles and
   self-feedback with deterministic results.
-- Modulator amplitude is a host-controlled value in -64..=64 semitones,
+- Modulator amplitude is a host-controlled value in -1..=1,
   default 0. `result_pitch` remains the semitone sum; frequency conversion
   uses the approved upper pitch and oscillator limits below.
 - Tests verify signed route scaling and sums, pitch conversion limits,
@@ -368,16 +374,16 @@ envelope amplitude assignments.
 #### Increment 3.1 control and numerical contract
 
 - Each operator's `modulator_amplitude` is a linear host control in
-  -64..=64 semitones, default 0. A non-finite or out-of-range update is
+  -1..=1, default 0. A non-finite or out-of-range update is
   rejected, and the last valid value remains active.
-- The routing matrix is indexed `[source][destination]`. Each amount is a
-  finite value in -1..=1 and defaults to 0. The sign controls route polarity;
+- Each routing matrix is indexed `[source][destination]`. Tune amounts are
+  in -64..=64 and Octave amounts in -1..=1; each defaults to 0. The sign controls route polarity;
   the source `modulator_signal` is already signed.
 - Route and modulator-amplitude changes, including host automation, take
   effect at the next audio block boundary for all active voices. They do not
   reset voice history. A changed route uses the source's immediately preceding
   sample on the first sample of the new block.
-- A matrix update is atomic. If any amount is non-finite or outside -1..=1,
+- A matrix update is atomic. If any amount is non-finite or outside its destination range,
   reject the update with an error and retain the prior valid matrix; continue
   rendering with that matrix rather than muting audio. GUI controls stay
   within range, while engine validation protects other callers and invalid
@@ -391,8 +397,8 @@ envelope amplitude assignments.
   `freq = 440 * 2^((frequency_pitch - 69) / 12)`. Limit the lower frequency to
   0..=0.245 times sample rate; its upper octave output is limited to 0..=0.49
   times sample rate. Very low finite pitches may underflow to 0 Hz.
-- With two modulator assignments in -64..=64 semitones and a knob in
-  -64..=64, `modulator_signal` can reach -192..=192 semitones. Four signed
+- With two modulator assignments in -1..=1 and a knob in
+  -1..=1, `modulator_signal` can reach -3..=3. Four signed
   incoming routes can sum to modulation in -768..=768 semitones. Carrier
   levels can reach -2..=2; mixed audio is not limited. These bounds describe
   modulation only; the
@@ -405,27 +411,25 @@ envelope amplitude assignments.
 
 Representative acceptance examples:
 
-- `route[0][1]` is operator 0 to operator 1. A previous source signal of
-  +6 semitones routed at +0.5 contributes +3 semitones; a route of -0.5
-  contributes -3. Multiple contributions sum before being added to
-  `base_pitch`.
-- For destination 2, previous signals of +6 and -4 semitones with route
-  amounts `route[0][2] = 0.5` and `route[1][2] = 0.25` contribute +3 and -1,
-  respectively. The total modulation is +2 semitones.
+- `tune[0][1]` is operator 0 to operator 1 Tune. A previous source signal of
+  +2 routed at +0.5 contributes +1 semitone; a route of -0.5
+  contributes -1. Multiple contributions sum before being added to
+  the destination's Tune before resolving `base_pitch`.
+- For destination 2, previous signals of +2 and -2 with Tune route
+  amounts `tune[0][2] = 0.5` and `tune[1][2] = 0.25` contribute +1 and -0.5,
+  respectively. The total modulation is +0.5 semitones.
 - A self-route reads zero history on the first sample after note-on. On each
   later sample it uses the preceding sample's signal. A two-operator cycle
   follows the same rule and does not depend on operator evaluation order.
-- An operator reference uses the referenced operator's `base_pitch`, not its
-  modulated `result_pitch`.
+- An operator reference inherits the referenced operator's modulated `base_pitch`.
 - An invalid matrix update reports an error, retains the last valid matrix,
   and does not silence otherwise valid audio. Extreme finite pitch conversion
   follows the 123-semitone and shared oscillator-frequency limits above.
 
 #### Increment 3.3 plugin integration evidence
 
-- [x] Exposed all 16 route amounts in -1..=1 and four modulator amplitudes in
-  -64..=64 as host parameters, defaulting to zero without renaming existing
-  parameter fields.
+- [x] Exposed 16 Tune routes, 16 Octave routes and four normalized modulator
+  amplitudes as zero-default host parameters.
 - [x] Plugin processing reads and validates the complete matrix and
   modulator-amplitude array at each block boundary. Tests compare route-off,
   positive, negative, and summed-route audio; change controls on active voices;
@@ -505,8 +509,8 @@ do not expose mutable DSP state to the editor.
 **Acceptance criteria**
 
 - [x] A labeled modulation matrix has operator and envelope source rows,
-  and frequency, carrier, and modulator columns for each operator.
-  Operator-to-frequency cells include self-feedback; envelope cells use
+  and carrier, modulator, Tune and Octave columns for each operator.
+  Operator Tune and Octave cells include self-feedback; envelope cells use
   destination-specific signed assignments. Unsupported cells remain empty.
 - [x] Route and assignment cells use host edit gestures, follow host changes,
   and preserve signed values through available state round trips.

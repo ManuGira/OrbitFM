@@ -75,8 +75,8 @@ impl EnvelopeConfig {
         Self::weighted_sum(&self.tune_assignments[operator], outputs)
     }
 
-    pub fn octave_blend(&self, operator: usize, outputs: [f32; ENVELOPE_COUNT], base: f32) -> f32 {
-        (base + Self::weighted_sum(&self.octave_assignments[operator], outputs)).clamp(0.0, 1.0)
+    pub fn octave_offset(&self, operator: usize, outputs: [f32; ENVELOPE_COUNT]) -> f32 {
+        Self::weighted_sum(&self.octave_assignments[operator], outputs)
     }
 
     pub fn levels(
@@ -103,10 +103,10 @@ mod tests {
         assert_eq!(config.levels(0, [0.75, 0.5], 0.0), (0.75, 0.0));
         assert_eq!(config.levels(1, [1.0; 2], 0.0), (0.0, 0.0));
         config.carrier_assignments[0] = [-1.0, -1.0];
-        config.modulator_assignments[0] = [64.0, 64.0];
-        assert_eq!(config.levels(0, [1.0; 2], 64.0), (-2.0, 192.0));
-        config.modulator_assignments[0] = [-64.0, -64.0];
-        assert_eq!(config.levels(0, [1.0; 2], -64.0), (-2.0, -192.0));
+        config.modulator_assignments[0] = [1.0, 1.0];
+        assert_eq!(config.levels(0, [1.0; 2], 1.0), (-2.0, 3.0));
+        config.modulator_assignments[0] = [-1.0, -1.0];
+        assert_eq!(config.levels(0, [1.0; 2], -1.0), (-2.0, -3.0));
         assert!(config.uses_envelope(0) && config.uses_envelope(1));
     }
 
@@ -121,7 +121,7 @@ mod tests {
             assert!(config.validate().is_err());
         }
         config = EnvelopeConfig::default();
-        for invalid in [f32::NAN, f32::INFINITY, -64.01, 64.01] {
+        for invalid in [f32::NAN, f32::INFINITY, -1.01, 1.01] {
             config.modulator_assignments[0][0] = invalid;
             assert!(config.validate().is_err());
         }
@@ -150,9 +150,9 @@ mod tests {
         config.tune_assignments[2] = [64.0, -32.0];
         config.octave_assignments[2] = [1.0, -1.0];
         assert_eq!(config.tune_offset(2, [0.5, 0.25]), 24.0);
-        assert_eq!(config.octave_blend(2, [0.5, 0.25], 0.5), 0.75);
-        assert_eq!(config.octave_blend(2, [1.0, 0.0], 0.5), 1.0);
-        assert_eq!(config.octave_blend(2, [0.0, 1.0], 0.5), 0.0);
+        assert_eq!(config.octave_offset(2, [0.5, 0.25]), 0.25);
+        assert_eq!(config.octave_offset(2, [1.0, 0.0]), 1.0);
+        assert_eq!(config.octave_offset(2, [0.0, 1.0]), -1.0);
         assert!(config.uses_envelope(1));
     }
 }

@@ -29,35 +29,45 @@ fn pitch_reference_dropdown(ui: &mut egui::Ui, state: &Ctx, operator: usize, id:
 
 pub(super) fn operator_panel(ui: &mut egui::Ui, state: &Ctx, operator: usize, ids: [P; 4]) {
     let [reference, modulator, tune, octave] = ids;
-    ui.group(|ui| {
-        ui.vertical(|ui| {
-            ui.label(egui::RichText::new(format!("Operator {operator}")).heading());
-            pitch_reference_dropdown(ui, state, operator, reference);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                let knobs = [
-                    (tune, "Tune", MainKnobRange::Pitch, assignment::TUNE),
-                    (octave, "Octave", MainKnobRange::Unit, assignment::OCTAVE),
-                    (
-                        modulator,
-                        "Mod",
-                        MainKnobRange::Pitch,
-                        assignment::MODULATOR,
-                    ),
-                ];
-                for (id, label, range, destination) in knobs {
-                    let response = main_knob(ui, state, id, label, range);
-                    assignment::register_target(
-                        ui.ctx(),
-                        response.rect,
-                        assignment::Target {
-                            operator,
-                            destination,
-                        },
-                    );
-                }
-                assignment::carrier_slot(ui, operator);
+    let stroke = if assignment::is_operator_highlighted(ui.ctx(), operator) {
+        egui::Stroke::new(2.0_f32, assignment::operator_color(operator))
+    } else {
+        ui.visuals().widgets.noninteractive.bg_stroke
+    };
+    egui::Frame::group(ui.style())
+        .stroke(stroke)
+        .show(ui, |ui| {
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    assignment::operator_square(ui, operator);
+                    ui.label(egui::RichText::new(format!("Operator {operator}")).heading());
+                });
+                pitch_reference_dropdown(ui, state, operator, reference);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let knobs = [
+                        (tune, "Tune", MainKnobRange::Pitch, assignment::TUNE),
+                        (octave, "Octave", MainKnobRange::Unit, assignment::OCTAVE),
+                        (
+                            modulator,
+                            "Mod",
+                            MainKnobRange::Bipolar,
+                            assignment::MODULATOR,
+                        ),
+                    ];
+                    for (id, label, range, destination) in knobs {
+                        let response = main_knob(ui, state, id, label, range);
+                        assignment::register_target(
+                            ui.ctx(),
+                            response.rect,
+                            assignment::Target {
+                                operator,
+                                destination,
+                            },
+                        );
+                    }
+                    assignment::carrier_slot(ui, operator);
+                });
             });
         });
-    });
 }

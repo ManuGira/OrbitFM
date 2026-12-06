@@ -99,30 +99,56 @@ fn envelope_config(params: &OrbitFmParams) -> EnvelopeConfig {
 
 fn routing_matrix(params: &OrbitFmParams) -> OperatorRoutingMatrix {
     OperatorRoutingMatrix {
-        routes: [
+        tune: [
             [
-                params.route_0_to_0.read(),
-                params.route_0_to_1.read(),
-                params.route_0_to_2.read(),
-                params.route_0_to_3.read(),
+                params.route_0_to_0_tune.read(),
+                params.route_0_to_1_tune.read(),
+                params.route_0_to_2_tune.read(),
+                params.route_0_to_3_tune.read(),
             ],
             [
-                params.route_1_to_0.read(),
-                params.route_1_to_1.read(),
-                params.route_1_to_2.read(),
-                params.route_1_to_3.read(),
+                params.route_1_to_0_tune.read(),
+                params.route_1_to_1_tune.read(),
+                params.route_1_to_2_tune.read(),
+                params.route_1_to_3_tune.read(),
             ],
             [
-                params.route_2_to_0.read(),
-                params.route_2_to_1.read(),
-                params.route_2_to_2.read(),
-                params.route_2_to_3.read(),
+                params.route_2_to_0_tune.read(),
+                params.route_2_to_1_tune.read(),
+                params.route_2_to_2_tune.read(),
+                params.route_2_to_3_tune.read(),
             ],
             [
-                params.route_3_to_0.read(),
-                params.route_3_to_1.read(),
-                params.route_3_to_2.read(),
-                params.route_3_to_3.read(),
+                params.route_3_to_0_tune.read(),
+                params.route_3_to_1_tune.read(),
+                params.route_3_to_2_tune.read(),
+                params.route_3_to_3_tune.read(),
+            ],
+        ],
+        octave: [
+            [
+                params.route_0_to_0_octave.read(),
+                params.route_0_to_1_octave.read(),
+                params.route_0_to_2_octave.read(),
+                params.route_0_to_3_octave.read(),
+            ],
+            [
+                params.route_1_to_0_octave.read(),
+                params.route_1_to_1_octave.read(),
+                params.route_1_to_2_octave.read(),
+                params.route_1_to_3_octave.read(),
+            ],
+            [
+                params.route_2_to_0_octave.read(),
+                params.route_2_to_1_octave.read(),
+                params.route_2_to_2_octave.read(),
+                params.route_2_to_3_octave.read(),
+            ],
+            [
+                params.route_3_to_0_octave.read(),
+                params.route_3_to_1_octave.read(),
+                params.route_3_to_2_octave.read(),
+                params.route_3_to_3_octave.read(),
             ],
         ],
     }

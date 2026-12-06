@@ -39,15 +39,15 @@ fn engine(voices: u8, routed: bool) -> SynthEngine {
         .set_envelope_config(EnvelopeConfig {
             params: [envelope; 2],
             carrier_assignments: [[0.3, 0.0], [0.3, 0.0], [0.3, 0.0], [0.0, 0.0]],
-            modulator_assignments: [[6.0, 6.0], [6.0, 6.0], [6.0, 6.0], [0.0; 2]],
+            modulator_assignments: [[0.5, 0.5], [0.5, 0.5], [0.5, 0.5], [0.0; 2]],
             ..EnvelopeConfig::default()
         })
         .unwrap();
     let mut routing = OperatorRoutingMatrix::default();
     if routed {
-        routing.routes[0][1] = 0.5;
-        routing.routes[1][2] = 0.5;
-        routing.routes[2][0] = 0.2;
+        routing.tune[0][1] = 0.5;
+        routing.tune[1][2] = 0.5;
+        routing.tune[2][0] = 0.2;
     }
     engine.set_routing_matrix(routing).unwrap();
     for note in 0..voices {

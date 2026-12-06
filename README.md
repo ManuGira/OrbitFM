@@ -20,9 +20,9 @@ The plugin has a polyphonic engine with FM operators, envelopes, and modulation.
 The Main tab shows operators, envelopes, and the pitch spiral in three columns,
 with master volume below. Each operator panel contains Tune,
 Octave, and Mod controls. The Matrix tab shows the modulation matrix: rows are
-sources and each operator has frequency, carrier, and modulator columns.
-Operators route to frequency; envelopes independently modulate carrier
-(-1..=1) and modulator (-64..=64 semitones) levels. Other cells are empty.
+sources and each operator has carrier, modulator, Tune, and Octave columns.
+Operators route to Tune and Octave; envelopes independently modulate all four
+destinations. Main-tab colored squares provide assignment shortcuts.
 Envelope 0 feeds operator 0's carrier by default; MIDI notes trigger sound.
 Each tab scrolls horizontally and
 vertically when the window is too small to show all controls.
@@ -36,12 +36,10 @@ Matrix, unit-range, and pitch controls use 0.01 steps. Envelope time controls
 use 361 piecewise-linear values from 1 ms to 10 seconds, with 90 steps per
 decade. Host automation remains continuous.
 
-LFO parameters and routes have been removed; existing host states using them
-will no longer reproduce those sounds.
-
-The host ranges for Tune and Mod are -64..=64 semitones, and envelope times
-are 0.001..=10 seconds. These ranges differ from earlier versions and may alter
-the playback of existing host automation.
+This pre-release version does not migrate older saved states or automation;
+older patches are not guaranteed to retain their sound. Tune and operator
+Tune-route ranges are -64..=64 semitones, Mod and envelope-to-Mod ranges are
+-1..=1, and envelope times are 0.001..=10 seconds.
 
 ## Install VST3 for the current Windows user
 
