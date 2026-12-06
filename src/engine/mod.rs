@@ -37,6 +37,7 @@ struct Voice {
     effective_octave_ups: [f32; OPERATOR_COUNT],
     pitch_modulated: bool,
     previous_modulator_signals: [f32; OPERATOR_COUNT],
+    raw_signals: [f32; OPERATOR_COUNT],
     note: Option<Note>,
     held: bool,
     #[cfg(debug_assertions)]
@@ -168,6 +169,7 @@ impl Voice {
                 .clamp(0.0, 1.0);
             self.effective_octave_ups[index] = octave_up;
             let raw_signal = oscillator.next_sample(octave_up);
+            self.raw_signals[index] = raw_signal;
             let (carrier_level, modulator_level) = settings.envelope_config.levels(
                 index,
                 envelope_outputs,
@@ -228,6 +230,14 @@ impl Default for SynthEngine {
 }
 
 impl SynthEngine {
+    /// Raw oscillator outputs of the most recently started voice from the last
+    /// sample, or silence when that voice has ended.
+    pub(crate) fn scope_raw_signals(&self) -> [f32; OPERATOR_COUNT] {
+        self.last_started_voice
+            .map(|index| &self.voices[index])
+            .filter(|voice| voice.note.is_some())
+            .map_or([0.0; OPERATOR_COUNT], |voice| voice.raw_signals)
+    }
     pub(crate) fn publish_pitch_snapshot(&self, snapshot: &PitchSnapshot) {
         let mut frame = PitchSnapshotFrame {
             displayed_voice: self.last_started_voice,
@@ -750,6 +760,21 @@ mod tests {
                 .frequency_hz
                 .is_finite()
         );
+    }
+
+    #[test]
+    fn scope_raw_signals_follow_latest_voice_and_ignore_levels() {
+        let mut engine = audible_engine(0.001);
+        assert_eq!(engine.scope_raw_signals(), [0.0; OPERATOR_COUNT]);
+        engine.handle_event(&note_on(0, 0, 60, 127));
+        engine.handle_event(&note_on(0, 0, 67, 127));
+        for _ in 0..20 {
+            engine.next_sample();
+        }
+        let raw = engine.scope_raw_signals();
+        assert_eq!(raw, engine.voices[1].raw_signals);
+        assert!(raw.iter().any(|signal| *signal != 0.0));
+        assert!(raw.iter().all(|signal| signal.abs() <= 1.0));
     }
 
     #[test]

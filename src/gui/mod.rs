@@ -13,6 +13,7 @@ mod knob_tests;
 mod operator_panel;
 mod pitch_spiral;
 mod refresh;
+mod scope;
 mod theme;
 mod widgets;
 
@@ -463,6 +464,7 @@ fn editor_contents(
                     let frame = pitch_spiral::cached_frame(ui, pitch_snapshot);
                     pitch_spiral::show(ui, &frame);
                     refresh_state.rendered(ui.ctx(), &frame);
+                    scope::show(ui, &state.params().scope);
                 });
             });
             ui.separator();
