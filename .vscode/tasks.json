@@ -6,6 +6,18 @@
             "type": "shell",
             "command": "cargo truce run --debug --features debug-sequencer",
             "inAgents": true
+        },
+        {
+            "label": "CI",
+            "type": "shell",
+            "command": "cargo fmt --all -- --check && cargo check --locked && cargo clippy --locked && cargo test --locked",
+            "inAgents": true
+        },
+        {
+            "label": "benchmark",
+            "type": "shell",
+            "command": "cargo bench --locked --bench dsp_bench",
+            "inAgents": true
         }
     ]
 }
