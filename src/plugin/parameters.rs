@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use truce::prelude::{EnumParam, FloatParam, ParamEnum, Params};
 
@@ -55,6 +55,47 @@ pub enum OperatorPitchReference {
     Operator3,
 }
 
+const ENVELOPE_COUNT: usize = 2;
+const OPERATOR_COUNT: usize = 4;
+const ASSIGNMENT_DESTINATIONS: usize = 4;
+
+fn assignment_bit(envelope: usize, operator: usize, destination: usize) -> u32 {
+    assert!(
+        envelope < ENVELOPE_COUNT
+            && operator < OPERATOR_COUNT
+            && destination < ASSIGNMENT_DESTINATIONS,
+        "assignment index is out of range"
+    );
+    1 << (envelope * 16 + operator * 4 + destination)
+}
+
+impl OrbitFmParams {
+    /// Whether the editor marked this assignment, independent of its amount.
+    pub fn assignment_flag(&self, envelope: usize, operator: usize, destination: usize) -> bool {
+        let bit = assignment_bit(envelope, operator, destination);
+        self.envelope_assignments
+            .lock()
+            .is_ok_and(|flags| *flags & bit != 0)
+    }
+
+    pub fn set_assignment_flag(
+        &self,
+        envelope: usize,
+        operator: usize,
+        destination: usize,
+        assigned: bool,
+    ) {
+        let bit = assignment_bit(envelope, operator, destination);
+        if let Ok(mut flags) = self.envelope_assignments.lock() {
+            if assigned {
+                *flags |= bit;
+            } else {
+                *flags &= !bit;
+            }
+        }
+    }
+}
+
 #[derive(Params)]
 pub struct OrbitFmParams {
     #[skip]
@@ -63,6 +104,11 @@ pub struct OrbitFmParams {
     #[cfg(debug_assertions)]
     #[skip]
     pub debug_sequencer_enabled: DebugSequencerControl,
+
+    /// Bit `envelope * 16 + operator * 4 + destination` marks an envelope
+    /// assignment made in the editor. It is GUI state only: DSP reads amounts.
+    #[persist]
+    pub envelope_assignments: Mutex<u32>,
 
     #[param(
         name = "Master Volume",

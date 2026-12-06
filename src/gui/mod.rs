@@ -7,6 +7,7 @@ use crate::plugin::{OrbitFmParams, OrbitFmParamsParamId as P};
 use crate::visualization::PitchSnapshot;
 use crate::{dsp::operator_pitch::PitchConfigError, plugin::operator_pitch_config};
 
+mod assignment;
 #[cfg(test)]
 mod knob_tests;
 mod operator_panel;
@@ -240,7 +241,13 @@ fn knob_style(
     }
 }
 
-fn main_knob(ui: &mut egui::Ui, state: &Ctx, id: P, label: &str, range: MainKnobRange) {
+fn main_knob(
+    ui: &mut egui::Ui,
+    state: &Ctx,
+    id: P,
+    label: &str,
+    range: MainKnobRange,
+) -> egui::Response {
     let (values, center_index): (&[f64], usize) = match range {
         MainKnobRange::Unit => (&UNIT_VALUES, 0),
         MainKnobRange::EnvelopeTime => (&ENVELOPE_VALUES, 0),
@@ -248,34 +255,46 @@ fn main_knob(ui: &mut egui::Ui, state: &Ctx, id: P, label: &str, range: MainKnob
     };
     let style = knob_style(ui, center_index, -225.0, 45.0);
     ui.vertical(|ui| {
-        widgets::knob(ui, state, id, values, &style);
+        let response = widgets::knob(ui, state, id, values, &style);
         ui.label(egui::RichText::new(label).small());
-    });
+        response
+    })
+    .inner
 }
 
-fn envelope_group(ui: &mut egui::Ui, state: &Ctx, title: &str, ids: [P; 4]) {
-    ui.group(|ui| {
-        // Plain `vertical` keeps the group at its content width; `vertical_centered`
-        // would claim the whole row and push sibling groups out of view.
-        ui.vertical(|ui| {
-            ui.label(egui::RichText::new(title).heading());
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = KNOB_GAP;
-                for ((id, label), range) in ids
-                    .into_iter()
-                    .zip(["Attack", "Decay", "Sustain", "Release"])
-                    .zip([
-                        MainKnobRange::EnvelopeTime,
-                        MainKnobRange::EnvelopeTime,
-                        MainKnobRange::Unit,
-                        MainKnobRange::EnvelopeTime,
-                    ])
-                {
-                    main_knob(ui, state, id, label, range);
-                }
+fn envelope_group(ui: &mut egui::Ui, state: &Ctx, envelope: usize, ids: [P; 4]) {
+    let stroke = if assignment::is_highlighted(ui.ctx(), envelope) {
+        egui::Stroke::new(2.0_f32, assignment::envelope_color(envelope))
+    } else {
+        ui.visuals().widgets.noninteractive.bg_stroke
+    };
+    egui::Frame::group(ui.style())
+        .stroke(stroke)
+        .show(ui, |ui| {
+            // Plain `vertical` keeps the group at its content width; `vertical_centered`
+            // would claim the whole row and push sibling groups out of view.
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    assignment::envelope_square(ui, envelope);
+                    ui.label(egui::RichText::new(format!("Envelope {envelope}")).heading());
+                });
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = KNOB_GAP;
+                    for ((id, label), range) in ids
+                        .into_iter()
+                        .zip(["Attack", "Decay", "Sustain", "Release"])
+                        .zip([
+                            MainKnobRange::EnvelopeTime,
+                            MainKnobRange::EnvelopeTime,
+                            MainKnobRange::Unit,
+                            MainKnobRange::EnvelopeTime,
+                        ])
+                    {
+                        main_knob(ui, state, id, label, range);
+                    }
+                });
             });
         });
-    });
 }
 
 fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
@@ -400,6 +419,7 @@ fn editor_contents(
                 modulation_matrix(ui, state);
                 return;
             }
+            assignment::begin(ui.ctx());
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.heading("Operator Controls");
@@ -448,13 +468,13 @@ fn editor_contents(
                     envelope_group(
                         ui,
                         state,
-                        "Envelope 0",
+                        0,
                         [P::Env0Attack, P::Env0Decay, P::Env0Sustain, P::Env0Release],
                     );
                     envelope_group(
                         ui,
                         state,
-                        "Envelope 1",
+                        1,
                         [P::Env1Attack, P::Env1Decay, P::Env1Sustain, P::Env1Release],
                     );
                 });
@@ -472,6 +492,7 @@ fn editor_contents(
                     main_knob(ui, state, P::MasterVolume, "Master", MainKnobRange::Unit);
                 });
             });
+            assignment::finish(ui.ctx(), state);
         });
 }
 
@@ -635,7 +656,7 @@ mod tests {
         let knob_count = output.shapes.iter().filter(|shape| {
             matches!(&shape.shape, egui::Shape::Circle(circle) if circle.radius == 14.0)
         }).count();
-        assert_eq!(knob_count, 21);
+        assert_eq!(knob_count, 21 + 4, "21 knobs and 4 carrier slots");
         let attack = text_position(&output, "Attack") + egui::vec2(5.0, -40.0);
         let button = |pressed| egui::Event::PointerButton {
             pos: attack,

@@ -156,8 +156,20 @@ pub fn knob<P: Params + ?Sized>(
     values: &[f64],
     style: &KnobStyle,
 ) -> egui::Response {
+    knob_scaled(ui, state, id, values, style, 1.0)
+}
+
+/// Same as [`knob`], drawn at `scale` times the default size.
+pub fn knob_scaled<P: Params + ?Sized>(
+    ui: &mut egui::Ui,
+    state: &PluginContext<P>,
+    id: impl Into<u32>,
+    values: &[f64],
+    style: &KnobStyle,
+    scale: f32,
+) -> egui::Response {
     let id: u32 = id.into();
-    let (rect, response) = ui.allocate_exact_size(KNOB_SIZE, egui::Sense::click_and_drag());
+    let (rect, response) = ui.allocate_exact_size(KNOB_SIZE * scale, egui::Sense::click_and_drag());
     let param_info = || {
         state
             .params()
@@ -286,8 +298,8 @@ pub fn knob<P: Params + ?Sized>(
 
     if ui.is_rect_visible(rect) {
         let painter = ui.painter_at(rect);
-        let center = egui::pos2(rect.center().x, rect.top() + 17.0);
-        let radius = 14.0;
+        let center = egui::pos2(rect.center().x, rect.top() + 17.0 * scale);
+        let radius = 14.0 * scale;
         painter.circle(
             center,
             radius,
@@ -325,10 +337,10 @@ pub fn knob<P: Params + ?Sized>(
             egui::Stroke::new(1.5_f32, style.needle_color),
         );
         painter.text(
-            egui::pos2(rect.center().x, center.y + radius + 1.0),
+            egui::pos2(rect.center().x, center.y + radius + scale),
             egui::Align2::CENTER_TOP,
             state.format_param(id),
-            egui::FontId::proportional(9.0),
+            egui::FontId::proportional(9.0 * scale),
             style.text_color,
         );
     }

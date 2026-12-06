@@ -181,6 +181,14 @@ rate. This lower limit intentionally changes high-pitch behavior even when
 - [X] Hold shift while turning a knob to make finer adjustments.
 - [X] Press up or down arrow keys to increment or decrement the knob value by a small step.
 - [X] Support non linear mappings for the knob values
+- [X] Envelope assignment shortcut on the Main tab: each envelope panel has a
+  colored square that can be dragged onto an operator knob (carrier, modulator,
+  tune, octave) to assign it with amount 0. Hovering the square highlights the
+  compatible knobs and connects it to the knobs already assigned. Hovering an
+  assigned knob shows mini-knobs for its envelope amounts (hovering one
+  highlights its envelope); right-clicking a mini-knob offers "Remove
+  assignation". Assigned state is stored separately from the amount, so an
+  assigned amount of 0 is distinct from no assignment.
 - [ ] Have 3 different coordinates systems to interact with the Orbit spiral:
   - [ ] (tune_pitch, octave_up): the pitch and octave offset of the operator
   - [ ] (x, y): the Cartesian coordinates of the operator on the spiral, derived from its pitch and octave offset

@@ -42,6 +42,8 @@ The 16 operator-to-operator route amounts and four modulator amplitudes are
 host parameters. They are read at audio block boundaries and remain separate
 from each voice's derived `modulator_signal` and `result_pitch`. The editor has
 four per-operator panels and a labeled routing and assignment matrix.
+The Main tab also offers a drag-and-drop envelope assignment shortcut; its
+assigned flags are persisted GUI state, while DSP reads only the amounts.
 The matrix edits signed values through normalized host parameters, so host
 automation and restored state remain visible without direct DSP-state access.
 Each operator also has a host `octave_up` parameter, defaulting to zero. Its
