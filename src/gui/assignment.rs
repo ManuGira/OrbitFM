@@ -4,7 +4,9 @@
 //! [`finish`] then resolves drops, highlights, connection lines and the
 //! mini-knob popup once every rectangle is known.
 
-use super::{Ctx, MATRIX_VALUES, MODULATION_ROWS, PITCH_VALUES, UNIT_VALUES, knob_style, widgets};
+use super::{
+    Ctx, MATRIX_VALUES, MODULATION_ROWS, PITCH_VALUES, UNIT_VALUES, knob_style, theme, widgets,
+};
 use crate::plugin::OrbitFmParamsParamId as P;
 use truce::core::editor::PluginContextReadF32;
 use truce::prelude::*;
@@ -27,10 +29,7 @@ pub(super) struct Target {
 }
 
 pub(super) fn envelope_color(envelope: usize) -> egui::Color32 {
-    [
-        egui::Color32::from_rgb(255, 160, 60),
-        egui::Color32::from_rgb(80, 200, 255),
-    ][envelope]
+    theme::ENVELOPE_COLORS[envelope]
 }
 
 fn assignment_param(envelope: usize, target: Target) -> P {

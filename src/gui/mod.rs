@@ -13,6 +13,7 @@ mod knob_tests;
 mod operator_panel;
 mod pitch_spiral;
 mod refresh;
+mod theme;
 mod widgets;
 
 type Ctx = PluginContext<OrbitFmParams>;
@@ -298,8 +299,10 @@ fn envelope_group(ui: &mut egui::Ui, state: &Ctx, envelope: usize, ids: [P; 4]) 
 }
 
 fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
-    let style = knob_style(ui, 100, -450.0, 270.0);
-    let pitch_style = knob_style(ui, 6400, -450.0, 270.0);
+    let mut style = knob_style(ui, 100, -450.0, 270.0);
+    style.active_arc_color = theme::MATRIX_KNOB_ACTIVE;
+    let mut pitch_style = knob_style(ui, 6400, -450.0, 270.0);
+    pitch_style.active_arc_color = theme::MATRIX_KNOB_ACTIVE;
     ui.group(|ui| {
         ui.vertical(|ui| {
             ui.label(egui::RichText::new("Modulation Matrix").heading());
