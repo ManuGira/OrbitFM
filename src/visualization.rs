@@ -144,16 +144,17 @@ pub const SCOPE_CAPACITY: usize = 4096;
 #[derive(Debug)]
 pub struct ScopeBuffer {
     written: AtomicU64,
-    samples: [[AtomicU32; SCOPE_CAPACITY]; SCOPE_CHANNELS],
+    // Channel-major, heap-allocated so construction never builds a large stack value.
+    samples: Box<[AtomicU32]>,
 }
 
 impl Default for ScopeBuffer {
     fn default() -> Self {
         Self {
             written: AtomicU64::new(0),
-            samples: std::array::from_fn(|_| {
-                std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits()))
-            }),
+            samples: (0..SCOPE_CHANNELS * SCOPE_CAPACITY)
+                .map(|_| AtomicU32::new(0.0_f32.to_bits()))
+                .collect(),
         }
     }
 }
@@ -162,18 +163,16 @@ impl ScopeBuffer {
     pub(crate) fn push(&self, frame: [f32; SCOPE_CHANNELS]) {
         let written = self.written.load(Ordering::Relaxed);
         let slot = written as usize % SCOPE_CAPACITY;
-        for (channel, value) in self.samples.iter().zip(frame) {
-            channel[slot].store(value.to_bits(), Ordering::Relaxed);
+        for (channel, value) in frame.into_iter().enumerate() {
+            self.samples[channel * SCOPE_CAPACITY + slot].store(value.to_bits(), Ordering::Relaxed);
         }
         self.written
             .store(written.wrapping_add(1), Ordering::Release);
     }
 
     pub(crate) fn clear(&self) {
-        for channel in &self.samples {
-            for slot in channel {
-                slot.store(0.0_f32.to_bits(), Ordering::Relaxed);
-            }
+        for slot in &*self.samples {
+            slot.store(0.0_f32.to_bits(), Ordering::Relaxed);
         }
     }
 
@@ -185,7 +184,9 @@ impl ScopeBuffer {
         let start = written.wrapping_sub(len as u64);
         for (offset, value) in out[..len].iter_mut().enumerate() {
             let slot = start.wrapping_add(offset as u64) as usize % SCOPE_CAPACITY;
-            *value = f32::from_bits(self.samples[channel][slot].load(Ordering::Relaxed));
+            *value = f32::from_bits(
+                self.samples[channel * SCOPE_CAPACITY + slot].load(Ordering::Relaxed),
+            );
         }
     }
 }
