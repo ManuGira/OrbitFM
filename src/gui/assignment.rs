@@ -1,17 +1,16 @@
-//! Drag-and-drop shortcut for assigning envelopes to operator knobs.
+//! Drag-and-drop shortcuts for assigning modulation sources to operator knobs.
 //!
 //! Widgets register their screen rectangles while the Main tab is laid out;
 //! [`finish`] then resolves drops, highlights, connection lines and the
 //! mini-knob popup once every rectangle is known.
 
-use super::{
-    Ctx, MATRIX_VALUES, MODULATION_ROWS, PITCH_VALUES, UNIT_VALUES, knob_style, theme, widgets,
-};
+use super::{Ctx, MATRIX_VALUES, MODULATION_ROWS, PITCH_VALUES, knob_style, theme, widgets};
 use crate::plugin::OrbitFmParamsParamId as P;
 use truce::core::editor::PluginContextReadF32;
 use truce::prelude::*;
 
 pub(super) const ENVELOPES: usize = 2;
+const OPERATORS: usize = 4;
 const SQUARE_SIZE: f32 = 18.0;
 const MINI_KNOB_SCALE: f32 = 0.7;
 const HIGHLIGHT_MARGIN: f32 = 3.0;
@@ -28,35 +27,84 @@ pub(super) struct Target {
     pub destination: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    Envelope(usize),
+    Operator(usize),
+}
+
 pub(super) fn envelope_color(envelope: usize) -> egui::Color32 {
     theme::ENVELOPE_COLORS[envelope]
 }
 
-fn assignment_param(envelope: usize, target: Target) -> P {
-    MODULATION_ROWS[4 + envelope].1[target.operator * 5 + 1 + target.destination]
-        .expect("every operator destination has an envelope assignment parameter")
+pub(super) fn operator_color(operator: usize) -> egui::Color32 {
+    theme::OPERATOR_COLORS[operator]
+}
+
+fn source_color(source: Source) -> egui::Color32 {
+    match source {
+        Source::Envelope(index) => envelope_color(index),
+        Source::Operator(index) => operator_color(index),
+    }
+}
+
+fn supports(source: Source, target: Target) -> bool {
+    matches!(source, Source::Envelope(_)) || matches!(target.destination, TUNE | OCTAVE)
+}
+
+fn assignment_param(source: Source, target: Target) -> P {
+    let row = match source {
+        Source::Envelope(index) => OPERATORS + index,
+        Source::Operator(index) => index,
+    };
+    MODULATION_ROWS[row].1[target.operator * 4 + target.destination]
+        .expect("source must support the destination")
 }
 
 /// Active amounts always count as assigned, so older states and host
 /// automation stay visible; the flag distinguishes an assigned zero amount.
-fn is_assigned(state: &Ctx, envelope: usize, target: Target) -> bool {
-    state
-        .params()
-        .assignment_flag(envelope, target.operator, target.destination)
-        || state.get_param_plain(assignment_param(envelope, target)) != 0.0
+fn is_assigned(state: &Ctx, source: Source, target: Target) -> bool {
+    if !supports(source, target) {
+        return false;
+    }
+    let flag = match source {
+        Source::Envelope(index) => {
+            state
+                .params()
+                .assignment_flag(index, target.operator, target.destination)
+        }
+        Source::Operator(index) => state.params().operator_assignment_flag(
+            index,
+            target.operator,
+            target.destination - TUNE,
+        ),
+    };
+    flag || state.get_param_plain(assignment_param(source, target)) != 0.0
 }
 
-fn assign(state: &Ctx, envelope: usize, target: Target) {
-    state
-        .params()
-        .set_assignment_flag(envelope, target.operator, target.destination, true);
+fn set_flag(state: &Ctx, source: Source, target: Target, assigned: bool) {
+    match source {
+        Source::Envelope(index) => {
+            state
+                .params()
+                .set_assignment_flag(index, target.operator, target.destination, assigned)
+        }
+        Source::Operator(index) => state.params().set_operator_assignment_flag(
+            index,
+            target.operator,
+            target.destination - TUNE,
+            assigned,
+        ),
+    }
 }
 
-fn unassign(state: &Ctx, envelope: usize, target: Target) {
-    state
-        .params()
-        .set_assignment_flag(envelope, target.operator, target.destination, false);
-    let id: u32 = assignment_param(envelope, target).into();
+fn assign(state: &Ctx, source: Source, target: Target) {
+    set_flag(state, source, target, true);
+}
+
+fn unassign(state: &Ctx, source: Source, target: Target) {
+    set_flag(state, source, target, false);
+    let id: u32 = assignment_param(source, target).into();
     let zero = state
         .params()
         .param_infos()
@@ -71,9 +119,10 @@ fn unassign(state: &Ctx, envelope: usize, target: Target) {
 struct Frame {
     targets: Vec<(egui::Rect, Target)>,
     squares: [Option<egui::Rect>; ENVELOPES],
-    hovered_square: Option<usize>,
-    dragging: Option<usize>,
-    released: Option<usize>,
+    operator_squares: [Option<egui::Rect>; OPERATORS],
+    hovered_square: Option<Source>,
+    dragging: Option<Source>,
+    released: Option<Source>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -84,7 +133,7 @@ struct Popup {
 }
 
 #[derive(Clone, Copy, Default)]
-struct MiniHover(Option<usize>);
+struct MiniHover(Option<Source>);
 
 fn frame_id() -> egui::Id {
     egui::Id::new("orbitfm.assignment.frame")
@@ -108,17 +157,36 @@ pub(super) fn is_highlighted(ctx: &egui::Context, envelope: usize) -> bool {
     ctx.data(|data| data.get_temp::<MiniHover>(egui::Id::new("orbitfm.assignment.mini_hover")))
         .unwrap_or_default()
         .0
-        == Some(envelope)
+        == Some(Source::Envelope(envelope))
+}
+
+pub(super) fn is_operator_highlighted(ctx: &egui::Context, operator: usize) -> bool {
+    ctx.data(|data| data.get_temp::<MiniHover>(egui::Id::new("orbitfm.assignment.mini_hover")))
+        .unwrap_or_default()
+        .0
+        == Some(Source::Operator(operator))
 }
 
 /// Colored drag handle; dropping it on an operator knob assigns the envelope.
 pub(super) fn envelope_square(ui: &mut egui::Ui, envelope: usize) {
+    source_square(ui, Source::Envelope(envelope));
+}
+
+pub(super) fn operator_square(ui: &mut egui::Ui, operator: usize) {
+    source_square(ui, Source::Operator(operator));
+}
+
+fn source_square(ui: &mut egui::Ui, source: Source) {
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(SQUARE_SIZE, SQUARE_SIZE),
         egui::Sense::click_and_drag(),
     );
     let active = response.hovered() || response.dragged();
-    let stroke = if active || is_highlighted(ui.ctx(), envelope) {
+    let highlighted = match source {
+        Source::Envelope(index) => is_highlighted(ui.ctx(), index),
+        Source::Operator(index) => is_operator_highlighted(ui.ctx(), index),
+    };
+    let stroke = if active || highlighted {
         egui::Stroke::new(2.0_f32, ui.visuals().strong_text_color())
     } else {
         egui::Stroke::NONE
@@ -126,20 +194,23 @@ pub(super) fn envelope_square(ui: &mut egui::Ui, envelope: usize) {
     ui.painter().rect(
         rect,
         3.0,
-        envelope_color(envelope),
+        source_color(source),
         stroke,
         egui::StrokeKind::Outside,
     );
     response.clone().on_hover_cursor(egui::CursorIcon::Grab);
     with_frame(ui.ctx(), |frame| {
-        frame.squares[envelope] = Some(rect);
+        match source {
+            Source::Envelope(index) => frame.squares[index] = Some(rect),
+            Source::Operator(index) => frame.operator_squares[index] = Some(rect),
+        }
         if response.dragged() {
-            frame.dragging = Some(envelope);
+            frame.dragging = Some(source);
         } else if response.hovered() {
-            frame.hovered_square = Some(envelope);
+            frame.hovered_square = Some(source);
         }
         if response.drag_stopped() {
-            frame.released = Some(envelope);
+            frame.released = Some(source);
         }
     });
 }
@@ -187,22 +258,23 @@ pub(super) fn finish(ctx: &egui::Context, state: &Ctx) {
     let frame = with_frame(ctx, |frame| frame.clone());
     let pointer = ctx.pointer_latest_pos();
 
-    if let Some(envelope) = frame.released
+    if let Some(source) = frame.released
         && let Some((_, target)) = target_at(&frame, pointer)
-        && !is_assigned(state, envelope, target)
+        && supports(source, target)
+        && !is_assigned(state, source, target)
     {
-        assign(state, envelope, target);
+        assign(state, source, target);
     }
 
-    if let Some(envelope) = frame.dragging.or(frame.hovered_square) {
-        paint_connections(ctx, state, &frame, envelope, pointer);
+    if let Some(source) = frame.dragging.or(frame.hovered_square) {
+        paint_connections(ctx, state, &frame, source, pointer);
     }
 
-    let hovered_envelope = show_popup(ctx, state, &frame, pointer);
+    let hovered_source = show_popup(ctx, state, &frame, pointer);
     ctx.data_mut(|data| {
         data.insert_temp(
             egui::Id::new("orbitfm.assignment.mini_hover"),
-            MiniHover(hovered_envelope),
+            MiniHover(hovered_source),
         )
     });
 }
@@ -211,32 +283,39 @@ fn paint_connections(
     ctx: &egui::Context,
     state: &Ctx,
     frame: &Frame,
-    envelope: usize,
+    source: Source,
     pointer: Option<egui::Pos2>,
 ) {
-    let Some(square) = frame.squares[envelope] else {
+    let square = match source {
+        Source::Envelope(index) => frame.squares[index],
+        Source::Operator(index) => frame.operator_squares[index],
+    };
+    let Some(square) = square else {
         return;
     };
-    let color = envelope_color(envelope);
+    let color = source_color(source);
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
         egui::Id::new("orbitfm.assignment.overlay"),
     ));
     for &(rect, target) in &frame.targets {
+        if !supports(source, target) {
+            continue;
+        }
         painter.rect_stroke(
             rect.expand(HIGHLIGHT_MARGIN),
             4.0,
             egui::Stroke::new(1.5_f32, color),
             egui::StrokeKind::Outside,
         );
-        if is_assigned(state, envelope, target) {
+        if is_assigned(state, source, target) {
             painter.line_segment(
                 [square.center(), rect.center()],
                 egui::Stroke::new(2.0_f32, color),
             );
         }
     }
-    if frame.dragging == Some(envelope)
+    if frame.dragging == Some(source)
         && let Some(pointer) = pointer
     {
         painter.line_segment(
@@ -246,13 +325,13 @@ fn paint_connections(
     }
 }
 
-/// Shows mini-knobs for the hovered assigned knob; returns the hovered mini-knob's envelope.
+/// Shows mini-knobs for the hovered assigned knob and reports their hovered source.
 fn show_popup(
     ctx: &egui::Context,
     state: &Ctx,
     frame: &Frame,
     pointer: Option<egui::Pos2>,
-) -> Option<usize> {
+) -> Option<Source> {
     let popup_id = egui::Id::new("orbitfm.assignment.popup");
     let previous = ctx
         .data(|data| data.get_temp::<Popup>(popup_id))
@@ -267,11 +346,10 @@ fn show_popup(
     let hovered = target_at(frame, pointer)
         .map(|(_, target)| target)
         .filter(|&target| {
-            frame.dragging.is_none()
-                && (0..ENVELOPES).any(|envelope| is_assigned(state, envelope, target))
+            frame.dragging.is_none() && sources().any(|source| is_assigned(state, source, target))
         });
     let mut next = Popup::default();
-    let mut hovered_envelope = None;
+    let mut hovered_source = None;
     if let Some(target) = kept.or(hovered)
         && let Some(&(anchor, _)) = frame.targets.iter().find(|(_, t)| *t == target)
     {
@@ -281,15 +359,15 @@ fn show_popup(
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        for envelope in 0..ENVELOPES {
-                            if is_assigned(state, envelope, target) {
+                        for source in sources() {
+                            if is_assigned(state, source, target) {
                                 mini_knob(
                                     ui,
                                     state,
-                                    envelope,
+                                    source,
                                     target,
                                     &mut next,
-                                    &mut hovered_envelope,
+                                    &mut hovered_source,
                                 );
                             }
                         }
@@ -300,41 +378,51 @@ fn show_popup(
         next.rect = Some(response.response.rect);
     }
     ctx.data_mut(|data| data.insert_temp(popup_id, next));
-    hovered_envelope
+    hovered_source
+}
+
+fn sources() -> impl Iterator<Item = Source> {
+    (0..ENVELOPES)
+        .map(Source::Envelope)
+        .chain((0..OPERATORS).map(Source::Operator))
 }
 
 fn mini_knob(
     ui: &mut egui::Ui,
     state: &Ctx,
-    envelope: usize,
+    source: Source,
     target: Target,
     popup: &mut Popup,
-    hovered_envelope: &mut Option<usize>,
+    hovered_source: &mut Option<Source>,
 ) {
-    let mut style = if matches!(target.destination, MODULATOR | TUNE) {
+    let mut style = if target.destination == TUNE {
         knob_style(ui, 6400, -450.0, 270.0)
     } else {
         knob_style(ui, 100, -450.0, 270.0)
     };
-    style.active_arc_color = envelope_color(envelope);
+    style.active_arc_color = source_color(source);
     let values = mini_knob_values(target.destination);
     ui.vertical(|ui| {
         let response = widgets::knob_scaled(
             ui,
             state,
-            assignment_param(envelope, target),
+            assignment_param(source, target),
             values,
             &style,
             MINI_KNOB_SCALE,
         );
-        ui.label(egui::RichText::new(format!("Env {envelope}")).small());
+        let label = match source {
+            Source::Envelope(index) => format!("Env {index}"),
+            Source::Operator(index) => format!("Op {index}"),
+        };
+        ui.label(egui::RichText::new(label).small());
         if response.hovered() || response.dragged() {
-            *hovered_envelope = Some(envelope);
+            *hovered_source = Some(source);
         }
         popup.keep_open |= response.dragged();
         let menu = response.context_menu(|ui| {
             if ui.button("Remove assignation").clicked() {
-                unassign(state, envelope, target);
+                unassign(state, source, target);
                 ui.close();
             }
         });
@@ -344,9 +432,8 @@ fn mini_knob(
 
 fn mini_knob_values(destination: usize) -> &'static [f64] {
     match destination {
-        MODULATOR | TUNE => &PITCH_VALUES,
-        OCTAVE => &UNIT_VALUES,
-        CARRIER => &MATRIX_VALUES,
+        TUNE => &PITCH_VALUES,
+        CARRIER | MODULATOR | OCTAVE => &MATRIX_VALUES,
         _ => unreachable!("assignment destinations are carrier, modulator, tune, or octave"),
     }
 }
@@ -411,6 +498,18 @@ mod tests {
     fn drag_square(context: &egui::Context, state: &Ctx, envelope: usize, end: egui::Pos2) {
         let frame = layout(context, state);
         let start = frame.squares[envelope].expect("square").center();
+        drag_from(context, state, start, end);
+    }
+
+    fn drag_operator(context: &egui::Context, state: &Ctx, operator: usize, end: egui::Pos2) {
+        let frame = layout(context, state);
+        let start = frame.operator_squares[operator]
+            .expect("operator square")
+            .center();
+        drag_from(context, state, start, end);
+    }
+
+    fn drag_from(context: &egui::Context, state: &Ctx, start: egui::Pos2, end: egui::Pos2) {
         let primary = egui::PointerButton::Primary;
         render(
             context,
@@ -439,13 +538,16 @@ mod tests {
             destination: TUNE,
         };
         let end = target_center(&layout(&context, &state), 1, TUNE);
-        assert!(!is_assigned(&state, 1, target));
+        assert!(!is_assigned(&state, Source::Envelope(1), target));
 
         drag_square(&context, &state, 1, end);
 
         assert!(state.params().assignment_flag(1, 1, TUNE));
-        assert!(is_assigned(&state, 1, target));
-        assert_eq!(state.get_param_plain(assignment_param(1, target)), 0.0);
+        assert!(is_assigned(&state, Source::Envelope(1), target));
+        assert_eq!(
+            state.get_param_plain(assignment_param(Source::Envelope(1), target)),
+            0.0
+        );
         assert!(!state.params().assignment_flag(0, 1, TUNE));
     }
 
@@ -461,10 +563,10 @@ mod tests {
     fn mini_knob_value_ranges_match_assignment_destinations() {
         assert_eq!(mini_knob_values(CARRIER).first(), Some(&-1.0));
         assert_eq!(mini_knob_values(CARRIER).last(), Some(&1.0));
-        assert_eq!(mini_knob_values(OCTAVE).first(), Some(&0.0));
+        assert_eq!(mini_knob_values(OCTAVE).first(), Some(&-1.0));
         assert_eq!(mini_knob_values(OCTAVE).last(), Some(&1.0));
-        assert_eq!(mini_knob_values(MODULATOR).first(), Some(&-64.0));
-        assert_eq!(mini_knob_values(MODULATOR).last(), Some(&64.0));
+        assert_eq!(mini_knob_values(MODULATOR).first(), Some(&-1.0));
+        assert_eq!(mini_knob_values(MODULATOR).last(), Some(&1.0));
         assert_eq!(mini_knob_values(TUNE).first(), Some(&-64.0));
         assert_eq!(mini_knob_values(TUNE).last(), Some(&64.0));
     }
@@ -479,7 +581,10 @@ mod tests {
             operator: 0,
             destination: CARRIER,
         };
-        assert_eq!(state.get_param_plain(assignment_param(0, target)), 1.0);
+        assert_eq!(
+            state.get_param_plain(assignment_param(Source::Envelope(0), target)),
+            1.0
+        );
         assert!(!state.params().assignment_flag(0, 0, CARRIER));
     }
 
@@ -588,8 +693,11 @@ mod tests {
         render(&context, &state, vec![button(entry, primary, false)]);
         render(&context, &state, vec![]);
 
-        assert!(!is_assigned(&state, 0, target));
-        assert_eq!(state.get_param_plain(assignment_param(0, target)), 0.0);
+        assert!(!is_assigned(&state, Source::Envelope(0), target));
+        assert_eq!(
+            state.get_param_plain(assignment_param(Source::Envelope(0), target)),
+            0.0
+        );
     }
 
     #[test]
@@ -600,5 +708,135 @@ mod tests {
         restored.load_persist(&source.serialize_persist());
         assert!(restored.assignment_flag(1, 3, MODULATOR));
         assert!(!restored.assignment_flag(0, 3, MODULATOR));
+    }
+
+    #[test]
+    fn operator_drop_supports_tune_octave_and_self_routing_but_not_other_targets() {
+        let context = egui::Context::default();
+        let state = knob_tests::tests::layout_test_context();
+        let frame = layout(&context, &state);
+        drag_operator(&context, &state, 2, target_center(&frame, 2, TUNE));
+        drag_operator(&context, &state, 2, target_center(&frame, 1, OCTAVE));
+        drag_operator(&context, &state, 2, target_center(&frame, 3, MODULATOR));
+        drag_operator(&context, &state, 2, target_center(&frame, 3, CARRIER));
+        assert!(state.params().operator_assignment_flag(2, 2, 0));
+        assert!(state.params().operator_assignment_flag(2, 1, 1));
+        assert!(!state.params().operator_assignment_flag(2, 3, 0));
+        assert!(!state.params().operator_assignment_flag(2, 3, 1));
+        assert_eq!(state.get_param_plain(P::Route2To2Tune), 0.0);
+        assert_eq!(state.get_param_plain(P::Route2To1Octave), 0.0);
+    }
+
+    #[test]
+    fn operator_assignment_popup_and_removal_preserve_other_sources() {
+        let context = egui::Context::default();
+        let state = knob_tests::tests::layout_test_context();
+        let target = Target {
+            operator: 1,
+            destination: TUNE,
+        };
+        state.params().set_assignment_flag(0, 1, TUNE, true);
+        state.params().set_operator_assignment_flag(3, 1, 0, true);
+        let knob = target_center(&layout(&context, &state), 1, TUNE);
+        render(&context, &state, vec![egui::Event::PointerMoved(knob)]);
+        let output = render(&context, &state, vec![]);
+        assert!(has_text(&output, "Env 0"));
+        assert!(has_text(&output, "Op 3"));
+
+        let id: u32 = P::Route3To1Tune.into();
+        state.automate(id, 0.75);
+        assert_ne!(state.get_param_plain(P::Route3To1Tune), 0.0);
+        unassign(&state, Source::Operator(3), target);
+        assert!(!is_assigned(&state, Source::Operator(3), target));
+        assert_eq!(state.get_param_plain(P::Route3To1Tune), 0.0);
+        assert!(is_assigned(&state, Source::Envelope(0), target));
+    }
+
+    #[test]
+    fn operator_popup_supports_highlight_and_context_menu_removal() {
+        let context = egui::Context::default();
+        let state = knob_tests::tests::layout_test_context();
+        let target = Target {
+            operator: 2,
+            destination: OCTAVE,
+        };
+        let frame = layout(&context, &state);
+        let knob = target_center(&frame, 2, OCTAVE);
+        drag_operator(&context, &state, 1, knob);
+        let id: u32 = P::Route1To2Octave.into();
+        state.automate(id, 0.75);
+        drag_operator(&context, &state, 1, knob);
+        assert_eq!(state.get_param_plain(P::Route1To2Octave), 0.5);
+
+        render(&context, &state, vec![egui::Event::PointerMoved(knob)]);
+        let output = render(&context, &state, vec![]);
+        assert!(has_text(&output, "Op 1"));
+        let anchor = frame
+            .targets
+            .iter()
+            .find(|(_, candidate)| *candidate == target)
+            .unwrap()
+            .0;
+        let mini = anchor.left_bottom() + egui::vec2(12.0, 14.0);
+        render(&context, &state, vec![egui::Event::PointerMoved(mini)]);
+        render(&context, &state, vec![]);
+        assert!(is_operator_highlighted(&context, 1));
+        let secondary = egui::PointerButton::Secondary;
+        render(&context, &state, vec![button(mini, secondary, true)]);
+        render(&context, &state, vec![button(mini, secondary, false)]);
+        let output = render(&context, &state, vec![]);
+        let entry = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(shape) if shape.galley.job.text == "Remove assignation" => {
+                    Some(shape.pos + egui::vec2(4.0, 4.0))
+                }
+                _ => None,
+            })
+            .expect("operator assignment context menu");
+        let primary = egui::PointerButton::Primary;
+        render(&context, &state, vec![egui::Event::PointerMoved(entry)]);
+        render(&context, &state, vec![button(entry, primary, true)]);
+        render(&context, &state, vec![button(entry, primary, false)]);
+        assert!(!state.params().operator_assignment_flag(1, 2, 1));
+        assert_eq!(state.get_param_plain(P::Route1To2Octave), 0.0);
+    }
+
+    #[test]
+    fn operator_automation_is_visible_and_flags_are_persisted() {
+        let state = knob_tests::tests::layout_test_context();
+        let target = Target {
+            operator: 0,
+            destination: OCTAVE,
+        };
+        let id: u32 = P::Route1To0Octave.into();
+        state.automate(id, 0.75);
+        assert!(is_assigned(&state, Source::Operator(1), target));
+        assign(&state, Source::Operator(1), target);
+        let restored = OrbitFmParams::default();
+        restored.load_persist(&state.params().serialize_persist());
+        assert!(restored.operator_assignment_flag(1, 0, 1));
+        assert!(!restored.operator_assignment_flag(1, 0, 0));
+    }
+
+    #[test]
+    fn hovering_operator_draws_connections_for_its_assigned_destinations() {
+        let context = egui::Context::default();
+        let state = knob_tests::tests::layout_test_context();
+        state.params().set_operator_assignment_flag(2, 1, 0, true);
+        state.params().set_operator_assignment_flag(2, 2, 1, true);
+        let frame = layout(&context, &state);
+        let count_lines = |output: &egui::FullOutput| {
+            output
+                .shapes
+                .iter()
+                .filter(|clipped| matches!(clipped.shape, egui::Shape::LineSegment { .. }))
+                .count()
+        };
+        let idle = count_lines(&render(&context, &state, vec![]));
+        let square = frame.operator_squares[2].unwrap().center();
+        render(&context, &state, vec![egui::Event::PointerMoved(square)]);
+        assert_eq!(count_lines(&render(&context, &state, vec![])), idle + 2);
     }
 }

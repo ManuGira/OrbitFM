@@ -13,22 +13,22 @@
 ## feature requirements
 ### Operator modulating matrix
 Each operator can modulate any operator, including itself for self-feedback.
-The routing matrix is made of finite float numbers in range -1..=1. All routes
-use the source operator's previous-sample `modulator_signal`, allowing
-arbitrary routing cycles with a one-sample delay. The matrix is indexed
-`[source][destination]`, and every amount defaults to zero.
+Each source-to-operator pair has independent Tune (-64..=64 semitones) and
+Octave (-1..=1) amounts. All routes use the source operator's previous-sample
+`modulator_signal`, allowing arbitrary routing cycles with a one-sample delay.
+Both matrices are indexed `[source][destination]` and default to zero.
 
 #### Control and numerical contract
 
 - Each operator's `modulator_amplitude` is a linear host control in
-  -64..=64 semitones, with a default of 0. Reject non-finite or out-of-range
+  -1..=1, with a default of 0. Reject non-finite or out-of-range
   updates and keep the last valid value.
 - Route and modulator-amplitude changes, including host automation, take
   effect at the next audio block boundary for active voices. They preserve
   previous-sample history; a changed route uses the source's preceding sample
   on the first sample of the new block.
 - Reject a routing-matrix update atomically if any entry is non-finite or
-  outside -1..=1. Return an error, preserve the previous valid matrix, and
+  outside the range for its destination. Return an error, preserve the previous valid matrix, and
   continue rendering with it rather than muting audio. GUI controls remain
   bounded; engine-side validation protects other callers and invalid state.
 - `tune_pitch` accepts any finite semitone value and has no fixed range. Reject
@@ -41,9 +41,9 @@ arbitrary routing cycles with a one-sample delay. The matrix is indexed
   frequency to 0..=0.245 times the sample rate; the octave-up output is twice
   that frequency and remains at or below 0.49 times the sample rate. Very low
   finite pitches may underflow to 0 Hz.
-- Two modulator assignments in -64..=64 semitones plus the knob in
-  -64..=64 yield an unclamped modulator level in -192..=192 semitones.
-  Four signed routes can sum to pitch modulation in -768..=768 semitones.
+- Two modulator assignments in -1..=1 plus the knob in -1..=1 yield an
+  unclamped modulator level in -3..=3. Four Tune routes can sum to
+  modulation in -768..=768 semitones.
   These are modulation bounds, not a global `result_pitch` bound.
 - Previous-sample history starts at zero independently for each voice and is
   cleared on note-on/retrigger, voice stealing, retirement, reset, and
@@ -61,11 +61,12 @@ In the core of the vst, Operator frequencies are defined in Hz. But for the user
   limits the shared lower frequency to 0..=0.245 times the sample rate; the
   upper output is exactly twice that lower frequency. The effective frequency
   is therefore calculated as follows:
- - `result_pitch=base_pitch+sum(previous_sample(other.modulator_signal) * routing_amount)`
-   - `base_pitch=ref_pitch+tune_pitch`
+ - `result_pitch=base_pitch`
+   - `base_pitch=ref_pitch+effective_tune`
      - `ref_pitch` is the reference pitch of the operator (see Operator references)
-     - `tune_pitch` is the finite semitone tuning pitch applied to the operator; it has no fixed numeric range. Its effective value is the host tuning plus the signed envelope tune contributions.
-   - Each `other.modulator_signal` is the pitch modulation from one operator. Each previous-sample signal is multiplied by its route amount from the modulation matrix before the contributions are summed.
+     - `effective_tune` is host tuning plus the signed envelope Tune
+       contributions and previous-sample operator signals weighted by Tune routes.
+       The engine accepts any finite host tuning.
 
 #### Operator references
 Each operator have a frequency reference `ref_pitch`. Default is midi input. User can choose to assign `ref_pitch` to either:
@@ -89,8 +90,7 @@ to any of the four operators.
   D=0.1 s, S=0.7, R=0.1 s. The independent DSP component still accepts
   zero-duration stages, which complete immediately.
 - Each operator has independent carrier and modulator amounts for each
-  envelope: carrier amounts are in -1..=1 and modulator amounts in
-  -64..=64 semitones. Each envelope advances once per voice per sample,
+  envelope, both in -1..=1. Each envelope advances once per voice per sample,
   regardless of the number of assignments.
 - Each envelope also has independent tune amounts in -64..=64 semitones and
   octave-blend amounts in -1..=1 for every operator. All new amounts default
@@ -99,7 +99,8 @@ to any of the four operators.
   weighted octave contributions to the host octave blend and clamp the final
   blend to 0..=1. Host parameter values are never overwritten.
 - Envelope outputs are in 0..=1 and weighted contributions add without
-  clamping. Zero means unassigned. Invalid updates are rejected atomically.
+  clamping. A zero amount contributes nothing; GUI assignment flags can retain
+  an assigned zero. Invalid updates are rejected atomically.
 - Note-on starts envelope state at zero; note-off releases from its current
   level. Voice stealing and reset clear that voice's state. Envelope times
   remain time-based across sample-rate changes. Parameter and assignment
@@ -121,17 +122,17 @@ self-feedback). The raw signal feeds two independent paths:
  - `carrier_signal = raw_signal * carrier_level`
  - `modulator_signal = raw_signal * modulator_level`
 
-The `this.modulator_amplitude` is a linear host control in -64..=64 semitones
-and defaults to 0. The `this.modulator_signal` is interpreted in semitones and
-is used to modulate another operator's pitch. The host knob is not overwritten
+The `this.modulator_amplitude` is a linear host control in -1..=1 and defaults
+to 0. The `this.modulator_signal` is a signed source for Tune and Octave
+routes. The host knob is not overwritten
 by the per-voice envelope contributions. A negative carrier level inverts its
 signal, and the carrier and modulator levels can exceed their individual
 control ranges.
 
-Each destination sums its incoming `previous_sample(modulator_signal) *
-routing_amount` contributions. Route amounts are finite values in -1..=1;
-negative values invert a route's polarity. Keep the sum in semitones when
-calculating `result_pitch`. For frequency conversion, use `min(result_pitch, 123)` as the pitch input,
+Each destination separately sums incoming `previous_sample(modulator_signal) *
+routing_amount` contributions for Tune and Octave. Negative values invert a
+route's polarity. Tune is added before resolving base-pitch references; Octave
+is added to the blend before its final clamp. For frequency conversion, use `min(result_pitch, 123)` as the pitch input,
 then apply the specified pitch-to-frequency formula. Limit the shared lower
 frequency to 0..=0.245 times the sample rate; the upper output is exactly twice
 the lower frequency and is consequently limited to 0..=0.49 times the sample
@@ -154,8 +155,8 @@ from it even when the blend selects only one endpoint. Blend changes and
 pitch modulation change neither phase nor routing history.
 
 Each operator has a linear host parameter `octave_up` in 0..=1, default 0.
-The per-voice `octave_up` used below is the host value plus the envelope
-contributions, clamped to 0..=1.
+The per-voice `octave_up` used below is the host value plus envelope and
+operator contributions, clamped once to 0..=1.
 Calculate
 `raw_signal = (1 - octave_up) * lower + octave_up * upper`. Endpoints select
 their respective sine output and intermediate values are a linear crossfade.
@@ -189,6 +190,10 @@ rate. This lower limit intentionally changes high-pitch behavior even when
   highlights its envelope); right-clicking a mini-knob offers "Remove
   assignation". Assigned state is stored separately from the amount, so an
   assigned amount of 0 is distinct from no assignment.
+- [X] Each operator panel has a colored square with the same shortcut for
+  Tune and Octave destinations, including self-routes. Assigned knobs show
+  both envelope and operator mini-knobs; operator assignment flags are
+  persisted separately from envelope flags and route amounts.
 - [ ] Have 3 different coordinates systems to interact with the Orbit spiral:
   - [ ] (tune_pitch, octave_up): the pitch and octave offset of the operator
   - [ ] (x, y): the Cartesian coordinates of the operator on the spiral, derived from its pitch and octave offset
