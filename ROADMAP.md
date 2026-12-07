@@ -580,11 +580,12 @@ and voice and master mixing.
 
 **Status: In progress; the feature is not exposed or complete.**
 
-Shared forward/inverse spiral geometry and a DSP-level center reference have
-been added. The existing display uses the shared forward geometry, and tests
-cover the origin, seams, square corners, off-scale pitches, and sub-center
-reference pitches. The center reference is not yet a host parameter choice,
-and the inverse mapping is not yet used by the signal path.
+Shared forward/inverse spiral geometry, normalized slot interpretation, and
+a DSP-level center reference have been added. The existing display uses the
+shared forward geometry, and tests cover coordinate mapping, the origin, seams,
+square corners, off-scale pitches, and sub-center reference pitches. The center
+reference is not yet a host parameter choice, and coordinate interpretation
+is not yet used by the signal path.
 
 Remaining implementation and acceptance work:
 
@@ -593,7 +594,7 @@ Remaining implementation and acceptance work:
   are slots: retain normalized positions and assignments when switching. Tune
   maps to X and Octave to Y; the spiral position and sound need not be retained.
   Use standard normalized-range conversion on both axes: for example, X=100
-  in -123..=123 maps to approximately Tune=51.2 in -64..=64.
+  in -123..=123 maps to approximately Tune=52.03 in -64..=64.
 - [ ] Use the shared spiral in semitone units, with X increasing right, Y
   increasing up, and each axis spanning the displayed maximum radius
   (-266..=266 with the current display limits). Resolve X/Y as a virtual

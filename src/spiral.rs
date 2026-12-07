@@ -2,6 +2,8 @@
 
 pub const SPIRAL_CENTER_PITCH: f32 = -64.0;
 pub const SPIRAL_TURN_PITCH: f32 = 12.0;
+pub const DISPLAY_PITCH_MAX: f32 = 190.0;
+pub const SPIRAL_MAX_RADIUS: f32 = DISPLAY_PITCH_MAX - SPIRAL_CENTER_PITCH + SPIRAL_TURN_PITCH;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpiralPoint {

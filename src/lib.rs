@@ -7,6 +7,7 @@ mod engine;
 mod gui;
 #[cfg(feature = "standalone")]
 mod knob_playground;
+pub mod operator_coordinates;
 mod plugin;
 pub mod spiral;
 mod visualization;

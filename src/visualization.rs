@@ -1,12 +1,11 @@
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
+pub use crate::spiral::{DISPLAY_PITCH_MAX, SpiralPoint};
 use crate::spiral::{SPIRAL_CENTER_PITCH, pitch_to_point};
-pub use crate::spiral::{SPIRAL_TURN_PITCH, SpiralPoint};
 
 pub const VOICE_CAPACITY: usize = 16;
 pub const OPERATOR_COUNT: usize = 4;
 pub const DISPLAY_PITCH_MIN: f32 = SPIRAL_CENTER_PITCH;
-pub const DISPLAY_PITCH_MAX: f32 = 190.0;
 
 const SNAPSHOT_READ_RETRIES: usize = 8;
 
