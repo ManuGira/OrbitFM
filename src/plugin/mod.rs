@@ -45,54 +45,122 @@ fn envelope_config(params: &OrbitFmParams) -> EnvelopeConfig {
                 &params.env1_sustain,
                 &params.env1_release,
             ),
+            param(
+                &params.env2_attack,
+                &params.env2_decay,
+                &params.env2_sustain,
+                &params.env2_release,
+            ),
+            param(
+                &params.env3_attack,
+                &params.env3_decay,
+                &params.env3_sustain,
+                &params.env3_release,
+            ),
         ],
         carrier_assignments: [
             [
                 params.env0_op0_carrier.read(),
                 params.env1_op0_carrier.read(),
+                params.env2_op0_carrier.read(),
+                params.env3_op0_carrier.read(),
             ],
             [
                 params.env0_op1_carrier.read(),
                 params.env1_op1_carrier.read(),
+                params.env2_op1_carrier.read(),
+                params.env3_op1_carrier.read(),
             ],
             [
                 params.env0_op2_carrier.read(),
                 params.env1_op2_carrier.read(),
+                params.env2_op2_carrier.read(),
+                params.env3_op2_carrier.read(),
             ],
             [
                 params.env0_op3_carrier.read(),
                 params.env1_op3_carrier.read(),
+                params.env2_op3_carrier.read(),
+                params.env3_op3_carrier.read(),
             ],
         ],
         modulator_assignments: [
             [
                 params.env0_op0_modulator.read(),
                 params.env1_op0_modulator.read(),
+                params.env2_op0_modulator.read(),
+                params.env3_op0_modulator.read(),
             ],
             [
                 params.env0_op1_modulator.read(),
                 params.env1_op1_modulator.read(),
+                params.env2_op1_modulator.read(),
+                params.env3_op1_modulator.read(),
             ],
             [
                 params.env0_op2_modulator.read(),
                 params.env1_op2_modulator.read(),
+                params.env2_op2_modulator.read(),
+                params.env3_op2_modulator.read(),
             ],
             [
                 params.env0_op3_modulator.read(),
                 params.env1_op3_modulator.read(),
+                params.env2_op3_modulator.read(),
+                params.env3_op3_modulator.read(),
             ],
         ],
         tune_assignments: [
-            [params.env0_op0_tune.read(), params.env1_op0_tune.read()],
-            [params.env0_op1_tune.read(), params.env1_op1_tune.read()],
-            [params.env0_op2_tune.read(), params.env1_op2_tune.read()],
-            [params.env0_op3_tune.read(), params.env1_op3_tune.read()],
+            [
+                params.env0_op0_tune.read(),
+                params.env1_op0_tune.read(),
+                params.env2_op0_tune.read(),
+                params.env3_op0_tune.read(),
+            ],
+            [
+                params.env0_op1_tune.read(),
+                params.env1_op1_tune.read(),
+                params.env2_op1_tune.read(),
+                params.env3_op1_tune.read(),
+            ],
+            [
+                params.env0_op2_tune.read(),
+                params.env1_op2_tune.read(),
+                params.env2_op2_tune.read(),
+                params.env3_op2_tune.read(),
+            ],
+            [
+                params.env0_op3_tune.read(),
+                params.env1_op3_tune.read(),
+                params.env2_op3_tune.read(),
+                params.env3_op3_tune.read(),
+            ],
         ],
         octave_assignments: [
-            [params.env0_op0_octave.read(), params.env1_op0_octave.read()],
-            [params.env0_op1_octave.read(), params.env1_op1_octave.read()],
-            [params.env0_op2_octave.read(), params.env1_op2_octave.read()],
-            [params.env0_op3_octave.read(), params.env1_op3_octave.read()],
+            [
+                params.env0_op0_octave.read(),
+                params.env1_op0_octave.read(),
+                params.env2_op0_octave.read(),
+                params.env3_op0_octave.read(),
+            ],
+            [
+                params.env0_op1_octave.read(),
+                params.env1_op1_octave.read(),
+                params.env2_op1_octave.read(),
+                params.env3_op1_octave.read(),
+            ],
+            [
+                params.env0_op2_octave.read(),
+                params.env1_op2_octave.read(),
+                params.env2_op2_octave.read(),
+                params.env3_op2_octave.read(),
+            ],
+            [
+                params.env0_op3_octave.read(),
+                params.env1_op3_octave.read(),
+                params.env2_op3_octave.read(),
+                params.env3_op3_octave.read(),
+            ],
         ],
     }
 }
@@ -260,5 +328,29 @@ impl PluginLogic for OrbitFm {
 
     fn editor(params: Arc<Self::Params>) -> Box<dyn Editor> {
         crate::gui::editor(params)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::envelope_config;
+    use crate::plugin::OrbitFmParams;
+
+    #[test]
+    fn fourth_envelope_host_parameters_reach_the_dsp_config() {
+        let params = OrbitFmParams::default();
+        params.env3_attack.set_value(0.25);
+        params.env3_op2_carrier.set_value(-0.5);
+        params.env3_op1_modulator.set_value(0.75);
+        params.env3_op0_tune.set_value(12.0);
+        params.env3_op3_octave.set_value(-0.25);
+
+        let config = envelope_config(&params);
+
+        assert_eq!(config.params[3].attack_s, 0.25);
+        assert_eq!(config.carrier_assignments[2][3], -0.5);
+        assert_eq!(config.modulator_assignments[1][3], 0.75);
+        assert_eq!(config.tune_assignments[0][3], 12.0);
+        assert_eq!(config.octave_assignments[3][3], -0.25);
     }
 }

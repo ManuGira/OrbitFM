@@ -268,6 +268,12 @@ mod tests {
             &params.env1_attack,
             &params.env1_decay,
             &params.env1_release,
+            &params.env2_attack,
+            &params.env2_decay,
+            &params.env2_release,
+            &params.env3_attack,
+            &params.env3_decay,
+            &params.env3_release,
         ] {
             assert_eq!(param.info.range.min(), 0.001);
             assert_eq!(param.info.range.max(), 10.0);
@@ -288,6 +294,14 @@ mod tests {
             &params.env1_op1_carrier,
             &params.env1_op2_carrier,
             &params.env1_op3_carrier,
+            &params.env2_op0_carrier,
+            &params.env2_op1_carrier,
+            &params.env2_op2_carrier,
+            &params.env2_op3_carrier,
+            &params.env3_op0_carrier,
+            &params.env3_op1_carrier,
+            &params.env3_op2_carrier,
+            &params.env3_op3_carrier,
         ];
         let modulator_assignments = [
             &params.env0_op0_modulator,
@@ -298,6 +312,14 @@ mod tests {
             &params.env1_op1_modulator,
             &params.env1_op2_modulator,
             &params.env1_op3_modulator,
+            &params.env2_op0_modulator,
+            &params.env2_op1_modulator,
+            &params.env2_op2_modulator,
+            &params.env2_op3_modulator,
+            &params.env3_op0_modulator,
+            &params.env3_op1_modulator,
+            &params.env3_op2_modulator,
+            &params.env3_op3_modulator,
         ];
         assert_eq!(carrier_assignments[0].read(), 1.0);
         assert!(
@@ -608,6 +630,14 @@ mod tests {
             &params.env1_op1_tune,
             &params.env1_op2_tune,
             &params.env1_op3_tune,
+            &params.env2_op0_tune,
+            &params.env2_op1_tune,
+            &params.env2_op2_tune,
+            &params.env2_op3_tune,
+            &params.env3_op0_tune,
+            &params.env3_op1_tune,
+            &params.env3_op2_tune,
+            &params.env3_op3_tune,
         ];
         let octaves = [
             &params.env0_op0_octave,
@@ -618,6 +648,14 @@ mod tests {
             &params.env1_op1_octave,
             &params.env1_op2_octave,
             &params.env1_op3_octave,
+            &params.env2_op0_octave,
+            &params.env2_op1_octave,
+            &params.env2_op2_octave,
+            &params.env2_op3_octave,
+            &params.env3_op0_octave,
+            &params.env3_op1_octave,
+            &params.env3_op2_octave,
+            &params.env3_op3_octave,
         ];
         assert!(tunes.iter().all(|param| param.read() == 0.0
             && param.info.range.min() == -64.0
@@ -1243,9 +1281,13 @@ mod tests {
         source.params().env1_op3_tune.set_value(64.0);
         source.params().env0_op2_octave.set_value(-0.75);
         source.params().env1_op0_octave.set_value(1.0);
+        source.params().env3_attack.set_value(0.25);
+        source.params().env3_op3_carrier.set_value(-0.5);
+        source.params().env3_op2_tune.set_value(12.0);
         source.params().route_3_to_2_octave.set_value(-0.75);
         source.params().set_operator_assignment_flag(3, 3, 1, true);
         source.params().set_assignment_flag(0, 0, 0, true);
+        source.params().set_assignment_flag(3, 3, 0, true);
         let state = truce::core::state::snapshot_plugin(&source);
 
         let mut restored = Plugin::create();
@@ -1276,9 +1318,13 @@ mod tests {
         assert_eq!(restored.params().env1_op3_tune.read(), 64.0);
         assert_eq!(restored.params().env0_op2_octave.read(), -0.75);
         assert_eq!(restored.params().env1_op0_octave.read(), 1.0);
+        assert_eq!(restored.params().env3_attack.read(), 0.25);
+        assert_eq!(restored.params().env3_op3_carrier.read(), -0.5);
+        assert_eq!(restored.params().env3_op2_tune.read(), 12.0);
         assert_eq!(restored.params().route_3_to_2_octave.read(), -0.75);
         assert!(restored.params().operator_assignment_flag(3, 3, 1));
         assert!(!restored.params().operator_assignment_flag(3, 3, 0));
         assert!(restored.params().assignment_flag(0, 0, 0));
+        assert!(restored.params().assignment_flag(3, 3, 0));
     }
 }

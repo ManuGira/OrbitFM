@@ -505,9 +505,9 @@ pub enum OctaveUpError {
 #[cfg(test)]
 mod tests {
     use super::{
-        AudioConfig, EnvelopeConfig, EventBody, ModulatorAmplitudeError, Note, OPERATOR_COUNT,
-        OctaveUpError, OperatorPitchConfig, OperatorRoutingError, OperatorRoutingMatrix,
-        PitchConfigError, SynthEngine, VOICE_CAPACITY,
+        AudioConfig, ENVELOPE_COUNT, EnvelopeConfig, EventBody, ModulatorAmplitudeError, Note,
+        OPERATOR_COUNT, OctaveUpError, OperatorPitchConfig, OperatorRoutingError,
+        OperatorRoutingMatrix, PitchConfigError, SynthEngine, VOICE_CAPACITY,
     };
     use crate::dsp::envelope::EnvParam;
     use crate::dsp::operator_pitch::PitchReference;
@@ -540,9 +540,14 @@ mod tests {
             release_s,
         };
         EnvelopeConfig {
-            params: [param; 2],
-            carrier_assignments: [[1.0, 0.0], [0.0; 2], [0.0; 2], [0.0; 2]],
-            modulator_assignments: [[0.0; 2]; 4],
+            params: [param; ENVELOPE_COUNT],
+            carrier_assignments: [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0; ENVELOPE_COUNT],
+                [0.0; ENVELOPE_COUNT],
+                [0.0; ENVELOPE_COUNT],
+            ],
+            modulator_assignments: [[0.0; ENVELOPE_COUNT]; 4],
             ..EnvelopeConfig::default()
         }
     }
@@ -934,7 +939,7 @@ mod tests {
         config.operators[0].tune_pitch = 4.0;
         engine.set_pitch_config(config).unwrap();
         let mut envelopes = engine.envelope_config;
-        envelopes.carrier_assignments[0] = [0.75, 0.5];
+        envelopes.carrier_assignments[0] = [0.75, 0.5, 0.0, 0.0];
         engine.set_envelope_config(envelopes).unwrap();
 
         assert_eq!(engine.voices[0].operator_pitches[0].base_pitch, 64.0);
@@ -943,7 +948,10 @@ mod tests {
             phases
         );
         assert_eq!(engine.voices[0].previous_modulator_signals, history);
-        assert_eq!(engine.envelope_config.carrier_assignments[0], [0.75, 0.5]);
+        assert_eq!(
+            engine.envelope_config.carrier_assignments[0],
+            [0.75, 0.5, 0.0, 0.0]
+        );
     }
 
     #[test]
@@ -1312,7 +1320,7 @@ mod tests {
     fn unassigned_operator_has_zero_amplitude() {
         let mut engine = SynthEngine::default();
         let mut config = engine.envelope_config;
-        config.carrier_assignments = [[0.0; 2]; 4];
+        config.carrier_assignments = [[0.0; ENVELOPE_COUNT]; 4];
         engine.set_envelope_config(config).unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
 
@@ -1330,6 +1338,36 @@ mod tests {
         assert!((0..512).any(|_| engine.next_sample().abs() > 0.01));
     }
 
+    #[test]
+    fn fourth_envelope_shapes_audio_and_keeps_its_release_tail_alive() {
+        let mut engine = SynthEngine::default();
+        let mut config = EnvelopeConfig::default();
+        config.params[3] = EnvParam {
+            attack_s: 0.0,
+            decay_s: 0.0,
+            sustain: 1.0,
+            release_s: 0.01,
+        };
+        config.carrier_assignments = [[0.0; ENVELOPE_COUNT]; OPERATOR_COUNT];
+        config.carrier_assignments[0][3] = 1.0;
+        engine.set_envelope_config(config).unwrap();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+
+        assert_eq!(engine.next_sample(), 0.0);
+        assert!(engine.next_sample().abs() > 0.01);
+        assert_eq!(engine.voices[0].envelopes[3].output(), 1.0);
+
+        engine.handle_event(&note_off(0, 0, 69));
+        for _ in 0..100 {
+            engine.next_sample();
+        }
+        assert!(engine.voices[0].note.is_some());
+        for _ in 0..600 {
+            engine.next_sample();
+        }
+        assert!(engine.voices[0].note.is_none());
+    }
+
     fn envelope_config(assignments: [[f32; 2]; 4]) -> EnvelopeConfig {
         let mut config = EnvelopeConfig::default();
         config.params[0] = EnvParam {
@@ -1344,7 +1382,7 @@ mod tests {
             sustain: 0.25,
             release_s: 0.01,
         };
-        config.carrier_assignments = assignments;
+        config.carrier_assignments = assignments.map(|[first, second]| [first, second, 0.0, 0.0]);
         config
     }
 
@@ -1422,7 +1460,7 @@ mod tests {
         let level = engine.voices[0].envelopes[0].output();
         assert!((level - 0.5).abs() < 1e-3);
 
-        config.carrier_assignments[0] = [1.0, 0.0];
+        config.carrier_assignments[0] = [1.0, 0.0, 0.0, 0.0];
         engine.set_envelope_config(config).unwrap();
         engine.next_sample();
         assert!(engine.voices[0].envelopes[0].output() > level);
@@ -1513,9 +1551,9 @@ mod tests {
     fn independent_paths_use_raw_signal_and_unclamped_envelope_sums() {
         let mut engine = SynthEngine::default();
         let mut config = constant_envelope_config(0.005);
-        config.carrier_assignments[0] = [-1.0, -1.0];
-        config.modulator_assignments[0] = [1.0, 1.0];
-        config.modulator_assignments[1] = [-1.0, 0.0];
+        config.carrier_assignments[0] = [-1.0, -1.0, 0.0, 0.0];
+        config.modulator_assignments[0] = [1.0, 1.0, 0.0, 0.0];
+        config.modulator_assignments[1] = [-1.0, 0.0, 0.0, 0.0];
         engine.set_envelope_config(config).unwrap();
         engine
             .set_modulator_amplitudes([1.0, 0.0, 0.0, 0.0])
@@ -1602,7 +1640,7 @@ mod tests {
             assert!((pitches[0].result_pitch - (midi + 8.0 * level + 1.0)).abs() < 1e-4);
         }
         assert!(engine.voices[0].envelopes[0].output() > engine.voices[1].envelopes[0].output());
-        config.tune_assignments = [[0.0; 2]; 4];
+        config.tune_assignments = [[0.0; ENVELOPE_COUNT]; 4];
         let phase = engine.voices[0].oscillators[0].phase();
         let history = engine.voices[0].previous_modulator_signals;
         engine.set_envelope_config(config).unwrap();
@@ -1618,7 +1656,7 @@ mod tests {
             let mut engine = SynthEngine::default();
             engine.set_octave_ups([0.25, 0.0, 0.0, 0.0]).unwrap();
             let mut config = constant_envelope_config(0.01);
-            config.carrier_assignments = [[0.0; 2]; 4];
+            config.carrier_assignments = [[0.0; ENVELOPE_COUNT]; 4];
             config.params[0].attack_s = 0.01;
             if tune_only {
                 config.tune_assignments[0][0] = 12.0;
@@ -1678,8 +1716,8 @@ mod tests {
     fn extreme_modulation_with_feedback_remains_finite() {
         let mut engine = SynthEngine::default();
         let mut config = constant_envelope_config(0.005);
-        config.carrier_assignments = [[1.0, 1.0]; 4];
-        config.modulator_assignments = [[1.0, 1.0]; 4];
+        config.carrier_assignments = [[1.0, 1.0, 0.0, 0.0]; 4];
+        config.modulator_assignments = [[1.0, 1.0, 0.0, 0.0]; 4];
         engine.set_envelope_config(config).unwrap();
         engine.set_modulator_amplitudes([1.0; 4]).unwrap();
         engine

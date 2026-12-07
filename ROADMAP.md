@@ -272,7 +272,7 @@ finite.
 
 ### 2. Operator signal and amplitude-source foundation
 
-Separate oscillator generation and carrier mixing. Add two reusable ADSR
+Separate oscillator generation and carrier mixing. Add four reusable ADSR
 envelope sources, independent of their destinations.
 
 **Status: Complete.** Envelope sources, per-voice playback state,
@@ -281,14 +281,14 @@ implemented and validated.
 
 #### Approved envelope contract
 
-- There are two shared envelope parameter sets, `env_param_0` and
-  `env_param_1`, each an `EnvParam` with attack, decay, sustain, and release
+- There are four shared envelope parameter sets, `env_param_0` through
+  `env_param_3`, each an `EnvParam` with attack, decay, sustain, and release
   (`A`, `D`, `S`, `R`). Attack, decay, and release are linear durations in
   seconds in 0.001..=10; sustain is a level in 0..1. The DSP component also
   accepts zero-duration stages, which complete immediately.
-- Both parameter sets default to A=0.005 s, D=0.1 s, S=0.7, R=0.1 s. The
+- All four parameter sets default to A=0.005 s, D=0.1 s, S=0.7, R=0.1 s. The
   settings and the four operators' assignment sets are shared host parameters;
-  each of the 16 voices has independent playback state for both envelopes.
+  each of the 16 voices has independent playback state for every envelope.
 - Each operator has separate carrier (-1..=1) and modulator (-1..=1)
   assignments for each envelope. Each voice advances each envelope once per
   sample. Contributions sum without clamping; a zero amount contributes nothing.

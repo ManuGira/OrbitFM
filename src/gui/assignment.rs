@@ -9,7 +9,7 @@ use crate::plugin::OrbitFmParamsParamId as P;
 use truce::core::editor::PluginContextReadF32;
 use truce::prelude::*;
 
-pub(super) const ENVELOPES: usize = 2;
+pub(super) const ENVELOPES: usize = 4;
 const OPERATORS: usize = 4;
 const SQUARE_SIZE: f32 = 18.0;
 const MINI_KNOB_SCALE: f32 = 0.7;
@@ -552,6 +552,23 @@ mod tests {
     }
 
     #[test]
+    fn fourth_envelope_can_be_assigned_to_an_operator_control() {
+        let context = egui::Context::default();
+        let state = knob_tests::tests::layout_test_context();
+        let target = Target {
+            operator: 1,
+            destination: TUNE,
+        };
+        let end = target_center(&layout(&context, &state), 1, TUNE);
+
+        drag_square(&context, &state, 3, end);
+
+        assert!(state.params().assignment_flag(3, 1, TUNE));
+        assert_eq!(state.get_param_plain(P::Env3Op1Tune), 0.0);
+        assert!(is_assigned(&state, Source::Envelope(3), target));
+    }
+
+    #[test]
     fn dropping_outside_every_knob_assigns_nothing() {
         let context = egui::Context::default();
         let state = knob_tests::tests::layout_test_context();
@@ -704,10 +721,13 @@ mod tests {
     fn assignment_flags_are_saved_with_the_plugin_state() {
         let source = OrbitFmParams::default();
         source.set_assignment_flag(1, 3, MODULATOR, true);
+        source.set_assignment_flag(3, 3, MODULATOR, true);
         let restored = OrbitFmParams::default();
         restored.load_persist(&source.serialize_persist());
         assert!(restored.assignment_flag(1, 3, MODULATOR));
+        assert!(restored.assignment_flag(3, 3, MODULATOR));
         assert!(!restored.assignment_flag(0, 3, MODULATOR));
+        assert!(!restored.assignment_flag(2, 3, MODULATOR));
     }
 
     #[test]
