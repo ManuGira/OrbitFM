@@ -79,14 +79,15 @@ be rejected.
 
 ### Envelopes
 
-The approved source contract covers two envelopes, with bounded assignments
+The approved source contract covers four envelopes, with bounded assignments
 to any of the four operators.
 
-- There are two shared ADSR parameter sets, `env_param_0` and `env_param_1`,
-  and each of the 16 voices has independent playback state for both.
+- There are four shared ADSR parameter sets, `env_param_0` through
+  `env_param_3`, and each of the 16 voices has independent playback state for
+  all four.
 - Each `EnvParam` has attack, decay, sustain, and release (`A`, `D`, `S`, `R`).
   Attack, decay, and release are host-controlled durations in seconds in
-  0.001..=10; sustain is in 0..1. Defaults for both sources are A=0.005 s,
+  0.001..=10; sustain is in 0..1. Defaults for all four sources are A=0.005 s,
   D=0.1 s, S=0.7, R=0.1 s. The independent DSP component still accepts
   zero-duration stages, which complete immediately.
 - Each operator has independent carrier and modulator amounts for each

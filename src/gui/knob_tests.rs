@@ -7,7 +7,7 @@ pub(super) mod tests {
     use truce::prelude::*;
 
     use super::super::{
-        Ctx, MATRIX_VALUES,
+        Ctx, MATRIX_VALUES, MainKnobRange, assignment, operator_knob,
         widgets::{KnobStyle, knob},
     };
     use crate::plugin::{OrbitFmParams, OrbitFmParamsParamId as P};
@@ -495,6 +495,22 @@ pub(super) mod tests {
         assert!((active.points.last().unwrap().x - center.x).abs() < 1e-4);
         assert!((needle[1].x - center.x).abs() < 1e-4);
         assert!(needle[1].y < center.y);
+    }
+
+    #[test]
+    fn operator_knob_active_trace_uses_its_operator_color() {
+        let (params, state, _) = test_context();
+        params.tune_pitch_2.set_value(1.0);
+        let color = assignment::operator_color(2);
+        let output = egui::Context::default().run_ui(Default::default(), |ui| {
+            operator_knob(ui, &state, P::TunePitch2, "Tune", MainKnobRange::Pitch, 2);
+        });
+
+        assert!(output.shapes.iter().any(|shape| matches!(
+            &shape.shape,
+            egui::Shape::Path(path)
+                if matches!(path.stroke.color, egui::epaint::ColorMode::Solid(actual) if actual == color)
+        )));
     }
 
     #[test]

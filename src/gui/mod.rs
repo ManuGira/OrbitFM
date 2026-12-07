@@ -64,7 +64,7 @@ const MATRIX_VALUES: [f64; 201] = {
     }
     values
 };
-const MODULATION_ROWS: [(&str, [Option<P>; 16]); 6] = [
+const MODULATION_ROWS: [(&str, [Option<P>; 16]); 8] = [
     (
         "Op 0",
         [
@@ -191,6 +191,48 @@ const MODULATION_ROWS: [(&str, [Option<P>; 16]); 6] = [
             Some(P::Env1Op3Octave),
         ],
     ),
+    (
+        "Env 2",
+        [
+            Some(P::Env2Op0Carrier),
+            Some(P::Env2Op0Modulator),
+            Some(P::Env2Op0Tune),
+            Some(P::Env2Op0Octave),
+            Some(P::Env2Op1Carrier),
+            Some(P::Env2Op1Modulator),
+            Some(P::Env2Op1Tune),
+            Some(P::Env2Op1Octave),
+            Some(P::Env2Op2Carrier),
+            Some(P::Env2Op2Modulator),
+            Some(P::Env2Op2Tune),
+            Some(P::Env2Op2Octave),
+            Some(P::Env2Op3Carrier),
+            Some(P::Env2Op3Modulator),
+            Some(P::Env2Op3Tune),
+            Some(P::Env2Op3Octave),
+        ],
+    ),
+    (
+        "Env 3",
+        [
+            Some(P::Env3Op0Carrier),
+            Some(P::Env3Op0Modulator),
+            Some(P::Env3Op0Tune),
+            Some(P::Env3Op0Octave),
+            Some(P::Env3Op1Carrier),
+            Some(P::Env3Op1Modulator),
+            Some(P::Env3Op1Tune),
+            Some(P::Env3Op1Octave),
+            Some(P::Env3Op2Carrier),
+            Some(P::Env3Op2Modulator),
+            Some(P::Env3Op2Tune),
+            Some(P::Env3Op2Octave),
+            Some(P::Env3Op3Carrier),
+            Some(P::Env3Op3Modulator),
+            Some(P::Env3Op3Tune),
+            Some(P::Env3Op3Octave),
+        ],
+    ),
 ];
 
 #[derive(Clone, Copy)]
@@ -227,13 +269,45 @@ fn main_knob(
     label: &str,
     range: MainKnobRange,
 ) -> egui::Response {
+    main_knob_with_color(ui, state, id, label, range, None)
+}
+
+fn operator_knob(
+    ui: &mut egui::Ui,
+    state: &Ctx,
+    id: P,
+    label: &str,
+    range: MainKnobRange,
+    operator: usize,
+) -> egui::Response {
+    main_knob_with_color(
+        ui,
+        state,
+        id,
+        label,
+        range,
+        Some(assignment::operator_color(operator)),
+    )
+}
+
+fn main_knob_with_color(
+    ui: &mut egui::Ui,
+    state: &Ctx,
+    id: P,
+    label: &str,
+    range: MainKnobRange,
+    active_arc_color: Option<egui::Color32>,
+) -> egui::Response {
     let (values, center_index): (&[f64], usize) = match range {
         MainKnobRange::Unit => (&UNIT_VALUES, 0),
         MainKnobRange::Bipolar => (&MATRIX_VALUES, 100),
         MainKnobRange::EnvelopeTime => (&ENVELOPE_VALUES, 0),
         MainKnobRange::Pitch => (&PITCH_VALUES, 6400),
     };
-    let style = knob_style(ui, center_index, -225.0, 45.0);
+    let mut style = knob_style(ui, center_index, -225.0, 45.0);
+    if let Some(color) = active_arc_color {
+        style.active_arc_color = color;
+    }
     ui.vertical(|ui| {
         let response = widgets::knob(ui, state, id, values, &style);
         ui.label(egui::RichText::new(label).small());
@@ -458,6 +532,18 @@ fn editor_contents(
                         1,
                         [P::Env1Attack, P::Env1Decay, P::Env1Sustain, P::Env1Release],
                     );
+                    envelope_group(
+                        ui,
+                        state,
+                        2,
+                        [P::Env2Attack, P::Env2Decay, P::Env2Sustain, P::Env2Release],
+                    );
+                    envelope_group(
+                        ui,
+                        state,
+                        3,
+                        [P::Env3Attack, P::Env3Decay, P::Env3Sustain, P::Env3Release],
+                    );
                 });
                 ui.vertical(|ui| {
                     ui.set_max_width(380.0);
@@ -638,7 +724,7 @@ mod tests {
         let knob_count = output.shapes.iter().filter(|shape| {
             matches!(&shape.shape, egui::Shape::Circle(circle) if circle.radius == 14.0)
         }).count();
-        assert_eq!(knob_count, 21 + 4, "21 knobs and 4 carrier slots");
+        assert_eq!(knob_count, 29 + 4, "29 knobs and 4 carrier slots");
         let attack = text_position(&output, "Attack") + egui::vec2(5.0, -40.0);
         let button = |pressed| egui::Event::PointerButton {
             pos: attack,
@@ -715,13 +801,15 @@ mod tests {
         let op3 = text_position(&output, "Operator 3");
         let env0 = text_position(&output, "Envelope 0");
         let env1 = text_position(&output, "Envelope 1");
+        let env2 = text_position(&output, "Envelope 2");
+        let env3 = text_position(&output, "Envelope 3");
         let spiral = text_position(&output, "Live Operator Pitch Spiral");
         let master = text_position(&output, "Master");
 
         assert!(op0.x < env0.x && env0.x < spiral.x);
         assert!(op0.y < op1.y && op1.y < op3.y);
-        assert!(env0.y < env1.y);
-        assert!(master.y > op3.y && master.y > env1.y && master.y > spiral.y);
+        assert!(env0.y < env1.y && env1.y < env2.y && env2.y < env3.y);
+        assert!(master.y > op3.y && master.y > env3.y && master.y > spiral.y);
         assert!(!has_text(&output, "Modulation Matrix"));
 
         let matrix_button = text_position(&output, "Matrix") + egui::vec2(4.0, 4.0);
@@ -990,6 +1078,18 @@ mod tests {
                 P::Env1Op2Carrier,
                 P::Env1Op3Carrier,
             ],
+            [
+                P::Env2Op0Carrier,
+                P::Env2Op1Carrier,
+                P::Env2Op2Carrier,
+                P::Env2Op3Carrier,
+            ],
+            [
+                P::Env3Op0Carrier,
+                P::Env3Op1Carrier,
+                P::Env3Op2Carrier,
+                P::Env3Op3Carrier,
+            ],
         ];
         let modulators = [
             [
@@ -1003,6 +1103,18 @@ mod tests {
                 P::Env1Op1Modulator,
                 P::Env1Op2Modulator,
                 P::Env1Op3Modulator,
+            ],
+            [
+                P::Env2Op0Modulator,
+                P::Env2Op1Modulator,
+                P::Env2Op2Modulator,
+                P::Env2Op3Modulator,
+            ],
+            [
+                P::Env3Op0Modulator,
+                P::Env3Op1Modulator,
+                P::Env3Op2Modulator,
+                P::Env3Op3Modulator,
             ],
         ];
         let tunes = [
@@ -1018,6 +1130,18 @@ mod tests {
                 P::Env1Op2Tune,
                 P::Env1Op3Tune,
             ],
+            [
+                P::Env2Op0Tune,
+                P::Env2Op1Tune,
+                P::Env2Op2Tune,
+                P::Env2Op3Tune,
+            ],
+            [
+                P::Env3Op0Tune,
+                P::Env3Op1Tune,
+                P::Env3Op2Tune,
+                P::Env3Op3Tune,
+            ],
         ];
         let octaves = [
             [
@@ -1031,6 +1155,18 @@ mod tests {
                 P::Env1Op1Octave,
                 P::Env1Op2Octave,
                 P::Env1Op3Octave,
+            ],
+            [
+                P::Env2Op0Octave,
+                P::Env2Op1Octave,
+                P::Env2Op2Octave,
+                P::Env2Op3Octave,
+            ],
+            [
+                P::Env3Op0Octave,
+                P::Env3Op1Octave,
+                P::Env3Op2Octave,
+                P::Env3Op3Octave,
             ],
         ];
         for (row, (_, cells)) in MODULATION_ROWS.iter().enumerate() {
@@ -1051,7 +1187,7 @@ mod tests {
     }
 
     #[test]
-    fn matrix_renders_64_knobs_and_edits_only_supported_cells() {
+    fn matrix_renders_96_knobs_and_edits_only_supported_cells() {
         let context = egui::Context::default();
         let state = knob_tests::tests::layout_test_context();
         render_matrix(&context, &state, Vec::new());
@@ -1064,7 +1200,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(points.len(), 64);
+        assert_eq!(points.len(), 96);
 
         for operator in 0..4 {
             assert!(points[32 + operator * 4].x < points[operator * 2].x);
@@ -1093,6 +1229,8 @@ mod tests {
         drag_matrix_cell(&context, &state, points[37]);
         drag_matrix_cell(&context, &state, points[38]);
         drag_matrix_cell(&context, &state, points[39]);
+        drag_matrix_cell(&context, &state, points[64]);
+        drag_matrix_cell(&context, &state, points[80]);
         for (index, id) in ids.iter().copied().enumerate() {
             let current = state.get_param(id);
             if matches!(
@@ -1103,6 +1241,8 @@ mod tests {
                     | P::Env0Op1Modulator
                     | P::Env0Op1Tune
                     | P::Env0Op1Octave
+                    | P::Env2Op0Carrier
+                    | P::Env3Op0Carrier
             ) {
                 assert_ne!(current, before[index], "{id:?}");
             } else {

@@ -2,7 +2,7 @@ use super::envelope::{EnvParam, EnvParamError};
 use super::operator_pitch::OPERATOR_COUNT;
 use super::operator_routing::{MAX_MODULATOR_AMPLITUDE, MIN_MODULATOR_AMPLITUDE};
 
-pub const ENVELOPE_COUNT: usize = 2;
+pub const ENVELOPE_COUNT: usize = 4;
 
 /// Shared ADSR parameters and destination-specific amounts indexed by operator and envelope.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -100,14 +100,21 @@ mod tests {
     #[test]
     fn defaults_and_independent_signed_unclamped_sums() {
         let mut config = EnvelopeConfig::default();
-        assert_eq!(config.levels(0, [0.75, 0.5], 0.0), (0.75, 0.0));
-        assert_eq!(config.levels(1, [1.0; 2], 0.0), (0.0, 0.0));
-        config.carrier_assignments[0] = [-1.0, -1.0];
-        config.modulator_assignments[0] = [1.0, 1.0];
-        assert_eq!(config.levels(0, [1.0; 2], 1.0), (-2.0, 3.0));
-        config.modulator_assignments[0] = [-1.0, -1.0];
-        assert_eq!(config.levels(0, [1.0; 2], -1.0), (-2.0, -3.0));
-        assert!(config.uses_envelope(0) && config.uses_envelope(1));
+        assert_eq!(config.levels(0, [0.75, 0.5, 0.0, 0.0], 0.0), (0.75, 0.0));
+        assert_eq!(config.levels(1, [1.0; 4], 0.0), (0.0, 0.0));
+        config.carrier_assignments[0] = [-1.0, -1.0, 0.0, 0.0];
+        config.modulator_assignments[0] = [1.0, 1.0, 0.0, 0.0];
+        assert_eq!(config.levels(0, [1.0; 4], 1.0), (-2.0, 3.0));
+        config.modulator_assignments[0] = [-1.0, -1.0, 0.0, 0.0];
+        assert_eq!(config.levels(0, [1.0; 4], -1.0), (-2.0, -3.0));
+        assert!(config.uses_envelope(0));
+        assert!(config.uses_envelope(1));
+        assert!((2..4).all(|index| !config.uses_envelope(index)));
+
+        config.carrier_assignments[1][2] = 0.5;
+        config.modulator_assignments[1][3] = 0.25;
+        assert_eq!(config.levels(1, [0.0, 0.0, 0.5, 1.0], 0.5), (0.25, 0.75));
+        assert!(config.uses_envelope(2) && config.uses_envelope(3));
     }
 
     #[test]
@@ -147,12 +154,15 @@ mod tests {
     #[test]
     fn tune_sums_are_signed_and_octave_sums_are_clamped() {
         let mut config = EnvelopeConfig::default();
-        config.tune_assignments[2] = [64.0, -32.0];
-        config.octave_assignments[2] = [1.0, -1.0];
-        assert_eq!(config.tune_offset(2, [0.5, 0.25]), 24.0);
-        assert_eq!(config.octave_offset(2, [0.5, 0.25]), 0.25);
-        assert_eq!(config.octave_offset(2, [1.0, 0.0]), 1.0);
-        assert_eq!(config.octave_offset(2, [0.0, 1.0]), -1.0);
+        config.tune_assignments[2] = [64.0, -32.0, 0.0, 0.0];
+        config.octave_assignments[2] = [1.0, -1.0, 0.0, 0.0];
+        assert_eq!(config.tune_offset(2, [0.5, 0.25, 0.0, 0.0]), 24.0);
+        assert_eq!(config.octave_offset(2, [0.5, 0.25, 0.0, 0.0]), 0.25);
+        assert_eq!(config.octave_offset(2, [1.0, 0.0, 0.0, 0.0]), 1.0);
+        assert_eq!(config.octave_offset(2, [0.0, 1.0, 0.0, 0.0]), -1.0);
         assert!(config.uses_envelope(1));
+        config.octave_assignments[2][3] = 0.5;
+        assert_eq!(config.octave_offset(2, [0.0; 4]), 0.0);
+        assert!(config.uses_envelope(3));
     }
 }

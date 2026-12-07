@@ -1,4 +1,4 @@
-use super::{Ctx, MainKnobRange, assignment, main_knob};
+use super::{Ctx, MainKnobRange, assignment, operator_knob};
 use crate::plugin::{OperatorPitchReference, OrbitFmParamsParamId as P};
 use truce::prelude::*;
 
@@ -56,7 +56,7 @@ pub(super) fn operator_panel(ui: &mut egui::Ui, state: &Ctx, operator: usize, id
                         ),
                     ];
                     for (id, label, range, destination) in knobs {
-                        let response = main_knob(ui, state, id, label, range);
+                        let response = operator_knob(ui, state, id, label, range, operator);
                         assignment::register_target(
                             ui.ctx(),
                             response.rect,
