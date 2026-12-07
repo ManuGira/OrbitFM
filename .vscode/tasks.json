@@ -2,21 +2,27 @@
     "version": "2.0.0",
     "tasks": [
         {
-            "label": "run debug sequencer",
+            "label": "RUN debug-sequencer",
             "type": "shell",
             "command": "cargo truce run --debug --features debug-sequencer",
             "inAgents": true
         },
         {
-            "label": "CI",
+            "label": "CI fmt-check-clippy-test",
             "type": "shell",
             "command": "cargo fmt --all -- --check && cargo check --locked && cargo clippy --locked && cargo test --locked",
             "inAgents": true
         },
         {
-            "label": "benchmark",
+            "label": "BENCH dsp-benchmark",
             "type": "shell",
             "command": "cargo bench --locked --bench dsp_bench",
+            "inAgents": true
+        },
+        {
+            "label": "RUN knob-playground",
+            "type": "shell",
+            "command": "cargo run --locked --bin knob-playground",
             "inAgents": true
         }
     ]
