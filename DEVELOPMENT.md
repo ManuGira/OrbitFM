@@ -77,6 +77,23 @@ physical audio device.
 
 ## Standalone
 
+### Knob playground
+
+Run the standalone knob design playground with:
+
+```powershell
+cargo run --locked --bin knob-playground
+```
+
+It uses the plugin's knob and lets you adjust its colors, angles, arc origin,
+radius, stroke widths, and scale live. Drag the knob, use the arrow keys, or
+double-click it to reset its value. Appearance changes are preview-only and are
+not saved or applied to the plugin. Reset appearance restores the plugin's
+default geometry and colors. The Truce standalone host requires an audio
+output device even though the playground is silent and output is muted.
+
+### Plugin
+
 Run the plugin in Truce's standalone host for local audio/MIDI testing:
 
 ```powershell

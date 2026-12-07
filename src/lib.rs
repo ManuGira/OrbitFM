@@ -5,9 +5,13 @@ use truce::prelude::Sample;
 mod dsp;
 mod engine;
 mod gui;
+#[cfg(feature = "standalone")]
+mod knob_playground;
 mod plugin;
 mod visualization;
 
+#[cfg(feature = "standalone")]
+pub use knob_playground::PlaygroundPlugin;
 #[cfg(all(debug_assertions, feature = "standalone", feature = "debug-sequencer"))]
 pub use plugin::enable_standalone_debug_sequencer;
 pub use plugin::{OrbitFm, OrbitFmParams};

@@ -19,6 +19,24 @@ pub struct KnobStyle {
     pub center_index: usize,
 }
 
+/// Radius before scaling and stroke widths in egui points.
+#[derive(Clone, Copy)]
+pub struct KnobGeometry {
+    pub radius: f32,
+    pub arc_width: f32,
+    pub needle_width: f32,
+}
+
+impl Default for KnobGeometry {
+    fn default() -> Self {
+        Self {
+            radius: 14.0,
+            arc_width: 2.0,
+            needle_width: 1.5,
+        }
+    }
+}
+
 struct CachedValues {
     plain: Vec<f64>,
     range: ParamRange,
@@ -168,8 +186,38 @@ pub fn knob_scaled<P: Params + ?Sized>(
     style: &KnobStyle,
     scale: f32,
 ) -> egui::Response {
+    knob_with_geometry(ui, state, id, values, style, scale, KnobGeometry::default())
+}
+
+/// Draw the same knob with adjustable geometry.
+pub fn knob_with_geometry<P: Params + ?Sized>(
+    ui: &mut egui::Ui,
+    state: &PluginContext<P>,
+    id: impl Into<u32>,
+    values: &[f64],
+    style: &KnobStyle,
+    scale: f32,
+    geometry: KnobGeometry,
+) -> egui::Response {
     let id: u32 = id.into();
-    let (rect, response) = ui.allocate_exact_size(KNOB_SIZE * scale, egui::Sense::click_and_drag());
+    assert!(
+        scale.is_finite()
+            && scale > 0.0
+            && geometry.radius.is_finite()
+            && geometry.radius > 0.0
+            && geometry.arc_width.is_finite()
+            && geometry.arc_width > 0.0
+            && geometry.needle_width.is_finite()
+            && geometry.needle_width > 0.0,
+        "knob scale and geometry must be finite and positive"
+    );
+    let padding = (geometry.arc_width * 0.5).max(3.0);
+    let size = KNOB_SIZE
+        + egui::vec2(
+            2.0 * (geometry.radius - 14.0) + 2.0 * (padding - 3.0),
+            2.0 * (geometry.radius - 14.0) + 2.0 * (padding - 3.0),
+        );
+    let (rect, response) = ui.allocate_exact_size(size * scale, egui::Sense::click_and_drag());
     let param_info = || {
         state
             .params()
@@ -298,8 +346,11 @@ pub fn knob_scaled<P: Params + ?Sized>(
 
     if ui.is_rect_visible(rect) {
         let painter = ui.painter_at(rect);
-        let center = egui::pos2(rect.center().x, rect.top() + 17.0 * scale);
-        let radius = 14.0 * scale;
+        let center = egui::pos2(
+            rect.center().x,
+            rect.top() + (geometry.radius + padding) * scale,
+        );
+        let radius = geometry.radius * scale;
         painter.circle(
             center,
             radius,
@@ -322,6 +373,7 @@ pub fn knob_scaled<P: Params + ?Sized>(
             min_angle,
             max_angle,
             style.track_color,
+            geometry.arc_width,
         );
         paint_arc(
             &painter,
@@ -330,11 +382,12 @@ pub fn knob_scaled<P: Params + ?Sized>(
             center_angle,
             angle,
             style.active_arc_color,
+            geometry.arc_width,
         );
         let pointer = center + egui::vec2(angle.cos(), angle.sin()) * radius * 0.7;
         painter.line_segment(
             [center, pointer],
-            egui::Stroke::new(1.5_f32, style.needle_color),
+            egui::Stroke::new(geometry.needle_width, style.needle_color),
         );
         painter.text(
             egui::pos2(rect.center().x, center.y + radius + scale),
@@ -372,6 +425,7 @@ fn paint_arc(
     start: f32,
     end: f32,
     color: egui::Color32,
+    width: f32,
 ) {
     let sweep = end - start;
     if sweep.abs() < f32::EPSILON {
@@ -386,7 +440,7 @@ fn paint_arc(
             center + egui::vec2(angle.cos(), angle.sin()) * radius
         })
         .collect();
-    painter.add(egui::Shape::line(points, egui::Stroke::new(2.0_f32, color)));
+    painter.add(egui::Shape::line(points, egui::Stroke::new(width, color)));
 }
 
 #[cfg(test)]

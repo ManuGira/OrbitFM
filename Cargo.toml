@@ -11,6 +11,11 @@ name = "orbit-fm-standalone"
 path = "src/main.rs"
 required-features = ["standalone"]
 
+[[bin]]
+name = "knob-playground"
+path = "src/bin/knob_playground.rs"
+required-features = ["standalone"]
+
 [[bench]]
 name = "dsp_bench"
 harness = false

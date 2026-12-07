@@ -15,7 +15,7 @@ mod pitch_spiral;
 mod refresh;
 mod scope;
 mod theme;
-mod widgets;
+pub(crate) mod widgets;
 
 type Ctx = PluginContext<OrbitFmParams>;
 

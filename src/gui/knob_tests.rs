@@ -497,6 +497,61 @@ pub(super) mod tests {
         assert!(needle[1].y < center.y);
     }
 
+    #[cfg(feature = "standalone")]
+    #[test]
+    fn custom_geometry_changes_the_real_knob_without_clipping_its_arc() {
+        use super::super::widgets::{KnobGeometry, knob_with_geometry};
+
+        let (_, state, _) = test_context();
+        let context = egui::Context::default();
+        let style = KnobStyle {
+            active_arc_color: egui::Color32::RED,
+            needle_color: egui::Color32::GREEN,
+            background_color: egui::Color32::BLUE,
+            track_color: egui::Color32::YELLOW,
+            text_color: egui::Color32::WHITE,
+            angle_min: -180.0,
+            angle_max: 0.0,
+            center_index: 0,
+        };
+        let geometry = KnobGeometry {
+            radius: 25.0,
+            arc_width: 8.0,
+            needle_width: 4.0,
+        };
+        let mut rect = egui::Rect::NOTHING;
+        let output = context.run_ui(Default::default(), |ui| {
+            rect = knob_with_geometry(
+                ui,
+                &state,
+                P::Route0To1Octave,
+                &MATRIX_VALUES,
+                &style,
+                1.0,
+                geometry,
+            )
+            .rect;
+        });
+        let circle = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Circle(circle) if circle.fill == style.background_color => {
+                    Some(circle)
+                }
+                _ => None,
+            })
+            .expect("knob background");
+        assert_eq!(circle.radius, 25.0);
+        assert!(circle.center.x - circle.radius - geometry.arc_width / 2.0 >= rect.left());
+        assert!(circle.center.y - circle.radius - geometry.arc_width / 2.0 >= rect.top());
+        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Path(path) if path.stroke.width == 8.0
+                && matches!(path.stroke.color, egui::epaint::ColorMode::Solid(color) if color == style.track_color))));
+        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::LineSegment { stroke, .. } if stroke.color == style.needle_color && stroke.width == 4.0)));
+    }
+
     #[test]
     fn operator_knob_active_trace_uses_its_operator_color() {
         let (params, state, _) = test_context();
