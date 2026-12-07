@@ -1,10 +1,12 @@
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
+use crate::spiral::{SPIRAL_CENTER_PITCH, pitch_to_point};
+pub use crate::spiral::{SPIRAL_TURN_PITCH, SpiralPoint};
+
 pub const VOICE_CAPACITY: usize = 16;
 pub const OPERATOR_COUNT: usize = 4;
-pub const DISPLAY_PITCH_MIN: f32 = -64.0;
+pub const DISPLAY_PITCH_MIN: f32 = SPIRAL_CENTER_PITCH;
 pub const DISPLAY_PITCH_MAX: f32 = 190.0;
-pub const SPIRAL_TURN_PITCH: f32 = 12.0;
 
 const SNAPSHOT_READ_RETRIES: usize = 8;
 
@@ -199,12 +201,6 @@ pub enum PitchDisplayRange {
     NonFinite,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SpiralPoint {
-    pub x: f32,
-    pub y: f32,
-}
-
 #[must_use]
 pub fn classify_pitch(pitch: f32) -> PitchDisplayRange {
     if !pitch.is_finite() {
@@ -229,16 +225,7 @@ pub fn pitch_to_spiral(pitch: f32, octave_up: f32) -> Option<SpiralPoint> {
         return None;
     }
 
-    let pitch = f64::from(pitch);
-    let angle =
-        std::f64::consts::FRAC_PI_2 - pitch * std::f64::consts::TAU / f64::from(SPIRAL_TURN_PITCH);
-    let radius =
-        pitch - f64::from(DISPLAY_PITCH_MIN) + f64::from(octave_up) * f64::from(SPIRAL_TURN_PITCH);
-    let point = SpiralPoint {
-        x: (radius * angle.cos()) as f32,
-        y: (radius * angle.sin()) as f32,
-    };
-    (point.x.is_finite() && point.y.is_finite()).then_some(point)
+    pitch_to_point(pitch, octave_up)
 }
 
 #[cfg(test)]

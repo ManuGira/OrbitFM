@@ -1,4 +1,5 @@
 use crate::dsp::pitch::pitch_to_frequency;
+use crate::spiral::SPIRAL_CENTER_PITCH;
 
 pub const OPERATOR_COUNT: usize = 4;
 
@@ -7,6 +8,7 @@ pub enum PitchReference {
     MidiNote,
     Constant60,
     Operator(usize),
+    Center,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -139,6 +141,7 @@ impl OperatorPitchConfig {
                 let reference_pitch = match setting.reference {
                     PitchReference::MidiNote => Some(midi_pitch),
                     PitchReference::Constant60 => Some(60.0),
+                    PitchReference::Center => Some(SPIRAL_CENTER_PITCH),
                     PitchReference::Operator(source) if resolved[source] => {
                         Some(states[source].base_pitch)
                     }
@@ -279,5 +282,25 @@ mod tests {
             OperatorPitchConfig::default().resolve(f32::NAN),
             Err(PitchConfigError::NonFiniteMidiPitch)
         );
+    }
+
+    #[test]
+    fn center_reference_allows_pitches_below_the_spiral() {
+        let mut config = OperatorPitchConfig::default();
+        config.operators[0].reference = PitchReference::Center;
+        config.operators[0].tune_pitch = -5.0;
+        config.operators[1].reference = PitchReference::Operator(0);
+        config.operators[1].tune_pitch = 2.0;
+
+        let pitches = config.resolve(69.0).unwrap();
+        assert_eq!(
+            pitches[0].base_pitch,
+            crate::spiral::SPIRAL_CENTER_PITCH - 5.0
+        );
+        assert_eq!(
+            pitches[1].base_pitch,
+            crate::spiral::SPIRAL_CENTER_PITCH - 3.0
+        );
+        assert!(pitches[0].frequency_hz.is_finite());
     }
 }

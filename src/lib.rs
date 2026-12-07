@@ -8,6 +8,7 @@ mod gui;
 #[cfg(feature = "standalone")]
 mod knob_playground;
 mod plugin;
+pub mod spiral;
 mod visualization;
 
 #[cfg(feature = "standalone")]

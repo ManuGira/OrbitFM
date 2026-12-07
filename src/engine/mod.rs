@@ -142,6 +142,7 @@ impl Voice {
                 let reference = match pitch_setting.reference {
                     PitchReference::MidiNote => f32::from(note.pitch),
                     PitchReference::Constant60 => 60.0,
+                    PitchReference::Center => crate::spiral::SPIRAL_CENTER_PITCH,
                     PitchReference::Operator(source) => self.operator_pitches[source].base_pitch,
                 };
                 let tune = pitch_setting.tune_pitch
