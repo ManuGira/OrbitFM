@@ -8,6 +8,7 @@ pub enum PitchReference {
     MidiNote,
     Constant60,
     Operator(usize),
+    /// Internal groundwork; host and editor exposure awaits coordinate-mode state handling.
     Center,
 }
 
