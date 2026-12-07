@@ -576,6 +576,69 @@ and voice and master mixing.
   at the newest samples if there is none. The selected source is editor-only
   state, not a plugin parameter.
 
+### 9. Operator coordinate systems
+
+**Status: In progress; the feature is not exposed or complete.**
+
+Shared forward/inverse spiral geometry and a DSP-level center reference have
+been added. The existing display uses the shared forward geometry, and tests
+cover the origin, seams, square corners, off-scale pitches, and sub-center
+reference pitches. The center reference is not yet a host parameter choice,
+and the inverse mapping is not yet used by the signal path.
+
+Remaining implementation and acceptance work:
+
+- [ ] Add a per-operator Tune/Octave versus X/Y selector. The two knob positions
+  and their envelope and operator assignments, including assigned-zero flags,
+  are slots: retain normalized positions and assignments when switching. Tune
+  maps to X and Octave to Y; the spiral position and sound need not be retained.
+  Use standard normalized-range conversion on both axes: for example, X=100
+  in -123..=123 maps to approximately Tune=51.2 in -64..=64.
+- [ ] Use the shared spiral in semitone units, with X increasing right, Y
+  increasing up, and each axis spanning the displayed maximum radius
+  (-266..=266 with the current display limits). Resolve X/Y as a virtual
+  spiral relative to the selected MIDI, operator, or center reference: add the
+  recovered offset from the spiral-center pitch to that reference. The center
+  reference therefore yields absolute spiral coordinates. Do not clamp the
+  resulting pitch to the displayed range or the square's inscribed disk;
+  retain the existing pitch-123 frequency-conversion cap, octave blend
+  bounds, and off-scale display.
+- [ ] Expose the spiral-center reference in both modes, including finite
+  Tune/Octave pitches below the center. On entering X/Y, transition Constant
+  60 to Center; on entering Tune/Octave, transition Center to Constant 60.
+  Leave other references unchanged. This must work identically for editor
+  gestures and host automation with the editor closed.
+- [ ] Resolve the unfinished host-automation and state design before wiring
+  those transitions: Truce saves host parameter values separately from custom
+  DSP state. Ensure the effective reference is visible and persists correctly
+  across automation, editor gestures, reset, and state reload, without mutating
+  host parameters from the audio callback or using a success-shaped fallback.
+  Check existing serialized reference indices and preserve parameter IDs where
+  practical. Document any intentional legacy state, automation, and sound
+  compatibility changes.
+- [ ] Normalize Tune/Octave and X/Y assignment amounts to -1..=1. A source
+  changing from 0 to 1 with amount +1 changes the destination by its full knob
+  span before destination-specific processing. Keep the existing bipolar Mod
+  knob and carrier/modulator assignment scaling unchanged.
+- [ ] Apply envelope and previous-sample operator contributions per voice to
+  the selected coordinate slots, then resolve X/Y through the validated
+  reference graph. Preserve block-boundary control changes, one-sample routing
+  history, phase continuity, finite checks, and real-time safety; never write
+  derived modulation results into host parameters.
+- [ ] Update operator panels, pitch-reference selection, matrix labels and
+  assignment mini-knobs to reflect each operator's mode while retaining host
+  gestures and assignment flags. Surface invalid settings explicitly.
+- [ ] Add integration regressions for both reference transitions and other
+  references, host automation and saved state, seam sound/reference
+  consequences, sub-center and off-scale pitches, full-span normalized
+  scaling, feedback, and simultaneous independent voices. Validate geometry
+  at the origin and seams, including zero blend at coincident seam
+  representations.
+- [ ] Update feature requirements, the signal-flow diagrams above, and user
+  documentation when the feature is implemented. Run formatting, relevant
+  tests and checks, real-time allocation tests, and available Truce
+  build/validation.
+
 ## Iteration and completion rules
 
 - Implement one coherent increment at a time; split it further into small,
