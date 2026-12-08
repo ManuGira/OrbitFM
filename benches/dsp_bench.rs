@@ -15,11 +15,12 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use dsp::envelope::EnvParam;
-use dsp::envelope_config::EnvelopeConfig;
+use dsp::envelope_config::{ENVELOPE_COUNT, EnvelopeConfig};
 use dsp::operator_routing::OperatorRoutingMatrix;
 use dsp::oscillator::SineOscillator;
 use dsp::pitch::pitch_to_frequency;
 use engine::SynthEngine;
+use orbit_fm::{operator_coordinates, spiral};
 use truce::prelude::{AudioConfig, EventBody};
 
 const SAMPLE_RATE: usize = 48_000;
@@ -37,9 +38,19 @@ fn engine(voices: u8, routed: bool) -> SynthEngine {
     };
     engine
         .set_envelope_config(EnvelopeConfig {
-            params: [envelope; 2],
-            carrier_assignments: [[0.3, 0.0], [0.3, 0.0], [0.3, 0.0], [0.0, 0.0]],
-            modulator_assignments: [[0.5, 0.5], [0.5, 0.5], [0.5, 0.5], [0.0; 2]],
+            params: [envelope; ENVELOPE_COUNT],
+            carrier_assignments: [
+                [0.3, 0.0, 0.0, 0.0],
+                [0.3, 0.0, 0.0, 0.0],
+                [0.3, 0.0, 0.0, 0.0],
+                [0.0; ENVELOPE_COUNT],
+            ],
+            modulator_assignments: [
+                [0.5, 0.5, 0.0, 0.0],
+                [0.5, 0.5, 0.0, 0.0],
+                [0.5, 0.5, 0.0, 0.0],
+                [0.0; ENVELOPE_COUNT],
+            ],
             ..EnvelopeConfig::default()
         })
         .unwrap();
