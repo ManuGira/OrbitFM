@@ -1,10 +1,11 @@
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
+pub use crate::spiral::{DISPLAY_PITCH_MAX, SpiralPoint};
+use crate::spiral::{SPIRAL_CENTER_PITCH, pitch_to_point};
+
 pub const VOICE_CAPACITY: usize = 16;
 pub const OPERATOR_COUNT: usize = 4;
-pub const DISPLAY_PITCH_MIN: f32 = -64.0;
-pub const DISPLAY_PITCH_MAX: f32 = 190.0;
-pub const SPIRAL_TURN_PITCH: f32 = 12.0;
+pub const DISPLAY_PITCH_MIN: f32 = SPIRAL_CENTER_PITCH;
 
 const SNAPSHOT_READ_RETRIES: usize = 8;
 
@@ -14,6 +15,10 @@ pub struct PitchSnapshotFrame {
     pub result_pitches: [[f32; OPERATOR_COUNT]; VOICE_CAPACITY],
     /// Effective blends of the displayed voice, retained after it ends.
     pub octave_ups: [f32; OPERATOR_COUNT],
+    pub effective_references: [u32; OPERATOR_COUNT],
+    pub control_references: [u32; OPERATOR_COUNT],
+    pub coordinate_modes: [u32; OPERATOR_COUNT],
+    pub settings_generation: u64,
     pub displayed_voice: Option<usize>,
     pub note_generation: u64,
 }
@@ -24,6 +29,10 @@ impl Default for PitchSnapshotFrame {
             active_voices: [false; VOICE_CAPACITY],
             result_pitches: [[0.0; OPERATOR_COUNT]; VOICE_CAPACITY],
             octave_ups: [0.0; OPERATOR_COUNT],
+            effective_references: [0; OPERATOR_COUNT],
+            control_references: [0; OPERATOR_COUNT],
+            coordinate_modes: [0; OPERATOR_COUNT],
+            settings_generation: 0,
             displayed_voice: None,
             note_generation: 0,
         }
@@ -40,6 +49,10 @@ pub struct PitchSnapshot {
     active_voices: AtomicU32,
     result_pitches: [[AtomicU32; OPERATOR_COUNT]; VOICE_CAPACITY],
     octave_ups: [AtomicU32; OPERATOR_COUNT],
+    effective_references: [AtomicU32; OPERATOR_COUNT],
+    control_references: [AtomicU32; OPERATOR_COUNT],
+    coordinate_modes: [AtomicU32; OPERATOR_COUNT],
+    settings_generation: AtomicU64,
     displayed_voice: AtomicU32,
     note_generation: AtomicU64,
 }
@@ -53,6 +66,10 @@ impl Default for PitchSnapshot {
                 std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits()))
             }),
             octave_ups: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
+            effective_references: std::array::from_fn(|_| AtomicU32::new(0)),
+            control_references: std::array::from_fn(|_| AtomicU32::new(0)),
+            coordinate_modes: std::array::from_fn(|_| AtomicU32::new(0)),
+            settings_generation: AtomicU64::new(0),
             displayed_voice: AtomicU32::new(VOICE_CAPACITY as u32),
             note_generation: AtomicU64::new(0),
         }
@@ -79,6 +96,21 @@ impl PitchSnapshot {
         for (slot, octave_up) in self.octave_ups.iter().zip(frame.octave_ups) {
             slot.store(octave_up.to_bits(), Ordering::SeqCst);
         }
+        for (slot, reference) in self
+            .effective_references
+            .iter()
+            .zip(frame.effective_references)
+        {
+            slot.store(reference, Ordering::SeqCst);
+        }
+        for (slot, reference) in self.control_references.iter().zip(frame.control_references) {
+            slot.store(reference, Ordering::SeqCst);
+        }
+        for (slot, mode) in self.coordinate_modes.iter().zip(frame.coordinate_modes) {
+            slot.store(mode, Ordering::SeqCst);
+        }
+        self.settings_generation
+            .store(frame.settings_generation, Ordering::SeqCst);
         self.displayed_voice.store(
             frame
                 .displayed_voice
@@ -119,6 +151,28 @@ impl PitchSnapshot {
             for (octave_up, slot) in frame.octave_ups.iter_mut().zip(&self.octave_ups) {
                 *octave_up = f32::from_bits(slot.load(Ordering::SeqCst));
             }
+            for (reference, slot) in frame
+                .effective_references
+                .iter_mut()
+                .zip(&self.effective_references)
+            {
+                *reference = slot.load(Ordering::SeqCst);
+            }
+            for (reference, slot) in frame
+                .control_references
+                .iter_mut()
+                .zip(&self.control_references)
+            {
+                *reference = slot.load(Ordering::SeqCst);
+            }
+            for (mode, slot) in frame
+                .coordinate_modes
+                .iter_mut()
+                .zip(&self.coordinate_modes)
+            {
+                *mode = slot.load(Ordering::SeqCst);
+            }
+            frame.settings_generation = self.settings_generation.load(Ordering::SeqCst);
             let displayed_voice = self.displayed_voice.load(Ordering::SeqCst) as usize;
             frame.displayed_voice = (displayed_voice < VOICE_CAPACITY).then_some(displayed_voice);
             frame.note_generation = self.note_generation.load(Ordering::SeqCst);
@@ -199,12 +253,6 @@ pub enum PitchDisplayRange {
     NonFinite,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SpiralPoint {
-    pub x: f32,
-    pub y: f32,
-}
-
 #[must_use]
 pub fn classify_pitch(pitch: f32) -> PitchDisplayRange {
     if !pitch.is_finite() {
@@ -229,16 +277,7 @@ pub fn pitch_to_spiral(pitch: f32, octave_up: f32) -> Option<SpiralPoint> {
         return None;
     }
 
-    let pitch = f64::from(pitch);
-    let angle =
-        std::f64::consts::FRAC_PI_2 - pitch * std::f64::consts::TAU / f64::from(SPIRAL_TURN_PITCH);
-    let radius =
-        pitch - f64::from(DISPLAY_PITCH_MIN) + f64::from(octave_up) * f64::from(SPIRAL_TURN_PITCH);
-    let point = SpiralPoint {
-        x: (radius * angle.cos()) as f32,
-        y: (radius * angle.sin()) as f32,
-    };
-    (point.x.is_finite() && point.y.is_finite()).then_some(point)
+    pitch_to_point(pitch, octave_up)
 }
 
 #[cfg(test)]

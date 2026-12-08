@@ -1,9 +1,10 @@
 use std::sync::OnceLock;
 
 use super::theme;
+use crate::spiral::SPIRAL_MAX_RADIUS;
 use crate::visualization::{
     DISPLAY_PITCH_MAX, DISPLAY_PITCH_MIN, PitchDisplayRange, PitchSnapshot, PitchSnapshotFrame,
-    SPIRAL_TURN_PITCH, SpiralPoint, classify_pitch, pitch_to_spiral,
+    SpiralPoint, classify_pitch, pitch_to_spiral,
 };
 
 static SPIRAL_COORDINATES: OnceLock<Vec<SpiralPoint>> = OnceLock::new();
@@ -56,7 +57,7 @@ pub(super) fn show(ui: &mut egui::Ui, frame: &PitchSnapshotFrame) {
         painter.rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
 
         let center = rect.center();
-        let maximum_radius = DISPLAY_PITCH_MAX - DISPLAY_PITCH_MIN + SPIRAL_TURN_PITCH;
+        let maximum_radius = SPIRAL_MAX_RADIUS;
         let scale = rect.width().min(rect.height()) * 0.43 / maximum_radius;
         painter.add(egui::Shape::line(
             spiral_points(center, scale),

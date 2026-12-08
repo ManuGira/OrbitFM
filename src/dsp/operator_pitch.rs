@@ -1,4 +1,6 @@
 use crate::dsp::pitch::pitch_to_frequency;
+use crate::operator_coordinates::{CoordinateError, CoordinateMode};
+use crate::spiral::SPIRAL_CENTER_PITCH;
 
 pub const OPERATOR_COUNT: usize = 4;
 
@@ -7,12 +9,15 @@ pub enum PitchReference {
     MidiNote,
     Constant60,
     Operator(usize),
+    Center,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OperatorPitchSetting {
     pub reference: PitchReference,
     pub tune_pitch: f32,
+    pub coordinate_mode: CoordinateMode,
+    pub xy_positions: [f32; 2],
 }
 
 impl Default for OperatorPitchSetting {
@@ -20,6 +25,8 @@ impl Default for OperatorPitchSetting {
         Self {
             reference: PitchReference::MidiNote,
             tune_pitch: 0.0,
+            coordinate_mode: CoordinateMode::TuneOctave,
+            xy_positions: [0.5; 2],
         }
     }
 }
@@ -39,12 +46,26 @@ impl Default for OperatorPitchConfig {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PitchConfigError {
-    OperatorOutOfRange { operator: usize },
-    SelfReference { operator: usize },
-    CyclicReference { operator: usize },
-    NonFiniteTune { operator: usize },
+    OperatorOutOfRange {
+        operator: usize,
+    },
+    SelfReference {
+        operator: usize,
+    },
+    CyclicReference {
+        operator: usize,
+    },
+    NonFiniteTune {
+        operator: usize,
+    },
     NonFiniteMidiPitch,
-    NonFiniteBasePitch { operator: usize },
+    NonFiniteBasePitch {
+        operator: usize,
+    },
+    InvalidCoordinates {
+        operator: usize,
+        error: CoordinateError,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -52,6 +73,7 @@ pub struct OperatorPitchState {
     pub base_pitch: f32,
     pub result_pitch: f32,
     pub frequency_hz: f32,
+    pub octave_up: f32,
 }
 
 impl OperatorPitchConfig {
@@ -95,6 +117,19 @@ impl OperatorPitchConfig {
         if !self.operators[operator].tune_pitch.is_finite() {
             return Err(PitchConfigError::NonFiniteTune { operator });
         }
+        for (slot, position) in self.operators[operator]
+            .xy_positions
+            .iter()
+            .copied()
+            .enumerate()
+        {
+            if !position.is_finite() || !(0.0..=1.0).contains(&position) {
+                return Err(PitchConfigError::InvalidCoordinates {
+                    operator,
+                    error: CoordinateError::InvalidSlot { slot },
+                });
+            }
+        }
 
         match visit_state[operator] {
             1 => return Err(PitchConfigError::CyclicReference { operator }),
@@ -121,7 +156,26 @@ impl OperatorPitchConfig {
         &self,
         midi_pitch: f32,
     ) -> Result<[OperatorPitchState; OPERATOR_COUNT], PitchConfigError> {
-        self.validate()?;
+        self.resolve_modulated(midi_pitch, [0.0; OPERATOR_COUNT], [0.0; OPERATOR_COUNT])
+    }
+
+    pub fn resolve_modulated(
+        &self,
+        midi_pitch: f32,
+        first_modulation: [f32; OPERATOR_COUNT],
+        second_modulation: [f32; OPERATOR_COUNT],
+    ) -> Result<[OperatorPitchState; OPERATOR_COUNT], PitchConfigError> {
+        let order = self.reference_order()?;
+        self.resolve_modulated_with_order(midi_pitch, first_modulation, second_modulation, &order)
+    }
+
+    pub(crate) fn resolve_modulated_with_order(
+        &self,
+        midi_pitch: f32,
+        first_modulation: [f32; OPERATOR_COUNT],
+        second_modulation: [f32; OPERATOR_COUNT],
+        order: &[usize; OPERATOR_COUNT],
+    ) -> Result<[OperatorPitchState; OPERATOR_COUNT], PitchConfigError> {
         if !midi_pitch.is_finite() {
             return Err(PitchConfigError::NonFiniteMidiPitch);
         }
@@ -129,38 +183,59 @@ impl OperatorPitchConfig {
         let mut states = [OperatorPitchState::default(); OPERATOR_COUNT];
         let mut resolved = [false; OPERATOR_COUNT];
 
-        for _ in 0..OPERATOR_COUNT {
-            for operator in 0..OPERATOR_COUNT {
-                if resolved[operator] {
-                    continue;
+        for operator in order.iter().copied() {
+            let setting = self.operators[operator];
+            let reference_pitch = match setting.reference {
+                PitchReference::MidiNote => midi_pitch,
+                PitchReference::Constant60 => 60.0,
+                PitchReference::Center => SPIRAL_CENTER_PITCH,
+                PitchReference::Operator(source) if source < OPERATOR_COUNT && resolved[source] => {
+                    states[source].base_pitch
                 }
+                PitchReference::Operator(source) if source >= OPERATOR_COUNT => {
+                    return Err(PitchConfigError::OperatorOutOfRange { operator: source });
+                }
+                PitchReference::Operator(_) => {
+                    return Err(PitchConfigError::CyclicReference { operator });
+                }
+            };
 
-                let setting = self.operators[operator];
-                let reference_pitch = match setting.reference {
-                    PitchReference::MidiNote => Some(midi_pitch),
-                    PitchReference::Constant60 => Some(60.0),
-                    PitchReference::Operator(source) if resolved[source] => {
-                        Some(states[source].base_pitch)
-                    }
-                    PitchReference::Operator(_) => None,
-                };
-
-                if let Some(reference_pitch) = reference_pitch {
-                    let base_pitch = reference_pitch + setting.tune_pitch;
-                    if !base_pitch.is_finite() {
+            let (base_pitch, octave_up) = match setting.coordinate_mode {
+                CoordinateMode::TuneOctave => {
+                    let pitch =
+                        reference_pitch + setting.tune_pitch + first_modulation[operator] * 128.0;
+                    if !pitch.is_finite() {
                         return Err(PitchConfigError::NonFiniteBasePitch { operator });
                     }
-                    states[operator] = OperatorPitchState {
-                        base_pitch,
-                        result_pitch: base_pitch,
-                        frequency_hz: pitch_to_frequency(base_pitch),
-                    };
-                    resolved[operator] = true;
+                    (pitch, 0.0)
                 }
-            }
+                CoordinateMode::Xy => {
+                    let coordinates = setting
+                        .coordinate_mode
+                        .resolve(
+                            setting.xy_positions,
+                            [first_modulation[operator], second_modulation[operator]],
+                            reference_pitch,
+                        )
+                        .map_err(|error| PitchConfigError::InvalidCoordinates {
+                            operator,
+                            error,
+                        })?;
+                    (coordinates.pitch, coordinates.octave_up)
+                }
+            };
+            states[operator] = OperatorPitchState {
+                base_pitch,
+                result_pitch: base_pitch,
+                frequency_hz: pitch_to_frequency(base_pitch),
+                octave_up,
+            };
+            resolved[operator] = true;
         }
 
-        debug_assert!(resolved.iter().all(|is_resolved| *is_resolved));
+        if !resolved.iter().all(|is_resolved| *is_resolved) {
+            return Err(PitchConfigError::CyclicReference { operator: 0 });
+        }
         Ok(states)
     }
 }
@@ -170,6 +245,8 @@ mod tests {
     use super::{
         OPERATOR_COUNT, OperatorPitchConfig, OperatorPitchSetting, PitchConfigError, PitchReference,
     };
+    use crate::operator_coordinates::CoordinateMode;
+    use crate::spiral::{SPIRAL_CENTER_PITCH, SPIRAL_MAX_RADIUS};
 
     #[test]
     fn defaults_all_operators_to_the_midi_note() {
@@ -189,18 +266,22 @@ mod tests {
             OperatorPitchSetting {
                 reference: PitchReference::Operator(2),
                 tune_pitch: -0.5,
+                ..OperatorPitchSetting::default()
             },
             OperatorPitchSetting {
                 reference: PitchReference::Constant60,
                 tune_pitch: 2.25,
+                ..OperatorPitchSetting::default()
             },
             OperatorPitchSetting {
                 reference: PitchReference::MidiNote,
                 tune_pitch: 1.5,
+                ..OperatorPitchSetting::default()
             },
             OperatorPitchSetting {
                 reference: PitchReference::Operator(1),
                 tune_pitch: -4.0,
+                ..OperatorPitchSetting::default()
             },
         ];
 
@@ -279,5 +360,44 @@ mod tests {
             OperatorPitchConfig::default().resolve(f32::NAN),
             Err(PitchConfigError::NonFiniteMidiPitch)
         );
+    }
+
+    #[test]
+    fn center_reference_allows_pitches_below_the_spiral() {
+        let mut config = OperatorPitchConfig::default();
+        config.operators[0].reference = PitchReference::Center;
+        config.operators[0].tune_pitch = -5.0;
+        config.operators[1].reference = PitchReference::Operator(0);
+        config.operators[1].tune_pitch = 2.0;
+
+        let pitches = config.resolve(69.0).unwrap();
+        assert_eq!(
+            pitches[0].base_pitch,
+            crate::spiral::SPIRAL_CENTER_PITCH - 5.0
+        );
+        assert_eq!(
+            pitches[1].base_pitch,
+            crate::spiral::SPIRAL_CENTER_PITCH - 3.0
+        );
+        assert!(pitches[0].frequency_hz.is_finite());
+    }
+
+    #[test]
+    fn xy_resolves_reference_relative_pitch_and_normalized_full_span_modulation() {
+        let mut config = OperatorPitchConfig::default();
+        config.operators[0].coordinate_mode = CoordinateMode::Xy;
+        config.operators[0].reference = PitchReference::Center;
+        config.operators[0].xy_positions = [0.5; 2];
+        let base = config.resolve(69.0).unwrap();
+        let modulated = config
+            .resolve_modulated(69.0, [1.0, 0.0, 0.0, 0.0], [0.0; 4])
+            .unwrap();
+        assert_eq!(base[0].base_pitch, SPIRAL_CENTER_PITCH);
+        let expected = crate::operator_coordinates::CoordinateMode::Xy
+            .resolve([0.5; 2], [1.0, 0.0], SPIRAL_CENTER_PITCH)
+            .unwrap()
+            .pitch;
+        assert_eq!(modulated[0].base_pitch, expected);
+        assert!(modulated[0].base_pitch > SPIRAL_MAX_RADIUS);
     }
 }
