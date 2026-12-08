@@ -20,7 +20,7 @@ impl Default for OperatorRoutingMatrix {
 
 impl OperatorRoutingMatrix {
     pub fn validate(&self) -> Result<(), OperatorRoutingError> {
-        for (routes, range) in [(&self.tune, -64.0..=64.0), (&self.octave, -1.0..=1.0)] {
+        for (routes, range) in [(&self.tune, -1.0..=1.0), (&self.octave, -1.0..=1.0)] {
             for (source, destinations) in routes.iter().enumerate() {
                 for (destination, amount) in destinations.iter().copied().enumerate() {
                     if !amount.is_finite() {
@@ -105,7 +105,7 @@ mod tests {
             })
         );
         matrix = valid;
-        matrix.tune[3][2] = 64.01;
+        matrix.tune[3][2] = 1.01;
         assert!(matrix.validate().is_err());
     }
 

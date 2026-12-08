@@ -56,7 +56,7 @@ struct VoiceSettings<'a> {
     routing_matrix: &'a OperatorRoutingMatrix,
     envelope_config: &'a EnvelopeConfig,
     pitch_config: &'a OperatorPitchConfig,
-    reference_order: [usize; OPERATOR_COUNT],
+    reference_order: &'a [usize; OPERATOR_COUNT],
     has_tune_assignments: bool,
 }
 
@@ -135,22 +135,27 @@ impl Voice {
                 .routing_matrix
                 .modulation(&previous_modulator_signals, index)
         });
-        // Recompute once after removing the last tune assignment, then reuse static base pitches.
+        // Recompute once after removing the last coordinate assignment, then reuse static pitches.
         if settings.has_tune_assignments || self.pitch_modulated {
-            for index in settings.reference_order {
-                let pitch_setting = settings.pitch_config.operators[index];
-                let reference = match pitch_setting.reference {
-                    PitchReference::MidiNote => f32::from(note.pitch),
-                    PitchReference::Constant60 => 60.0,
-                    PitchReference::Center => crate::spiral::SPIRAL_CENTER_PITCH,
-                    PitchReference::Operator(source) => self.operator_pitches[source].base_pitch,
-                };
-                let tune = pitch_setting.tune_pitch
-                    + settings
-                        .envelope_config
-                        .tune_offset(index, envelope_outputs)
-                    + route_offsets[index].0;
-                self.operator_pitches[index].base_pitch = reference + tune;
+            let first_modulation = std::array::from_fn(|index| {
+                settings
+                    .envelope_config
+                    .tune_offset(index, envelope_outputs)
+                    + route_offsets[index].0
+            });
+            let second_modulation = std::array::from_fn(|index| {
+                settings
+                    .envelope_config
+                    .octave_offset(index, envelope_outputs)
+                    + route_offsets[index].1
+            });
+            if let Ok(pitches) = settings.pitch_config.resolve_modulated_with_order(
+                f32::from(note.pitch),
+                first_modulation,
+                second_modulation,
+                settings.reference_order,
+            ) {
+                self.operator_pitches = pitches;
             }
             self.pitch_modulated = settings.has_tune_assignments;
         }
@@ -162,12 +167,18 @@ impl Voice {
             let frequency_hz = pitch_to_frequency(result_pitch);
             oscillator.set_frequency(frequency_hz);
             self.operator_pitches[index].frequency_hz = oscillator.frequency_hz();
-            let octave_up = (settings.octave_ups[index]
-                + settings
-                    .envelope_config
-                    .octave_offset(index, envelope_outputs)
-                + route_offsets[index].1)
-                .clamp(0.0, 1.0);
+            let octave_up = match settings.pitch_config.operators[index].coordinate_mode {
+                crate::operator_coordinates::CoordinateMode::TuneOctave => (settings.octave_ups
+                    [index]
+                    + settings
+                        .envelope_config
+                        .octave_offset(index, envelope_outputs)
+                    + route_offsets[index].1)
+                    .clamp(0.0, 1.0),
+                crate::operator_coordinates::CoordinateMode::Xy => {
+                    self.operator_pitches[index].octave_up
+                }
+            };
             self.effective_octave_ups[index] = octave_up;
             let raw_signal = oscillator.next_sample(octave_up);
             self.raw_signals[index] = raw_signal;
@@ -190,6 +201,8 @@ impl Voice {
 pub struct SynthEngine {
     voices: [Voice; VOICE_CAPACITY],
     pitch_config: OperatorPitchConfig,
+    pitch_controls: OperatorPitchConfig,
+    settings_generation: u64,
     reference_order: [usize; OPERATOR_COUNT],
     has_tune_assignments: bool,
     has_tune_routes: bool,
@@ -212,6 +225,8 @@ impl Default for SynthEngine {
         Self {
             voices: [Voice::default(); VOICE_CAPACITY],
             pitch_config: OperatorPitchConfig::default(),
+            pitch_controls: OperatorPitchConfig::default(),
+            settings_generation: 0,
             reference_order: std::array::from_fn(|index| index),
             has_tune_assignments: false,
             has_tune_routes: false,
@@ -243,6 +258,29 @@ impl SynthEngine {
         let mut frame = PitchSnapshotFrame {
             displayed_voice: self.last_started_voice,
             note_generation: self.note_generation,
+            effective_references: std::array::from_fn(|operator| {
+                match self.pitch_config.operators[operator].reference {
+                    PitchReference::MidiNote => 0,
+                    PitchReference::Constant60 => 1,
+                    PitchReference::Operator(source) => 2 + source as u32,
+                    PitchReference::Center => 6,
+                }
+            }),
+            control_references: std::array::from_fn(|operator| {
+                match self.pitch_controls.operators[operator].reference {
+                    PitchReference::MidiNote => 0,
+                    PitchReference::Constant60 => 1,
+                    PitchReference::Operator(source) => 2 + source as u32,
+                    PitchReference::Center => 6,
+                }
+            }),
+            coordinate_modes: std::array::from_fn(|operator| {
+                match self.pitch_controls.operators[operator].coordinate_mode {
+                    crate::operator_coordinates::CoordinateMode::TuneOctave => 0,
+                    crate::operator_coordinates::CoordinateMode::Xy => 1,
+                }
+            }),
+            settings_generation: self.settings_generation,
             ..PitchSnapshotFrame::default()
         };
         for (index, voice) in self.voices.iter().enumerate() {
@@ -266,6 +304,8 @@ impl SynthEngine {
         self.sample_rate_hz = (config.sample_rate as f32).max(1.0);
         self.voices = [Voice::default(); VOICE_CAPACITY];
         self.pitch_config = OperatorPitchConfig::default();
+        self.pitch_controls = OperatorPitchConfig::default();
+        self.settings_generation = 0;
         self.reference_order = std::array::from_fn(|index| index);
         self.has_tune_assignments = false;
         self.has_tune_routes = false;
@@ -388,7 +428,7 @@ impl SynthEngine {
             routing_matrix: &self.routing_matrix,
             envelope_config: &self.envelope_config,
             pitch_config: &self.pitch_config,
-            reference_order: self.reference_order,
+            reference_order: &self.reference_order,
             has_tune_assignments: self.has_tune_assignments || self.has_tune_routes,
         };
         self.voices
@@ -405,6 +445,7 @@ impl SynthEngine {
             .tune_assignments
             .iter()
             .flatten()
+            .chain(config.octave_assignments.iter().flatten())
             .any(|amount| *amount != 0.0);
         self.envelope_config = config;
         Ok(())
@@ -454,6 +495,7 @@ impl SynthEngine {
             .tune
             .iter()
             .flatten()
+            .chain(routing_matrix.octave.iter().flatten())
             .any(|amount| *amount != 0.0);
         self.routing_matrix = routing_matrix;
         Ok(())
@@ -463,23 +505,55 @@ impl SynthEngine {
         &mut self,
         pitch_config: OperatorPitchConfig,
     ) -> Result<(), PitchConfigError> {
-        if pitch_config == self.pitch_config {
+        if pitch_config == self.pitch_controls {
             return Ok(());
         }
 
-        let reference_order = pitch_config.reference_order()?;
+        pitch_config.validate()?;
+        let mut effective_config = pitch_config;
+        for (index, setting) in effective_config.operators.iter_mut().enumerate() {
+            let previous_control = self.pitch_controls.operators[index];
+            let previous_reference = self.pitch_config.operators[index].reference;
+            let mode_changed = setting.coordinate_mode != previous_control.coordinate_mode;
+            setting.reference = if setting.coordinate_mode
+                == crate::operator_coordinates::CoordinateMode::Xy
+                && setting.reference == PitchReference::Constant60
+            {
+                PitchReference::Center
+            } else if setting.reference != previous_control.reference {
+                setting.reference
+            } else if mode_changed {
+                match (setting.coordinate_mode, previous_reference) {
+                    (
+                        crate::operator_coordinates::CoordinateMode::Xy,
+                        PitchReference::Constant60,
+                    ) => PitchReference::Center,
+                    (
+                        crate::operator_coordinates::CoordinateMode::TuneOctave,
+                        PitchReference::Center,
+                    ) => PitchReference::Constant60,
+                    (_, reference) => reference,
+                }
+            } else {
+                previous_reference
+            };
+        }
+
+        let reference_order = effective_config.reference_order()?;
         for midi_pitch in u8::MIN..=u8::MAX {
-            pitch_config.resolve(f32::from(midi_pitch))?;
+            effective_config.resolve(f32::from(midi_pitch))?;
         }
 
         let mut resolved_pitches = [None; VOICE_CAPACITY];
         for (index, voice) in self.voices.iter().enumerate() {
             if let Some(note) = voice.note {
-                resolved_pitches[index] = Some(pitch_config.resolve(f32::from(note.pitch))?);
+                resolved_pitches[index] = Some(effective_config.resolve(f32::from(note.pitch))?);
             }
         }
 
-        self.pitch_config = pitch_config;
+        self.pitch_config = effective_config;
+        self.pitch_controls = pitch_config;
+        self.settings_generation = self.settings_generation.wrapping_add(1);
         self.reference_order = reference_order;
         for (voice, operator_pitches) in self.voices.iter_mut().zip(resolved_pitches) {
             if let Some(operator_pitches) = operator_pitches {
@@ -747,6 +821,8 @@ mod tests {
         config.operators[0].tune_pitch = 2.5;
         config.operators[1].reference = PitchReference::Constant60;
         config.operators[1].tune_pitch = -1.25;
+        config.operators[2].coordinate_mode = crate::operator_coordinates::CoordinateMode::Xy;
+        config.operators[2].xy_positions = [(100.0 + 266.0) / 532.0, (266.0) / 532.0];
         let mut engine = audible_engine(0.005);
         engine.set_pitch_config(config).unwrap();
         engine.handle_event(&note_on(0, 0, 60, 127));
@@ -756,6 +832,16 @@ mod tests {
         assert_eq!(engine.voices[1].operator_pitches[0].base_pitch, 74.5);
         assert_eq!(engine.voices[0].operator_pitches[1].base_pitch, 58.75);
         assert_eq!(engine.voices[1].operator_pitches[1].base_pitch, 58.75);
+        for (voice, midi) in [(0, 60.0), (1, 72.0)] {
+            let expected = crate::operator_coordinates::CoordinateMode::Xy
+                .resolve(config.operators[2].xy_positions, [0.0; 2], midi)
+                .unwrap()
+                .pitch;
+            assert_eq!(
+                engine.voices[voice].operator_pitches[2].base_pitch,
+                expected
+            );
+        }
         assert!(
             engine.voices[0].operator_pitches[0]
                 .frequency_hz
@@ -790,7 +876,7 @@ mod tests {
             .set_modulator_amplitudes([1.0, 0.0, 0.0, 0.0])
             .unwrap();
         let mut routes = OperatorRoutingMatrix::default();
-        routes.tune[0][0] = 0.5;
+        routes.tune[0][0] = 0.5 / 128.0;
         engine.set_routing_matrix(routes).unwrap();
         engine.handle_event(&note_on(0, 0, 60, 127));
         engine.handle_event(&note_on(0, 0, 67, 127));
@@ -909,6 +995,74 @@ mod tests {
     }
 
     #[test]
+    fn coordinate_mode_transitions_references_only_on_mode_changes() {
+        use crate::operator_coordinates::CoordinateMode;
+
+        let mut engine = SynthEngine::default();
+        let mut config = OperatorPitchConfig::default();
+        config.operators[0].reference = PitchReference::Constant60;
+        engine.set_pitch_config(config).unwrap();
+        assert_eq!(
+            engine.pitch_config.operators[0].reference,
+            PitchReference::Constant60
+        );
+
+        config.operators[0].coordinate_mode = CoordinateMode::Xy;
+        engine.set_pitch_config(config).unwrap();
+        assert_eq!(
+            engine.pitch_config.operators[0].reference,
+            PitchReference::Center
+        );
+        assert_eq!(
+            engine.pitch_controls.operators[0].reference,
+            PitchReference::Constant60
+        );
+
+        engine.set_pitch_config(config).unwrap();
+        assert_eq!(
+            engine.pitch_config.operators[0].reference,
+            PitchReference::Center
+        );
+        config.operators[0].coordinate_mode = CoordinateMode::TuneOctave;
+        engine.set_pitch_config(config).unwrap();
+        assert_eq!(
+            engine.pitch_config.operators[0].reference,
+            PitchReference::Constant60
+        );
+
+        config.operators[0].reference = PitchReference::Center;
+        engine.set_pitch_config(config).unwrap();
+        assert_eq!(
+            engine.pitch_config.operators[0].reference,
+            PitchReference::Center
+        );
+
+        config.operators[0].reference = PitchReference::Operator(1);
+        engine.set_pitch_config(config).unwrap();
+        config.operators[0].coordinate_mode = CoordinateMode::Xy;
+        engine.set_pitch_config(config).unwrap();
+        assert_eq!(
+            engine.pitch_config.operators[0].reference,
+            PitchReference::Operator(1)
+        );
+    }
+
+    #[test]
+    fn initial_xy_constant_reference_uses_the_spiral_center() {
+        use crate::operator_coordinates::CoordinateMode;
+
+        let mut engine = SynthEngine::default();
+        let mut config = OperatorPitchConfig::default();
+        config.operators[0].coordinate_mode = CoordinateMode::Xy;
+        config.operators[0].reference = PitchReference::Constant60;
+        engine.set_pitch_config(config).unwrap();
+        assert_eq!(
+            engine.pitch_config.operators[0].reference,
+            PitchReference::Center
+        );
+    }
+
+    #[test]
     fn accepted_pitch_configuration_updates_active_voices_from_their_own_notes() {
         let mut engine = SynthEngine::default();
         engine.handle_event(&note_on(0, 0, 60, 127));
@@ -960,9 +1114,9 @@ mod tests {
         let mut engine = audible_engine(0.005);
         engine.handle_event(&note_on(0, 0, 69, 127));
         let mut routing = OperatorRoutingMatrix::default();
-        routing.tune[0][1] = 0.5;
-        routing.tune[0][2] = 0.5;
-        routing.tune[1][2] = 0.25;
+        routing.tune[0][1] = 0.5 / 128.0;
+        routing.tune[0][2] = 0.5 / 128.0;
+        routing.tune[1][2] = 0.25 / 128.0;
         engine.set_routing_matrix(routing).unwrap();
         engine.voices[0].previous_modulator_signals = [6.0, -4.0, 0.0, 0.0];
 
@@ -982,7 +1136,7 @@ mod tests {
             .unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
         let mut routing = OperatorRoutingMatrix::default();
-        routing.tune[0][1] = 0.5;
+        routing.tune[0][1] = 0.5 / 128.0;
         engine.set_routing_matrix(routing).unwrap();
         engine
             .set_modulator_amplitudes([0.0, 0.5, -1.0, 1.0])
@@ -998,7 +1152,7 @@ mod tests {
                 destination: 2
             })
         );
-        routing.tune[3][2] = 64.01;
+        routing.tune[3][2] = 1.01;
         assert_eq!(
             engine.set_routing_matrix(routing),
             Err(OperatorRoutingError::OutOfRange {
@@ -1007,7 +1161,7 @@ mod tests {
             })
         );
         routing = previous_routing;
-        routing.tune[0][1] = -64.0;
+        routing.tune[0][1] = -1.0;
         routing.octave[1][3] = 1.01;
         assert_eq!(
             engine.set_routing_matrix(routing),
@@ -1054,9 +1208,9 @@ mod tests {
             .set_modulator_amplitudes([1.0, 1.0, 0.0, 0.0])
             .unwrap();
         let mut routing = OperatorRoutingMatrix::default();
-        routing.tune[0][0] = 1.0;
-        routing.tune[0][1] = 1.0;
-        routing.tune[1][0] = 1.0;
+        routing.tune[0][0] = 1.0 / 128.0;
+        routing.tune[0][1] = 1.0 / 128.0;
+        routing.tune[1][0] = 1.0 / 128.0;
         engine.set_routing_matrix(routing).unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
 
@@ -1090,7 +1244,7 @@ mod tests {
         pitch_config.operators[0].reference = PitchReference::Operator(1);
         engine.set_pitch_config(pitch_config).unwrap();
         let mut routing = OperatorRoutingMatrix::default();
-        routing.tune[2][1] = 1.0;
+        routing.tune[2][1] = 1.0 / 128.0;
         engine.set_routing_matrix(routing).unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
         engine.voices[0].previous_modulator_signals[2] = 6.0;
@@ -1113,7 +1267,7 @@ mod tests {
         pitch.operators[0].reference = PitchReference::Operator(1);
         engine.set_pitch_config(pitch).unwrap();
         let mut routing = OperatorRoutingMatrix::default();
-        routing.tune[2][1] = -12.0;
+        routing.tune[2][1] = -12.0 / 128.0;
         routing.octave[2][1] = -1.0;
         engine.set_routing_matrix(routing).unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
@@ -1144,7 +1298,7 @@ mod tests {
         let mut engine = audible_engine(0.005);
         engine.set_modulator_amplitudes([1.0; 4]).unwrap();
         let mut routing = OperatorRoutingMatrix::default();
-        routing.tune[0][0] = 1.0;
+        routing.tune[0][0] = 1.0 / 128.0;
         engine.set_routing_matrix(routing).unwrap();
         engine.handle_event(&note_on(0, 0, 60, 127));
         engine.handle_event(&note_on(0, 0, 72, 127));
@@ -1159,7 +1313,7 @@ mod tests {
         engine.voices[1].previous_modulator_signals[0] = 2.0;
         let previous_history = engine.voices[0].previous_modulator_signals;
         engine.set_modulator_amplitudes([0.5; 4]).unwrap();
-        routing.tune[0][0] = 0.5;
+        routing.tune[0][0] = 0.5 / 128.0;
         engine.set_routing_matrix(routing).unwrap();
         assert_eq!(
             engine.voices[0].previous_modulator_signals,
@@ -1270,7 +1424,7 @@ mod tests {
             .unwrap();
         engine.set_octave_ups([0.5, 0.0, 0.0, 0.0]).unwrap();
         let mut routing = OperatorRoutingMatrix::default();
-        routing.tune[0][0] = 1.0;
+        routing.tune[0][0] = 1.0 / 128.0;
         engine.set_routing_matrix(routing).unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
         engine.next_sample();
@@ -1624,8 +1778,8 @@ mod tests {
         engine.set_pitch_config(pitch).unwrap();
         let mut config = constant_envelope_config(0.01);
         config.params[0].attack_s = 0.1;
-        config.tune_assignments[2][0] = 12.0;
-        config.tune_assignments[1][0] = -4.0;
+        config.tune_assignments[2][0] = 12.0 / 128.0;
+        config.tune_assignments[1][0] = -4.0 / 128.0;
         engine.set_envelope_config(config).unwrap();
         engine.handle_event(&note_on(0, 0, 60, 127));
         for _ in 0..100 {
@@ -1660,7 +1814,7 @@ mod tests {
             config.carrier_assignments = [[0.0; ENVELOPE_COUNT]; 4];
             config.params[0].attack_s = 0.01;
             if tune_only {
-                config.tune_assignments[0][0] = 12.0;
+                config.tune_assignments[0][0] = 12.0 / 128.0;
             } else {
                 config.octave_assignments[0][0] = 1.0;
             }
@@ -1723,7 +1877,7 @@ mod tests {
         engine.set_modulator_amplitudes([1.0; 4]).unwrap();
         engine
             .set_routing_matrix(OperatorRoutingMatrix {
-                tune: [[64.0; 4]; 4],
+                tune: [[1.0; 4]; 4],
                 octave: [[1.0; 4]; 4],
             })
             .unwrap();

@@ -18,11 +18,13 @@ The plugin has a polyphonic engine with FM operators, envelopes, and modulation.
 ## Editor layout
 
 The Main tab shows operators, envelopes, and the pitch spiral in three columns,
-with master volume below. Each operator panel contains Tune,
-Octave, and Mod controls. The Matrix tab shows the modulation matrix: rows are
+with master volume below. Each operator panel selects Tune / Octave or X / Y
+coordinates and contains those two coordinate knobs plus a Mod control. The
+Matrix tab shows the modulation matrix: rows are
 sources and each operator has carrier, modulator, Tune, and Octave columns.
-Operators route to Tune and Octave; envelopes independently modulate all four
-destinations. Main-tab colored squares provide assignment shortcuts.
+The coordinate columns change to X and Y in X / Y mode. Operators and
+envelopes independently modulate the selected coordinate slots; Main-tab
+colored squares provide assignment shortcuts.
 Envelope 0 feeds operator 0's carrier by default; MIDI notes trigger sound.
 Each tab scrolls horizontally and
 vertically when the window is too small to show all controls.
@@ -36,10 +38,24 @@ Matrix, unit-range, and pitch controls use 0.01 steps. Envelope time controls
 use 361 piecewise-linear values from 1 ms to 10 seconds, with 90 steps per
 decade. Host automation remains continuous.
 
-This pre-release version does not migrate older saved states or automation;
-older patches are not guaranteed to retain their sound. Tune and operator
-Tune-route ranges are -64..=64 semitones, Mod and envelope-to-Mod ranges are
--1..=1, and envelope times are 0.001..=10 seconds.
+The Tune and Octave controls retain their existing ranges (-64..=64 semitones
+and 0..=1). X and Y each range from -266 to 266 semitones. Tune/Octave and X/Y
+assignment amounts are normalized to -1..=1 and scale by the full selected
+coordinate knob span; this intentionally changes the sound and interpretation
+of legacy Tune route and envelope-Tune automation values. Existing Tune and
+Octave parameter identifiers are retained, and old states remain loadable but
+are not migrated to preserve their former sound. Spiral center was appended to
+the pitch-reference choices, so old states keep their enum index while
+normalized host automation values may map differently after the enum grows.
+The Mod control and
+envelope-to-Mod ranges remain -1..=1, and envelope times are 0.001..=10
+seconds.
+
+Pitch references include MIDI note, Constant 60, Spiral center (-64), and
+another operator. Switching to X / Y changes Constant 60 to Spiral center;
+switching back changes Spiral center to Constant 60. Other references are
+retained, and Spiral center can also be explicitly selected in Tune / Octave
+mode.
 
 ## Install VST3 for the current Windows user
 

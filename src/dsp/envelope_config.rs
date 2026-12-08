@@ -39,7 +39,7 @@ impl EnvelopeConfig {
                 MAX_MODULATOR_AMPLITUDE,
                 "modulator assignment",
             ),
-            (&self.tune_assignments, -64.0, 64.0, "tune assignment"),
+            (&self.tune_assignments, -1.0, 1.0, "tune assignment"),
             (&self.octave_assignments, -1.0, 1.0, "octave assignment"),
         ] {
             for amount in assignments.iter().flatten() {
@@ -139,10 +139,15 @@ mod tests {
                 param: "modulator assignment"
             })
         );
-        for invalid in [f32::NAN, f32::INFINITY, -64.01, 64.01] {
+        for invalid in [f32::NAN, f32::INFINITY, -1.01, 1.01] {
             let mut config = EnvelopeConfig::default();
             config.tune_assignments[1][1] = invalid;
             assert!(config.validate().is_err());
+        }
+        for boundary in [-1.0, 1.0] {
+            let mut config = EnvelopeConfig::default();
+            config.tune_assignments[1][1] = boundary;
+            assert!(config.validate().is_ok());
         }
         for invalid in [f32::NAN, f32::INFINITY, -1.01, 1.01] {
             let mut config = EnvelopeConfig::default();
@@ -154,9 +159,9 @@ mod tests {
     #[test]
     fn tune_sums_are_signed_and_octave_sums_are_clamped() {
         let mut config = EnvelopeConfig::default();
-        config.tune_assignments[2] = [64.0, -32.0, 0.0, 0.0];
+        config.tune_assignments[2] = [1.0, -0.5, 0.0, 0.0];
         config.octave_assignments[2] = [1.0, -1.0, 0.0, 0.0];
-        assert_eq!(config.tune_offset(2, [0.5, 0.25, 0.0, 0.0]), 24.0);
+        assert_eq!(config.tune_offset(2, [0.5, 0.25, 0.0, 0.0]), 0.375);
         assert_eq!(config.octave_offset(2, [0.5, 0.25, 0.0, 0.0]), 0.25);
         assert_eq!(config.octave_offset(2, [1.0, 0.0, 0.0, 0.0]), 1.0);
         assert_eq!(config.octave_offset(2, [0.0, 1.0, 0.0, 0.0]), -1.0);

@@ -53,6 +53,16 @@ pub enum OperatorPitchReference {
     Operator2,
     #[name = "Operator 3"]
     Operator3,
+    #[name = "Spiral center"]
+    Center,
+}
+
+#[derive(Debug, ParamEnum)]
+pub enum OperatorCoordinateMode {
+    #[name = "Tune / Octave"]
+    TuneOctave,
+    #[name = "X / Y"]
+    Xy,
 }
 
 const ENVELOPE_COUNT: usize = 4;
@@ -408,9 +418,8 @@ pub struct OrbitFmParams {
     #[param(
         name = "Operator 0 to Operator 0 Tune",
         short_name = "O0>O0 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub route_0_to_0_tune: FloatParam,
 
@@ -425,9 +434,8 @@ pub struct OrbitFmParams {
     #[param(
         name = "Operator 0 to Operator 1 Tune",
         short_name = "O0>O1 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub route_0_to_1_tune: FloatParam,
 
@@ -442,9 +450,8 @@ pub struct OrbitFmParams {
     #[param(
         name = "Operator 0 to Operator 2 Tune",
         short_name = "O0>O2 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub route_0_to_2_tune: FloatParam,
 
@@ -459,9 +466,8 @@ pub struct OrbitFmParams {
     #[param(
         name = "Operator 0 to Operator 3 Tune",
         short_name = "O0>O3 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub route_0_to_3_tune: FloatParam,
 
@@ -476,9 +482,8 @@ pub struct OrbitFmParams {
     #[param(
         name = "Operator 1 to Operator 0 Tune",
         short_name = "O1>O0 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub route_1_to_0_tune: FloatParam,
 
@@ -493,9 +498,8 @@ pub struct OrbitFmParams {
     #[param(
         name = "Operator 1 to Operator 1 Tune",
         short_name = "O1>O1 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub route_1_to_1_tune: FloatParam,
 
@@ -510,9 +514,8 @@ pub struct OrbitFmParams {
     #[param(
         name = "Operator 1 to Operator 2 Tune",
         short_name = "O1>O2 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub route_1_to_2_tune: FloatParam,
 
@@ -527,9 +530,8 @@ pub struct OrbitFmParams {
     #[param(
         name = "Operator 1 to Operator 3 Tune",
         short_name = "O1>O3 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub route_1_to_3_tune: FloatParam,
 
@@ -544,9 +546,8 @@ pub struct OrbitFmParams {
     #[param(
         name = "Operator 2 to Operator 0 Tune",
         short_name = "O2>O0 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub route_2_to_0_tune: FloatParam,
 
@@ -561,9 +562,8 @@ pub struct OrbitFmParams {
     #[param(
         name = "Operator 2 to Operator 1 Tune",
         short_name = "O2>O1 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub route_2_to_1_tune: FloatParam,
 
@@ -578,9 +578,8 @@ pub struct OrbitFmParams {
     #[param(
         name = "Operator 2 to Operator 2 Tune",
         short_name = "O2>O2 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub route_2_to_2_tune: FloatParam,
 
@@ -595,9 +594,8 @@ pub struct OrbitFmParams {
     #[param(
         name = "Operator 2 to Operator 3 Tune",
         short_name = "O2>O3 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub route_2_to_3_tune: FloatParam,
 
@@ -612,9 +610,8 @@ pub struct OrbitFmParams {
     #[param(
         name = "Operator 3 to Operator 0 Tune",
         short_name = "O3>O0 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub route_3_to_0_tune: FloatParam,
 
@@ -629,9 +626,8 @@ pub struct OrbitFmParams {
     #[param(
         name = "Operator 3 to Operator 1 Tune",
         short_name = "O3>O1 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub route_3_to_1_tune: FloatParam,
 
@@ -646,9 +642,8 @@ pub struct OrbitFmParams {
     #[param(
         name = "Operator 3 to Operator 2 Tune",
         short_name = "O3>O2 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub route_3_to_2_tune: FloatParam,
 
@@ -663,9 +658,8 @@ pub struct OrbitFmParams {
     #[param(
         name = "Operator 3 to Operator 3 Tune",
         short_name = "O3>O3 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub route_3_to_3_tune: FloatParam,
 
@@ -767,65 +761,57 @@ pub struct OrbitFmParams {
     #[param(
         name = "Envelope 0 to Operator 0 Tune",
         short_name = "E0>Op0 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub env0_op0_tune: FloatParam,
     #[param(
         name = "Envelope 0 to Operator 1 Tune",
         short_name = "E0>Op1 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub env0_op1_tune: FloatParam,
     #[param(
         name = "Envelope 0 to Operator 2 Tune",
         short_name = "E0>Op2 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub env0_op2_tune: FloatParam,
     #[param(
         name = "Envelope 0 to Operator 3 Tune",
         short_name = "E0>Op3 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub env0_op3_tune: FloatParam,
     #[param(
         name = "Envelope 1 to Operator 0 Tune",
         short_name = "E1>Op0 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub env1_op0_tune: FloatParam,
     #[param(
         name = "Envelope 1 to Operator 1 Tune",
         short_name = "E1>Op1 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub env1_op1_tune: FloatParam,
     #[param(
         name = "Envelope 1 to Operator 2 Tune",
         short_name = "E1>Op2 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub env1_op2_tune: FloatParam,
     #[param(
         name = "Envelope 1 to Operator 3 Tune",
         short_name = "E1>Op3 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub env1_op3_tune: FloatParam,
     #[param(
@@ -1066,65 +1052,57 @@ pub struct OrbitFmParams {
     #[param(
         name = "Envelope 2 to Operator 0 Tune",
         short_name = "E2>Op0 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub env2_op0_tune: FloatParam,
     #[param(
         name = "Envelope 2 to Operator 1 Tune",
         short_name = "E2>Op1 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub env2_op1_tune: FloatParam,
     #[param(
         name = "Envelope 2 to Operator 2 Tune",
         short_name = "E2>Op2 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub env2_op2_tune: FloatParam,
     #[param(
         name = "Envelope 2 to Operator 3 Tune",
         short_name = "E2>Op3 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub env2_op3_tune: FloatParam,
     #[param(
         name = "Envelope 3 to Operator 0 Tune",
         short_name = "E3>Op0 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub env3_op0_tune: FloatParam,
     #[param(
         name = "Envelope 3 to Operator 1 Tune",
         short_name = "E3>Op1 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub env3_op1_tune: FloatParam,
     #[param(
         name = "Envelope 3 to Operator 2 Tune",
         short_name = "E3>Op2 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub env3_op2_tune: FloatParam,
     #[param(
         name = "Envelope 3 to Operator 3 Tune",
         short_name = "E3>Op3 T",
-        range = "linear(-64, 64)",
-        default = 0.0,
-        unit = "st"
+        range = "linear(-1, 1)",
+        default = 0.0
     )]
     pub env3_op3_tune: FloatParam,
 
@@ -1184,4 +1162,94 @@ pub struct OrbitFmParams {
         default = 0.0
     )]
     pub env3_op3_octave: FloatParam,
+
+    #[param(
+        name = "Operator 0 Coordinate Mode",
+        short_name = "Op0 Mode",
+        default = 0
+    )]
+    pub coordinate_mode_0: EnumParam<OperatorCoordinateMode>,
+    #[param(
+        name = "Operator 1 Coordinate Mode",
+        short_name = "Op1 Mode",
+        default = 0
+    )]
+    pub coordinate_mode_1: EnumParam<OperatorCoordinateMode>,
+    #[param(
+        name = "Operator 2 Coordinate Mode",
+        short_name = "Op2 Mode",
+        default = 0
+    )]
+    pub coordinate_mode_2: EnumParam<OperatorCoordinateMode>,
+    #[param(
+        name = "Operator 3 Coordinate Mode",
+        short_name = "Op3 Mode",
+        default = 0
+    )]
+    pub coordinate_mode_3: EnumParam<OperatorCoordinateMode>,
+
+    #[param(
+        name = "Operator 0 X Position",
+        short_name = "Op0 X",
+        range = "linear(-266, 266)",
+        default = 0.0,
+        unit = "st"
+    )]
+    pub xy_x_0: FloatParam,
+    #[param(
+        name = "Operator 1 X Position",
+        short_name = "Op1 X",
+        range = "linear(-266, 266)",
+        default = 0.0,
+        unit = "st"
+    )]
+    pub xy_x_1: FloatParam,
+    #[param(
+        name = "Operator 2 X Position",
+        short_name = "Op2 X",
+        range = "linear(-266, 266)",
+        default = 0.0,
+        unit = "st"
+    )]
+    pub xy_x_2: FloatParam,
+    #[param(
+        name = "Operator 3 X Position",
+        short_name = "Op3 X",
+        range = "linear(-266, 266)",
+        default = 0.0,
+        unit = "st"
+    )]
+    pub xy_x_3: FloatParam,
+    #[param(
+        name = "Operator 0 Y Position",
+        short_name = "Op0 Y",
+        range = "linear(-266, 266)",
+        default = 0.0,
+        unit = "st"
+    )]
+    pub xy_y_0: FloatParam,
+    #[param(
+        name = "Operator 1 Y Position",
+        short_name = "Op1 Y",
+        range = "linear(-266, 266)",
+        default = 0.0,
+        unit = "st"
+    )]
+    pub xy_y_1: FloatParam,
+    #[param(
+        name = "Operator 2 Y Position",
+        short_name = "Op2 Y",
+        range = "linear(-266, 266)",
+        default = 0.0,
+        unit = "st"
+    )]
+    pub xy_y_2: FloatParam,
+    #[param(
+        name = "Operator 3 Y Position",
+        short_name = "Op3 Y",
+        range = "linear(-266, 266)",
+        default = 0.0,
+        unit = "st"
+    )]
+    pub xy_y_3: FloatParam,
 }

@@ -13,10 +13,13 @@
 ## feature requirements
 ### Operator modulating matrix
 Each operator can modulate any operator, including itself for self-feedback.
-Each source-to-operator pair has independent Tune (-64..=64 semitones) and
-Octave (-1..=1) amounts. All routes use the source operator's previous-sample
-`modulator_signal`, allowing arbitrary routing cycles with a one-sample delay.
-Both matrices are indexed `[source][destination]` and default to zero.
+Each source-to-operator pair has independent normalized Tune/Octave slot
+amounts in -1..=1. The selected coordinate mode interprets those slots as
+Tune/Octave or X/Y; an amount of +1 moves the destination by its full knob span
+before destination-specific processing. All routes use the source operator's
+previous-sample `modulator_signal`, allowing arbitrary routing cycles with a
+one-sample delay. Both matrices are indexed `[source][destination]` and
+default to zero.
 
 #### Control and numerical contract
 
@@ -41,10 +44,11 @@ Both matrices are indexed `[source][destination]` and default to zero.
   frequency to 0..=0.245 times the sample rate; the octave-up output is twice
   that frequency and remains at or below 0.49 times the sample rate. Very low
   finite pitches may underflow to 0 Hz.
-- Two modulator assignments in -1..=1 plus the knob in -1..=1 yield an
-  unclamped modulator level in -3..=3. Four Tune routes can sum to
-  modulation in -768..=768 semitones.
-  These are modulation bounds, not a global `result_pitch` bound.
+- Modulator levels remain the unclamped sum of the knob and envelope
+  assignments. Normalized Tune/Octave and X/Y assignments are scaled by the
+  selected slot's full range, so no fixed semitone modulation bound applies
+  across both coordinate modes. These are modulation bounds, not a global
+  `result_pitch` bound.
 - Previous-sample history starts at zero independently for each voice and is
   cleared on note-on/retrigger, voice stealing, retirement, reset, and
   sample-rate reset. It is preserved through release and block boundaries.
@@ -59,23 +63,47 @@ In the core of the vst, Operator frequencies are defined in Hz. But for the user
   `frequency_pitch = min(result_pitch, 123)` and
   `freq = 440 * 2^((frequency_pitch - 69) / 12)`. The oscillator additionally
   limits the shared lower frequency to 0..=0.245 times the sample rate; the
-  upper output is exactly twice that lower frequency. The effective frequency
-  is therefore calculated as follows:
- - `result_pitch=base_pitch`
-   - `base_pitch=ref_pitch+effective_tune`
-     - `ref_pitch` is the reference pitch of the operator (see Operator references)
-     - `effective_tune` is host tuning plus the signed envelope Tune
-       contributions and previous-sample operator signals weighted by Tune routes.
-       The engine accepts any finite host tuning.
+  upper output is exactly twice that lower frequency. In Tune/Octave mode,
+  `base_pitch` is the reference pitch plus the Tune slot and its scaled
+  modulation. In X/Y mode, inverse-map the modulated X/Y point on the virtual
+  spiral and add its pitch offset from -64 to the selected reference pitch.
+  The engine accepts any finite resulting pitch.
 
 #### Operator references
 Each operator have a frequency reference `ref_pitch`. Default is midi input. User can choose to assign `ref_pitch` to either:
 - Midi input
 - Constant 60
+- Spiral center pitch (-64 semitones)
 - Another operator's `base_pitch`
 
 Cyclic references between operators' `base_pitch` values are invalid and must
 be rejected.
+
+Each operator selects either Tune/Octave or X/Y coordinates. Tune and Octave
+remain independent slots when switching to X/Y; X maps to Tune and Y maps to
+Octave. The slots keep their normalized knob positions and assignments, but
+the resulting spiral position and sound may change. X/Y spans -266..=266
+semitones on each axis with X right and Y up. A virtual spiral centered at
+-64 semitones converts X/Y to an offset relative to the selected pitch
+reference; with Spiral center selected, the coordinates are absolute. Do not
+clamp X/Y-derived pitches to the displayed range or square's inscribed disk.
+The existing pitch-to-frequency cap at 123 applies, and octave blend remains
+in 0..=1. At a spiral seam, inverse mapping selects octave blend 0.
+
+When entering X/Y, Constant 60 becomes Spiral center; when returning to
+Tune/Octave, Spiral center becomes Constant 60. Other references are retained.
+The transition is derived from host-controlled mode and reference values and
+does not write back to host parameters. Spiral center can also be explicitly
+selected in Tune/Octave, including for finite pitches below -64.
+
+Tune/Octave assignment amounts and X/Y assignment amounts are normalized to
+-1..=1. Existing Tune and Octave assignment parameter identifiers are
+preserved, but their former semitone interpretation is intentionally changed:
+an amount of +1 spans the full selected destination knob range. This changes
+legacy project sound and automation interpretation; states remain loadable,
+but are not migrated to preserve their former sound. Spiral center is appended
+to the existing pitch-reference enum to preserve saved enum indices; adding
+the choice can still change normalized host automation mapping.
 
 ### Envelopes
 
@@ -93,12 +121,14 @@ to any of the four operators.
 - Each operator has independent carrier and modulator amounts for each
   envelope, both in -1..=1. Each envelope advances once per voice per sample,
   regardless of the number of assignments.
-- Each envelope also has independent tune amounts in -64..=64 semitones and
-  octave-blend amounts in -1..=1 for every operator. All new amounts default
-  to zero. Add the weighted tune contributions to the host tune before
-  resolving base pitch, so dependent operator references follow them. Add
-  weighted octave contributions to the host octave blend and clamp the final
-  blend to 0..=1. Host parameter values are never overwritten.
+- Each envelope also has independent first- and second-coordinate slot
+  amounts in -1..=1 for every operator. Both default to zero. Apply the
+  weighted contributions to the selected coordinate slots
+  using each destination's full knob span before resolving pitch. In
+  Tune/Octave mode, clamp the final octave blend to 0..=1; in X/Y mode, derive
+  the blend from the resolved spiral point. Dependent operator references
+  follow the resulting per-voice pitch. Host parameter values are never
+  overwritten.
 - Envelope outputs are in 0..=1 and weighted contributions add without
   clamping. A zero amount contributes nothing; GUI assignment flags can retain
   an assigned zero. Invalid updates are rejected atomically.
@@ -124,16 +154,16 @@ self-feedback). The raw signal feeds two independent paths:
  - `modulator_signal = raw_signal * modulator_level`
 
 The `this.modulator_amplitude` is a linear host control in -1..=1 and defaults
-to 0. The `this.modulator_signal` is a signed source for Tune and Octave
-routes. The host knob is not overwritten
+to 0. The `this.modulator_signal` is a signed source for the selected Tune /
+Octave or X / Y coordinate routes. The host knob is not overwritten
 by the per-voice envelope contributions. A negative carrier level inverts its
 signal, and the carrier and modulator levels can exceed their individual
 control ranges.
 
 Each destination separately sums incoming `previous_sample(modulator_signal) *
-routing_amount` contributions for Tune and Octave. Negative values invert a
-route's polarity. Tune is added before resolving base-pitch references; Octave
-is added to the blend before its final clamp. For frequency conversion, use `min(result_pitch, 123)` as the pitch input,
+routing_amount` contributions for its selected coordinate slots. Route amounts
+are normalized to -1..=1 and scale by the full Tune/Octave or X/Y slot span.
+Negative values invert a route's polarity. For frequency conversion, use `min(result_pitch, 123)` as the pitch input,
 then apply the specified pitch-to-frequency formula. Limit the shared lower
 frequency to 0..=0.245 times the sample rate; the upper output is exactly twice
 the lower frequency and is consequently limited to 0..=0.49 times the sample
@@ -195,10 +225,9 @@ rate. This lower limit intentionally changes high-pitch behavior even when
   Tune and Octave destinations, including self-routes. Assigned knobs show
   both envelope and operator mini-knobs; operator assignment flags are
   persisted separately from envelope flags and route amounts.
-- [ ] Have 3 different coordinates systems to interact with the Orbit spiral:
-  - [ ] (tune_pitch, octave_up): the pitch and octave offset of the operator
-  - [ ] (x, y): the Cartesian coordinates of the operator on the spiral, derived from its pitch and octave offset
-  - [ ] (radius, angle): the polar coordinates of the operator on the spiral, where `radius` corresponds to the distance from the center and `angle` corresponds to the angular position around the spiral
+- [X] Provide Tune/Octave and X/Y coordinate modes for each operator, with
+  independent normalized control and assignment slots, reference-relative
+  spiral mapping, and deterministic Constant 60/Spiral center transitions.
   
 
 ### Dataflow Diagram

@@ -2,7 +2,9 @@ mod parameters;
 
 #[cfg(all(debug_assertions, feature = "standalone", feature = "debug-sequencer"))]
 pub use parameters::enable_standalone_debug_sequencer;
-pub use parameters::{OperatorPitchReference, OrbitFmParams, OrbitFmParamsParamId};
+pub use parameters::{
+    OperatorCoordinateMode, OperatorPitchReference, OrbitFmParams, OrbitFmParamsParamId,
+};
 
 use std::sync::Arc;
 
@@ -18,6 +20,8 @@ use crate::dsp::{
     operator_routing::OperatorRoutingMatrix,
 };
 use crate::engine::SynthEngine;
+use crate::operator_coordinates::CoordinateMode;
+use crate::spiral::SPIRAL_MAX_RADIUS;
 
 pub struct OrbitFm;
 
@@ -241,23 +245,62 @@ fn octave_ups(params: &OrbitFmParams) -> [f32; OPERATOR_COUNT] {
 }
 
 pub(crate) fn operator_pitch_config(params: &OrbitFmParams) -> OperatorPitchConfig {
-    let setting = |reference: OperatorPitchReference, tune_pitch| OperatorPitchSetting {
-        reference: match reference {
-            OperatorPitchReference::MidiNote => PitchReference::MidiNote,
-            OperatorPitchReference::Constant60 => PitchReference::Constant60,
-            OperatorPitchReference::Operator0 => PitchReference::Operator(0),
-            OperatorPitchReference::Operator1 => PitchReference::Operator(1),
-            OperatorPitchReference::Operator2 => PitchReference::Operator(2),
-            OperatorPitchReference::Operator3 => PitchReference::Operator(3),
-        },
-        tune_pitch,
+    let setting = |reference: OperatorPitchReference,
+                   mode: OperatorCoordinateMode,
+                   tune_pitch,
+                   xy_x: f32,
+                   xy_y: f32| {
+        OperatorPitchSetting {
+            reference: match reference {
+                OperatorPitchReference::MidiNote => PitchReference::MidiNote,
+                OperatorPitchReference::Constant60 => PitchReference::Constant60,
+                OperatorPitchReference::Operator0 => PitchReference::Operator(0),
+                OperatorPitchReference::Operator1 => PitchReference::Operator(1),
+                OperatorPitchReference::Operator2 => PitchReference::Operator(2),
+                OperatorPitchReference::Operator3 => PitchReference::Operator(3),
+                OperatorPitchReference::Center => PitchReference::Center,
+            },
+            tune_pitch,
+            coordinate_mode: match mode {
+                OperatorCoordinateMode::TuneOctave => CoordinateMode::TuneOctave,
+                OperatorCoordinateMode::Xy => CoordinateMode::Xy,
+            },
+            xy_positions: [
+                (xy_x + SPIRAL_MAX_RADIUS) / (2.0 * SPIRAL_MAX_RADIUS),
+                (xy_y + SPIRAL_MAX_RADIUS) / (2.0 * SPIRAL_MAX_RADIUS),
+            ],
+        }
     };
     OperatorPitchConfig {
         operators: [
-            setting(params.pitch_reference_0.value(), params.tune_pitch_0.read()),
-            setting(params.pitch_reference_1.value(), params.tune_pitch_1.read()),
-            setting(params.pitch_reference_2.value(), params.tune_pitch_2.read()),
-            setting(params.pitch_reference_3.value(), params.tune_pitch_3.read()),
+            setting(
+                params.pitch_reference_0.value(),
+                params.coordinate_mode_0.value(),
+                params.tune_pitch_0.read(),
+                params.xy_x_0.read(),
+                params.xy_y_0.read(),
+            ),
+            setting(
+                params.pitch_reference_1.value(),
+                params.coordinate_mode_1.value(),
+                params.tune_pitch_1.read(),
+                params.xy_x_1.read(),
+                params.xy_y_1.read(),
+            ),
+            setting(
+                params.pitch_reference_2.value(),
+                params.coordinate_mode_2.value(),
+                params.tune_pitch_2.read(),
+                params.xy_x_2.read(),
+                params.xy_y_2.read(),
+            ),
+            setting(
+                params.pitch_reference_3.value(),
+                params.coordinate_mode_3.value(),
+                params.tune_pitch_3.read(),
+                params.xy_x_3.read(),
+                params.xy_y_3.read(),
+            ),
         ],
     }
 }
@@ -342,7 +385,7 @@ mod tests {
         params.env3_attack.set_value(0.25);
         params.env3_op2_carrier.set_value(-0.5);
         params.env3_op1_modulator.set_value(0.75);
-        params.env3_op0_tune.set_value(12.0);
+        params.env3_op0_tune.set_value(12.0 / 128.0);
         params.env3_op3_octave.set_value(-0.25);
 
         let config = envelope_config(&params);
@@ -350,7 +393,7 @@ mod tests {
         assert_eq!(config.params[3].attack_s, 0.25);
         assert_eq!(config.carrier_assignments[2][3], -0.5);
         assert_eq!(config.modulator_assignments[1][3], 0.75);
-        assert_eq!(config.tune_assignments[0][3], 12.0);
+        assert_eq!(config.tune_assignments[0][3], 12.0 / 128.0);
         assert_eq!(config.octave_assignments[3][3], -0.25);
     }
 }

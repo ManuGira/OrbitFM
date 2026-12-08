@@ -38,6 +38,15 @@ static PITCH_VALUES: [f64; 12801] = {
     }
     values
 };
+static COORDINATE_VALUES: [f64; 53201] = {
+    let mut values = [0.0; 53201];
+    let mut index = 0;
+    while index < values.len() {
+        values[index] = (index as f64 - 26600.0) / 100.0;
+        index += 1;
+    }
+    values
+};
 const ENVELOPE_VALUES: [f64; 361] = {
     let mut values = [0.0; 361];
     let mut index = 0;
@@ -241,6 +250,7 @@ enum MainKnobRange {
     Bipolar,
     EnvelopeTime,
     Pitch,
+    Coordinate,
 }
 
 fn knob_style(
@@ -303,6 +313,7 @@ fn main_knob_with_color(
         MainKnobRange::Bipolar => (&MATRIX_VALUES, 100),
         MainKnobRange::EnvelopeTime => (&ENVELOPE_VALUES, 0),
         MainKnobRange::Pitch => (&PITCH_VALUES, 6400),
+        MainKnobRange::Coordinate => (&COORDINATE_VALUES, 26600),
     };
     let mut style = knob_style(ui, center_index, -225.0, 45.0);
     if let Some(color) = active_arc_color {
@@ -354,8 +365,6 @@ fn envelope_group(ui: &mut egui::Ui, state: &Ctx, envelope: usize, ids: [P; 4]) 
 fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
     let mut style = knob_style(ui, 100, -450.0, 270.0);
     style.active_arc_color = theme::MATRIX_KNOB_ACTIVE;
-    let mut pitch_style = knob_style(ui, 6400, -450.0, 270.0);
-    pitch_style.active_arc_color = theme::MATRIX_KNOB_ACTIVE;
     ui.group(|ui| {
         ui.vertical(|ui| {
             ui.label(egui::RichText::new("Modulation Matrix").heading());
@@ -364,21 +373,19 @@ fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
                 .show(ui, |ui| {
                     ui.label("Source");
                     for operator in 0..4 {
+                        let mode = coordinate_mode(state, operator);
+                        let (first, second) = coordinate_labels(mode);
                         ui.label(format!("Op {operator}\nCarrier"));
                         ui.label(format!("Op {operator}\nMod"));
-                        ui.label(format!("Op {operator}\nTune (st)"));
-                        ui.label(format!("Op {operator}\nOctave"));
+                        ui.label(format!("Op {operator}\n{first}"));
+                        ui.label(format!("Op {operator}\n{second}"));
                     }
                     ui.end_row();
                     for (label, ids) in MODULATION_ROWS {
                         ui.label(label);
-                        for (column, id) in ids.into_iter().enumerate() {
+                        for id in ids {
                             if let Some(id) = id {
-                                if column % 4 == 2 {
-                                    widgets::knob(ui, state, id, &PITCH_VALUES, &pitch_style);
-                                } else {
-                                    widgets::knob(ui, state, id, &MATRIX_VALUES, &style);
-                                }
+                                widgets::knob(ui, state, id, &MATRIX_VALUES, &style);
                             } else {
                                 ui.label("");
                             }
@@ -388,6 +395,32 @@ fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
                 });
         });
     });
+}
+
+fn coordinate_mode(state: &Ctx, operator: usize) -> crate::operator_coordinates::CoordinateMode {
+    let mode = match operator {
+        0 => state.params().coordinate_mode_0.value(),
+        1 => state.params().coordinate_mode_1.value(),
+        2 => state.params().coordinate_mode_2.value(),
+        _ => state.params().coordinate_mode_3.value(),
+    };
+    match mode {
+        crate::plugin::OperatorCoordinateMode::TuneOctave => {
+            crate::operator_coordinates::CoordinateMode::TuneOctave
+        }
+        crate::plugin::OperatorCoordinateMode::Xy => {
+            crate::operator_coordinates::CoordinateMode::Xy
+        }
+    }
+}
+
+fn coordinate_labels(
+    mode: crate::operator_coordinates::CoordinateMode,
+) -> (&'static str, &'static str) {
+    match mode {
+        crate::operator_coordinates::CoordinateMode::TuneOctave => ("Tune", "Octave"),
+        crate::operator_coordinates::CoordinateMode::Xy => ("X (st)", "Y (st)"),
+    }
 }
 
 fn pitch_config_error_message(error: PitchConfigError) -> String {
@@ -407,6 +440,9 @@ fn pitch_config_error_message(error: PitchConfigError) -> String {
         PitchConfigError::NonFiniteMidiPitch => "The incoming MIDI pitch is not finite.".into(),
         PitchConfigError::NonFiniteBasePitch { operator } => {
             format!("Operator {operator} base pitch is not finite.")
+        }
+        PitchConfigError::InvalidCoordinates { operator, error } => {
+            format!("Operator {operator} coordinates are invalid: {error:?}.")
         }
     }
 }
@@ -481,27 +517,39 @@ fn editor_contents(
                 for (operator, ids) in [
                     [
                         P::PitchReference0,
+                        P::CoordinateMode0,
                         P::ModulatorAmplitude0,
                         P::TunePitch0,
                         P::OctaveUp0,
+                        P::XyX0,
+                        P::XyY0,
                     ],
                     [
                         P::PitchReference1,
+                        P::CoordinateMode1,
                         P::ModulatorAmplitude1,
                         P::TunePitch1,
                         P::OctaveUp1,
+                        P::XyX1,
+                        P::XyY1,
                     ],
                     [
                         P::PitchReference2,
+                        P::CoordinateMode2,
                         P::ModulatorAmplitude2,
                         P::TunePitch2,
                         P::OctaveUp2,
+                        P::XyX2,
+                        P::XyY2,
                     ],
                     [
                         P::PitchReference3,
+                        P::CoordinateMode3,
                         P::ModulatorAmplitude3,
                         P::TunePitch3,
                         P::OctaveUp3,
+                        P::XyX3,
+                        P::XyY3,
                     ],
                 ]
                 .into_iter()
