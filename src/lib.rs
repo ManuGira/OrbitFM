@@ -828,25 +828,23 @@ mod tests {
 
     #[test]
     fn host_coordinate_modes_apply_shared_envelope_and_operator_assignments() {
-        let render = |mode, assigned| {
+        for (envelope, second_slot) in [(true, false), (true, true), (false, false), (false, true)]
+        {
             let params = routed_params();
-            params
-                .pitch_reference_0
-                .set_value(OperatorPitchReference::Center);
-            params.coordinate_mode_0.set_value(mode);
-            params.tune_pitch_0.set_value(0.0);
-            params.octave_up_0.set_value(0.1);
-            params.xy_x_0.set_value(0.0);
-            params.xy_y_0.set_value(0.0);
-            if assigned {
-                params.env0_op0_tune.set_value(0.4);
-                params.env0_op0_octave.set_value(0.5);
-                params.route_1_to_0_tune.set_value(0.1);
-                params.route_1_to_0_octave.set_value(0.1);
-                params.set_assignment_flag(0, 0, 0, true);
-                params.set_assignment_flag(0, 0, 1, true);
-                params.set_operator_assignment_flag(1, 0, 0, true);
-                params.set_operator_assignment_flag(1, 0, 1, true);
+            params.octave_up_0.set_value(0.5);
+            params.xy_x_0.set_value(50.0);
+            params.xy_y_0.set_value(-25.0);
+            let slot = usize::from(second_slot);
+            match (envelope, second_slot) {
+                (true, false) => params.env0_op0_tune.set_value(0.1),
+                (true, true) => params.env0_op0_octave.set_value(0.1),
+                (false, false) => params.route_1_to_0_tune.set_value(0.1),
+                (false, true) => params.route_1_to_0_octave.set_value(0.1),
+            }
+            if envelope {
+                params.set_assignment_flag(0, 0, slot, true);
+            } else {
+                params.set_operator_assignment_flag(1, 0, slot, true);
             }
             let mut runner = BlockRunner::<OrbitFm>::new(&params).sample_rate(48_000.0);
             let mut events = EventList::with_capacity(1);
@@ -860,31 +858,56 @@ mod tests {
                 },
             ));
             let input = [0.0; 512];
-            runner.run(&params, &[&input], &events);
-            let snapshot = params.pitch_snapshot.read_latest().unwrap();
-            (
-                snapshot.result_pitches[0][0],
-                snapshot.octave_ups[0],
-                params,
-            )
-        };
+            let empty_events = EventList::with_capacity(0);
 
-        for mode in [
-            OperatorCoordinateMode::TuneOctave,
-            OperatorCoordinateMode::Xy,
-        ] {
-            let (unassigned_pitch, unassigned_blend, _) = render(mode, false);
-            let (assigned_pitch, assigned_blend, params) = render(mode, true);
-            assert!((assigned_pitch - unassigned_pitch).abs() > 1.0);
-            assert!((assigned_blend - unassigned_blend).abs() > 0.1);
-            assert_eq!(params.env0_op0_tune.read(), 0.4);
-            assert_eq!(params.env0_op0_octave.read(), 0.5);
-            assert_eq!(params.route_1_to_0_tune.read(), 0.1);
-            assert_eq!(params.route_1_to_0_octave.read(), 0.1);
-            assert!(params.assignment_flag(0, 0, 0));
-            assert!(params.assignment_flag(0, 0, 1));
-            assert!(params.operator_assignment_flag(1, 0, 0));
-            assert!(params.operator_assignment_flag(1, 0, 1));
+            for (index, xy) in [false, true, false].into_iter().enumerate() {
+                params.coordinate_mode_0.set_value(if xy {
+                    OperatorCoordinateMode::Xy
+                } else {
+                    OperatorCoordinateMode::TuneOctave
+                });
+                runner.run(
+                    &params,
+                    &[&input],
+                    if index == 0 { &events } else { &empty_events },
+                );
+
+                let mut source_samples = [0.0; 2];
+                params.scope.read_recent(1, &mut source_samples);
+                let modulation = if envelope {
+                    0.1
+                } else {
+                    source_samples[0] * 0.5 * 0.1
+                };
+                assert!(modulation.abs() > 0.001);
+                let (expected_pitch, expected_blend) = if xy {
+                    let point = crate::spiral::SpiralPoint {
+                        x: 50.0 + if second_slot { 0.0 } else { 532.0 * modulation },
+                        y: -25.0 + if second_slot { 532.0 * modulation } else { 0.0 },
+                    };
+                    let (pitch, blend) = crate::spiral::point_to_pitch(point).unwrap();
+                    (pitch + 69.0 - crate::spiral::SPIRAL_CENTER_PITCH, blend)
+                } else {
+                    (
+                        69.0 + if second_slot { 0.0 } else { 128.0 * modulation },
+                        0.5 + if second_slot { modulation } else { 0.0 },
+                    )
+                };
+                let snapshot = params.pitch_snapshot.read_latest().unwrap();
+                assert!(
+                    (snapshot.result_pitches[0][0] - expected_pitch).abs() < 1e-3,
+                    "envelope={envelope}, second_slot={second_slot}, xy={xy}"
+                );
+                assert!(
+                    (snapshot.octave_ups[0] - expected_blend).abs() < 1e-4,
+                    "envelope={envelope}, second_slot={second_slot}, xy={xy}"
+                );
+                if envelope {
+                    assert!(params.assignment_flag(0, 0, slot));
+                } else {
+                    assert!(params.operator_assignment_flag(1, 0, slot));
+                }
+            }
         }
     }
 
