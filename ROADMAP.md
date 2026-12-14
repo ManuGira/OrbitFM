@@ -24,9 +24,9 @@ chords can exceed the single-voice output range.
 
 Each voice has four independent ADSR states with shared host settings. Each
 envelope can independently feed each operator's carrier and modulator
-(-1..=1), and the selected Tune/Octave or X/Y coordinate slots with normalized
-amounts (-1..=1). Contributions scale by the selected slot's full range before
-coordinate-specific processing. Tune/Octave blend is clamped to 0..=1.
+(-1..=1), and the shared Tune/X and Octave/Y assignments with normalized
+amounts (-1..=1). Contributions scale by the active control's full range
+before coordinate-specific processing. Tune/Octave blend is clamped to 0..=1.
 Carrier level is the unclamped weighted
 envelope sum; modulator level is the unclamped sum of its knob and weighted
 envelopes. Each level multiplies the raw oscillator independently. Envelope 0
@@ -38,9 +38,11 @@ destination finish, or immediately if none are assigned.
 Pre-release policy: saved states and host automation from older builds need
 not remain compatible; parameter IDs and sounds may change without migration.
 
-The 16 operator-to-coordinate-slot and four modulator-amplitude values are
-host parameters. They are read at audio block boundaries and remain separate
-from each voice's derived `modulator_signal` and `result_pitch`. The editor has
+The two operator-to-coordinate assignment values per source/destination pair
+are shared between Tune/X and Octave/Y; only the selected mode determines how
+they affect the destination. The four modulator-amplitude values are also host
+parameters. They are read at audio block boundaries and remain separate from
+each voice's derived `modulator_signal` and `result_pitch`. The editor has
 four per-operator panels and a labeled routing and assignment matrix.
 The Main tab offers drag-and-drop envelope and operator assignment shortcuts;
 their separate assigned flags are persisted GUI state, while DSP reads only amounts.
@@ -111,8 +113,8 @@ flowchart TB
     envelopes["Envelope source outputs"]
     carrierAssignments["Carrier assignment amounts"]
     modAssignments["Modulator assignment amounts"]
-    tuneAssignments["Normalized coordinate assignment amounts"]
-    octaveAssignments["Normalized coordinate assignment amounts"]
+    tuneAssignments["Shared Tune/X assignment amounts"]
+    octaveAssignments["Shared Octave/Y assignment amounts"]
     coordinateMode["Tune/Octave or X/Y mode"]
     coordinateSlots["Tune/Octave or X/Y base slots"]
     modAmplitude["Modulator control"]
@@ -198,11 +200,15 @@ The single-operator view expands the processing inside operator `j`; only its
 carrier and modulator outputs leave the boundary. Voice-level mixing and gain
 stages remain in the overview. The pitch reference can be the MIDI note,
 constant pitch 60, Spiral center (-64), or another operator's `base_pitch`.
-Tune/Octave and X/Y base controls and assignments are retained as independent
-normalized slots. In X/Y mode, inverse spiral mapping supplies pitch offset
-relative to the selected reference and the resolved blend; in Tune/Octave mode,
-the Tune slot supplies semitone offset and the Octave slot supplies the
-clamped blend.
+Tune/Octave and X/Y base controls are separate host-controlled knob values.
+Switching modes recalls that mode's values without transferring normalized
+positions or overwriting automation. Tune/X and Octave/Y share their envelope
+and operator modulation assignments; the selected mode applies those same
+assignments using its active knob spans. Consequently, switching modes can
+change the assignment effects, resolved pitch, and sound. In X/Y mode, inverse
+spiral mapping supplies pitch offset relative to the selected reference and
+the resolved blend; in Tune/Octave mode, the Tune slot supplies semitone
+offset and the Octave slot supplies the clamped blend.
 
 Every operator-to-operator route, including self-feedback, reads the source
 operator's previous-sample `modulator_signal`. This gives every route the same
@@ -589,18 +595,20 @@ and voice and master mixing.
 **Status: Integrated; final validation in progress.**
 
 Shared forward/inverse spiral geometry is used by both the visualization and
-the DSP-independent coordinate resolver. Host controls provide two independent
-normalized slots per operator: Tune/Octave and X/Y. Assignment amounts are
-normalized and interpreted using the active slot's full range. Effective
-references are tracked at block boundaries in the engine, published through
-the bounded editor snapshot, and never written back to host parameters.
+the DSP-independent coordinate resolver. Host controls provide separate
+Tune/Octave and X/Y knob values per operator; switching modes recalls the
+selected pair. The shared Tune/X and Octave/Y assignment amounts are
+interpreted using the active control's full range. Effective references are
+tracked at block boundaries in the engine, published through the bounded
+editor snapshot, and never written back to host parameters.
 
 **Completed implementation and regression criteria**
 
-- [X] Add a per-operator Tune/Octave versus X/Y selector. Knob positions and
-  envelope/operator assignments, including assigned-zero flags, remain in
-  their respective slots. Tune maps to X and Octave to Y; switching modes
-  retains each slot's normalized position and assignment.
+- [X] Add a per-operator Tune/Octave versus X/Y selector. Each mode retains its
+  own host-controlled knob values; switching recalls the active mode without
+  transferring normalized positions or overwriting host automation. Tune/X
+  and Octave/Y share envelope/operator assignments, including assigned-zero
+  flags.
 - [X] Use shared semitone geometry with X right, Y up, and each axis spanning
   -266..=266. Resolve X/Y relative to MIDI, operator, or Spiral center using
   the virtual spiral centered at -64. Do not clamp resulting pitch to the
@@ -614,11 +622,11 @@ the bounded editor snapshot, and never written back to host parameters.
 - [X] Resolve host-state behavior without callback parameter writes. Center
   was appended to the existing reference enum, new coordinate parameters were
   appended, and the derived effective reference is visible in the atomic
-  snapshot. Host parameter state reloads the selector, slots, and reference;
-  assignment sound/automation and normalized pitch-reference automation from
-  older builds are not migrated.
-- [X] Normalize Tune/Octave and X/Y assignment amounts to -1..=1. Full-span
-  scaling occurs before destination-specific processing; Mod and
+  snapshot. Host parameter state reloads the selector, both value pairs,
+  assignments, and reference; assignment sound/automation and normalized
+  pitch-reference automation from older builds are not migrated.
+- [X] Normalize shared Tune/X and Octave/Y assignment amounts to -1..=1.
+  Full-span scaling occurs before destination-specific processing; Mod and
   carrier/modulator assignment scaling are unchanged.
 - [X] Apply envelope and previous-sample operator contributions per voice to
   the selected slots, then resolve X/Y through the validated reference graph.
@@ -628,6 +636,7 @@ the bounded editor snapshot, and never written back to host parameters.
   assignment mini-knobs, and validation feedback while retaining host gestures
   and assignment flags.
 - [X] Add geometry, seam, full-span scaling, state round-trip, host automation,
+  bidirectional mode-switching and retained-value, shared-assignment,
   reference-transition, off-scale/sub-center, feedback, and overlapping-voice
   regressions. Seam inverse mapping selects blend 0.
 - [X] Update feature requirements, signal-flow diagrams, and user
