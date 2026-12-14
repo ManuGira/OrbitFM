@@ -1048,6 +1048,78 @@ mod tests {
     }
 
     #[test]
+    fn xy_rejects_unmappable_static_references_atomically() {
+        use crate::operator_coordinates::{CoordinateError, CoordinateMode};
+
+        let mut engine = SynthEngine::default();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+        let previous_config = engine.pitch_config;
+        let previous_pitch = engine.voices[0].operator_pitches;
+
+        let mut config = OperatorPitchConfig::default();
+        config.operators[0].reference = PitchReference::Center;
+        config.operators[0].tune_pitch = -5.0;
+        config.operators[1].reference = PitchReference::Operator(0);
+        config.operators[1].coordinate_mode = CoordinateMode::Xy;
+        assert_eq!(
+            engine.set_pitch_config(config),
+            Err(PitchConfigError::InvalidCoordinates {
+                operator: 1,
+                error: CoordinateError::UnmappableReference,
+            })
+        );
+        assert_eq!(engine.pitch_config, previous_config);
+        assert_eq!(engine.voices[0].operator_pitches, previous_pitch);
+    }
+
+    #[test]
+    fn xy_follows_per_voice_modulated_references_and_holds_when_unmappable() {
+        use crate::operator_coordinates::CoordinateMode;
+
+        let mut engine = SynthEngine::default();
+        let mut pitch = OperatorPitchConfig::default();
+        pitch.operators[1].reference = PitchReference::Operator(0);
+        pitch.operators[1].coordinate_mode = CoordinateMode::Xy;
+        pitch.operators[1].xy_positions = [0.5 + 10.0 / 532.0, 0.5];
+        engine.set_pitch_config(pitch).unwrap();
+        let mut config = constant_envelope_config(0.01);
+        config.tune_assignments[0][0] = 0.25;
+        engine.set_envelope_config(config).unwrap();
+        engine.handle_event(&note_on(0, 0, 60, 127));
+        engine.handle_event(&note_on(0, 0, 72, 127));
+        engine.next_sample();
+        for (voice, midi) in [(0, 60.0), (1, 72.0)] {
+            let pitches = engine.voices[voice].operator_pitches;
+            assert!((pitches[0].base_pitch - (midi + 32.0)).abs() < 1e-3);
+            let reference = crate::spiral::pitch_to_point(pitches[0].base_pitch, 0.0).unwrap();
+            let point =
+                crate::spiral::pitch_to_point(pitches[1].base_pitch, pitches[1].octave_up).unwrap();
+            assert!((point.x - reference.x - 10.0).abs() < 1e-3);
+            assert!((point.y - reference.y).abs() < 1e-3);
+            assert_eq!(
+                engine.voices[voice].effective_octave_ups[1],
+                pitches[1].octave_up
+            );
+        }
+
+        // A modulated reference below the spiral center cannot be mapped:
+        // the voice keeps its last resolved pitches instead of inventing one.
+        config.tune_assignments[0][0] = -1.0;
+        engine.set_envelope_config(config).unwrap();
+        let held = engine.voices[0].operator_pitches;
+        engine.next_sample();
+        assert_eq!(
+            engine.voices[0].operator_pitches[0].base_pitch,
+            held[0].base_pitch
+        );
+        assert_eq!(
+            engine.voices[0].operator_pitches[1].base_pitch,
+            held[1].base_pitch
+        );
+        assert!(engine.next_sample().is_finite());
+    }
+
+    #[test]
     fn initial_xy_constant_reference_uses_the_spiral_center() {
         use crate::operator_coordinates::CoordinateMode;
 

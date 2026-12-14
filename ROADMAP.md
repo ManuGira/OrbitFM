@@ -205,10 +205,13 @@ Switching modes recalls that mode's values without transferring normalized
 positions or overwriting automation. Tune/X and Octave/Y share their envelope
 and operator modulation assignments; the selected mode applies those same
 assignments using its active knob spans. Consequently, switching modes can
-change the assignment effects, resolved pitch, and sound. In X/Y mode, inverse
-spiral mapping supplies pitch offset relative to the selected reference and
-the resolved blend; in Tune/Octave mode, the Tune slot supplies semitone
-offset and the Octave slot supplies the clamped blend.
+change the assignment effects, resolved pitch, and sound. In X/Y mode, the
+selected reference is mapped to its spiral point at blend 0, X and Y are added
+in spiral space, and the inverse mapping supplies the base pitch and the
+resolved blend; in Tune/Octave mode, the Tune slot supplies semitone
+offset and the Octave slot supplies the clamped blend. A reference below the
+spiral center cannot be mapped for X/Y and is rejected (or, if only per-voice
+modulation causes it, the voice holds its last pitches).
 
 Every operator-to-operator route, including self-feedback, reads the source
 operator's previous-sample `modulator_signal`. This gives every route the same
@@ -610,8 +613,9 @@ editor snapshot, and never written back to host parameters.
   and Octave/Y share envelope/operator assignments, including assigned-zero
   flags.
 - [X] Use shared semitone geometry with X right, Y up, and each axis spanning
-  -266..=266. Resolve X/Y relative to MIDI, operator, or Spiral center using
-  the virtual spiral centered at -64. Do not clamp resulting pitch to the
+  -266..=266. Resolve X/Y relative to MIDI, operator, or Spiral center by
+  mapping the reference to its blend-0 spiral point, adding X/Y there, and
+  inverse-mapping the result. Do not clamp resulting pitch to the
   display range or inscribed disk; retain the pitch-123 frequency cap, bounded
   blend, and off-scale display.
 - [X] Add the Spiral center reference and allow explicit selection in
@@ -644,6 +648,28 @@ editor snapshot, and never written back to host parameters.
   compatibility change.
 - [X] Run formatting, full tests, Clippy/checks, realtime allocation
   tests, and supported Truce build/validation.
+
+### 10. Reference-relative Cartesian X/Y
+
+**Status: Implemented.**
+
+X/Y offsets are now measured in spiral space from the selected reference
+instead of being converted to a pitch offset on a virtual spiral.
+
+- [X] For each voice, map the reference pitch to its spiral point with blend 0,
+  add the modulated X/Y, and inverse-map to `base_pitch` and blend. X=Y=0
+  starts at the reference (MIDI 69 starts near (-133, 0); X=10 gives
+  (-123, 0)); Spiral center remains absolute. The display and DSP share this
+  geometry.
+- [X] Preserve modulation scaling, reference-graph validation, host
+  parameters, off-scale handling, and allocation-free per-sample processing.
+- [X] Define unmappable references (below -64 st): static configurations are
+  rejected atomically with the editor feedback; run-time modulation that makes
+  a reference unmappable holds the voice's last resolved pitches.
+- [X] Add horizontal/vertical movement, modulation, MIDI/operator/Spiral
+  center reference, seam, and unmappable-reference tests.
+- Not changed: seam (blend 0) and center behavior. Remaining limitation:
+  an X/Y operator cannot reference an operator that sits below -64 st.
 
 ## Iteration and completion rules
 

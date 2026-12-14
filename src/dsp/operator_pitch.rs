@@ -400,4 +400,77 @@ mod tests {
         assert_eq!(modulated[0].base_pitch, expected);
         assert!(modulated[0].base_pitch > SPIRAL_MAX_RADIUS);
     }
+
+    fn xy_setting(reference: PitchReference, x: f32, y: f32) -> OperatorPitchSetting {
+        OperatorPitchSetting {
+            reference,
+            coordinate_mode: CoordinateMode::Xy,
+            xy_positions: [0.5 + x / 532.0, 0.5 + y / 532.0],
+            ..OperatorPitchSetting::default()
+        }
+    }
+
+    fn spiral_point(state: &super::OperatorPitchState) -> crate::spiral::SpiralPoint {
+        crate::spiral::pitch_to_point(state.base_pitch, state.octave_up).unwrap()
+    }
+
+    #[test]
+    fn xy_offsets_move_from_midi_operator_and_center_references() {
+        let mut config = OperatorPitchConfig::default();
+        config.operators[0].tune_pitch = -3.0;
+        config.operators[1] = xy_setting(PitchReference::MidiNote, 10.0, 0.0);
+        config.operators[2] = xy_setting(PitchReference::Operator(0), 0.0, 10.0);
+        config.operators[3] = xy_setting(PitchReference::Center, 10.0, 0.0);
+
+        let states = config.resolve(69.0).unwrap();
+        let midi = crate::spiral::pitch_to_point(69.0, 0.0).unwrap();
+        let operator = crate::spiral::pitch_to_point(66.0, 0.0).unwrap();
+        for (state, x, y) in [
+            (&states[1], midi.x + 10.0, midi.y),
+            (&states[2], operator.x, operator.y + 10.0),
+            (&states[3], 10.0, 0.0),
+        ] {
+            let point = spiral_point(state);
+            assert!((point.x - x).abs() < 1e-3 && (point.y - y).abs() < 1e-3);
+        }
+        assert_eq!(states[1].result_pitch, states[1].base_pitch);
+    }
+
+    #[test]
+    fn xy_modulation_is_added_in_spiral_space_around_the_reference() {
+        let mut config = OperatorPitchConfig::default();
+        config.operators[0] = xy_setting(PitchReference::MidiNote, 0.0, 0.0);
+        let modulated = config
+            .resolve_modulated(
+                69.0,
+                [10.0 / 532.0, 0.0, 0.0, 0.0],
+                [5.0 / 532.0, 0.0, 0.0, 0.0],
+            )
+            .unwrap();
+        let point = spiral_point(&modulated[0]);
+        assert!((point.x + 123.0).abs() < 1e-3 && (point.y - 5.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn xy_rejects_references_that_cannot_be_mapped_to_the_spiral() {
+        let mut config = OperatorPitchConfig::default();
+        config.operators[0].reference = PitchReference::Center;
+        config.operators[0].tune_pitch = -5.0;
+        config.operators[1] = xy_setting(PitchReference::Operator(0), 0.0, 0.0);
+
+        assert_eq!(
+            config.resolve(69.0),
+            Err(PitchConfigError::InvalidCoordinates {
+                operator: 1,
+                error: crate::operator_coordinates::CoordinateError::UnmappableReference,
+            })
+        );
+
+        // The same reference remains valid for Tune/Octave dependents.
+        config.operators[1] = OperatorPitchSetting {
+            reference: PitchReference::Operator(0),
+            ..OperatorPitchSetting::default()
+        };
+        assert!(config.resolve(69.0).is_ok());
+    }
 }
