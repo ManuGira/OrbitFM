@@ -766,6 +766,129 @@ mod tests {
     }
 
     #[test]
+    fn host_coordinate_mode_switches_recall_each_modes_controls() {
+        let params = routed_params();
+        params.tune_pitch_0.set_value(12.0);
+        params.octave_up_0.set_value(0.375);
+        params.xy_x_0.set_value(50.0);
+        params.xy_y_0.set_value(-25.0);
+        let mut runner = BlockRunner::<OrbitFm>::new(&params).sample_rate(48_000.0);
+        let mut events = EventList::with_capacity(1);
+        events.push(Event::new(
+            0,
+            EventBody::NoteOn {
+                group: 0,
+                channel: 0,
+                note: 69,
+                velocity: 127,
+            },
+        ));
+        let input = [0.0; 8];
+        let empty_events = EventList::with_capacity(0);
+
+        runner.run(&params, &[&input], &events);
+        let tune = params.pitch_snapshot.read_latest().unwrap();
+        assert_eq!(tune.result_pitches[0][0], 81.0);
+        assert_eq!(tune.octave_ups[0], 0.375);
+
+        params
+            .coordinate_mode_0
+            .set_value(OperatorCoordinateMode::Xy);
+        runner.run(&params, &[&input], &empty_events);
+        let xy = params.pitch_snapshot.read_latest().unwrap();
+        let expected_xy =
+            crate::spiral::point_to_pitch(crate::spiral::SpiralPoint { x: 50.0, y: -25.0 })
+                .unwrap();
+        let expected_pitch = expected_xy.0 + 69.0 - crate::spiral::SPIRAL_CENTER_PITCH;
+        assert!((xy.result_pitches[0][0] - expected_pitch).abs() < 1e-4);
+        assert!((xy.octave_ups[0] - expected_xy.1).abs() < 1e-4);
+        assert_ne!(xy.result_pitches[0][0], tune.result_pitches[0][0]);
+
+        params
+            .coordinate_mode_0
+            .set_value(OperatorCoordinateMode::TuneOctave);
+        runner.run(&params, &[&input], &empty_events);
+        let tune_again = params.pitch_snapshot.read_latest().unwrap();
+        assert_eq!(tune_again.result_pitches[0][0], tune.result_pitches[0][0]);
+        assert_eq!(tune_again.octave_ups[0], tune.octave_ups[0]);
+
+        params
+            .coordinate_mode_0
+            .set_value(OperatorCoordinateMode::Xy);
+        runner.run(&params, &[&input], &empty_events);
+        let xy_again = params.pitch_snapshot.read_latest().unwrap();
+        assert_eq!(xy_again.result_pitches[0][0], xy.result_pitches[0][0]);
+        assert_eq!(xy_again.octave_ups[0], xy.octave_ups[0]);
+
+        assert_eq!(params.tune_pitch_0.read(), 12.0);
+        assert_eq!(params.octave_up_0.read(), 0.375);
+        assert_eq!(params.xy_x_0.read(), 50.0);
+        assert_eq!(params.xy_y_0.read(), -25.0);
+    }
+
+    #[test]
+    fn host_coordinate_modes_apply_shared_envelope_and_operator_assignments() {
+        let render = |mode, assigned| {
+            let params = routed_params();
+            params
+                .pitch_reference_0
+                .set_value(OperatorPitchReference::Center);
+            params.coordinate_mode_0.set_value(mode);
+            params.tune_pitch_0.set_value(0.0);
+            params.octave_up_0.set_value(0.1);
+            params.xy_x_0.set_value(0.0);
+            params.xy_y_0.set_value(0.0);
+            if assigned {
+                params.env0_op0_tune.set_value(0.4);
+                params.env0_op0_octave.set_value(0.5);
+                params.route_1_to_0_tune.set_value(0.1);
+                params.route_1_to_0_octave.set_value(0.1);
+                params.set_assignment_flag(0, 0, 0, true);
+                params.set_assignment_flag(0, 0, 1, true);
+                params.set_operator_assignment_flag(1, 0, 0, true);
+                params.set_operator_assignment_flag(1, 0, 1, true);
+            }
+            let mut runner = BlockRunner::<OrbitFm>::new(&params).sample_rate(48_000.0);
+            let mut events = EventList::with_capacity(1);
+            events.push(Event::new(
+                0,
+                EventBody::NoteOn {
+                    group: 0,
+                    channel: 0,
+                    note: 69,
+                    velocity: 127,
+                },
+            ));
+            let input = [0.0; 512];
+            runner.run(&params, &[&input], &events);
+            let snapshot = params.pitch_snapshot.read_latest().unwrap();
+            (
+                snapshot.result_pitches[0][0],
+                snapshot.octave_ups[0],
+                params,
+            )
+        };
+
+        for mode in [
+            OperatorCoordinateMode::TuneOctave,
+            OperatorCoordinateMode::Xy,
+        ] {
+            let (unassigned_pitch, unassigned_blend, _) = render(mode, false);
+            let (assigned_pitch, assigned_blend, params) = render(mode, true);
+            assert!((assigned_pitch - unassigned_pitch).abs() > 1.0);
+            assert!((assigned_blend - unassigned_blend).abs() > 0.1);
+            assert_eq!(params.env0_op0_tune.read(), 0.4);
+            assert_eq!(params.env0_op0_octave.read(), 0.5);
+            assert_eq!(params.route_1_to_0_tune.read(), 0.1);
+            assert_eq!(params.route_1_to_0_octave.read(), 0.1);
+            assert!(params.assignment_flag(0, 0, 0));
+            assert!(params.assignment_flag(0, 0, 1));
+            assert!(params.operator_assignment_flag(1, 0, 0));
+            assert!(params.operator_assignment_flag(1, 0, 1));
+        }
+    }
+
+    #[test]
     fn routed_overlapping_voices_preserve_offsets_across_variable_blocks() {
         let render = |routed: bool| {
             let params = routed_params();
@@ -1322,6 +1445,7 @@ mod tests {
         source.params().modulator_amplitude_0.set_value(-1.0);
         source.params().modulator_amplitude_3.set_value(1.0);
         source.params().octave_up_0.set_value(0.25);
+        source.params().octave_up_1.set_value(0.375);
         source.params().octave_up_3.set_value(1.0);
         source
             .params()
@@ -1341,6 +1465,7 @@ mod tests {
             .set_value(OperatorCoordinateMode::Xy);
         source.params().xy_x_1.set_value(100.0);
         source.params().xy_y_1.set_value(-123.0);
+        source.params().tune_pitch_1.set_value(37.5);
         source.params().tune_pitch_0.set_value(-17.25);
         source.params().tune_pitch_3.set_value(64.0);
         source.params().env0_op3_carrier.set_value(0.625);
@@ -1349,6 +1474,7 @@ mod tests {
         source.params().env0_op0_carrier.set_value(-1.0);
         source.params().env1_op1_carrier.set_value(1.0);
         source.params().env0_op1_tune.set_value(-27.5 / 128.0);
+        source.params().env0_op1_octave.set_value(0.375);
         source.params().env1_op3_tune.set_value(0.5);
         source.params().env0_op2_octave.set_value(-0.75);
         source.params().env1_op0_octave.set_value(1.0);
@@ -1356,8 +1482,14 @@ mod tests {
         source.params().env3_op3_carrier.set_value(-0.5);
         source.params().env3_op2_tune.set_value(12.0 / 128.0);
         source.params().route_3_to_2_octave.set_value(-0.75);
+        source.params().route_1_to_0_tune.set_value(0.25);
+        source.params().route_1_to_0_octave.set_value(-0.5);
         source.params().set_operator_assignment_flag(3, 3, 1, true);
+        source.params().set_operator_assignment_flag(0, 1, 0, true);
+        source.params().set_operator_assignment_flag(0, 1, 1, true);
         source.params().set_assignment_flag(0, 0, 0, true);
+        source.params().set_assignment_flag(0, 1, 0, true);
+        source.params().set_assignment_flag(0, 1, 1, true);
         source.params().set_assignment_flag(3, 3, 0, true);
         let state = truce::core::state::snapshot_plugin(&source);
 
@@ -1369,6 +1501,7 @@ mod tests {
         assert_eq!(restored.params().modulator_amplitude_0.read(), -1.0);
         assert_eq!(restored.params().modulator_amplitude_3.read(), 1.0);
         assert_eq!(restored.params().octave_up_0.read(), 0.25);
+        assert_eq!(restored.params().octave_up_1.read(), 0.375);
         assert_eq!(restored.params().octave_up_3.read(), 1.0);
         assert_eq!(
             restored.params().pitch_reference_0.value(),
@@ -1388,6 +1521,7 @@ mod tests {
         );
         assert_eq!(restored.params().xy_x_1.read(), 100.0);
         assert_eq!(restored.params().xy_y_1.read(), -123.0);
+        assert_eq!(restored.params().tune_pitch_1.read(), 37.5);
         assert_eq!(restored.params().tune_pitch_0.read(), -17.25);
         assert_eq!(restored.params().tune_pitch_3.read(), 64.0);
         assert_eq!(restored.params().env0_op3_carrier.read(), 0.625);
@@ -1396,6 +1530,7 @@ mod tests {
         assert_eq!(restored.params().env0_op0_carrier.read(), -1.0);
         assert_eq!(restored.params().env1_op1_carrier.read(), 1.0);
         assert_eq!(restored.params().env0_op1_tune.read(), -27.5 / 128.0);
+        assert_eq!(restored.params().env0_op1_octave.read(), 0.375);
         assert_eq!(restored.params().env1_op3_tune.read(), 0.5);
         assert_eq!(restored.params().env0_op2_octave.read(), -0.75);
         assert_eq!(restored.params().env1_op0_octave.read(), 1.0);
@@ -1403,9 +1538,15 @@ mod tests {
         assert_eq!(restored.params().env3_op3_carrier.read(), -0.5);
         assert_eq!(restored.params().env3_op2_tune.read(), 12.0 / 128.0);
         assert_eq!(restored.params().route_3_to_2_octave.read(), -0.75);
+        assert_eq!(restored.params().route_1_to_0_tune.read(), 0.25);
+        assert_eq!(restored.params().route_1_to_0_octave.read(), -0.5);
         assert!(restored.params().operator_assignment_flag(3, 3, 1));
+        assert!(restored.params().operator_assignment_flag(0, 1, 0));
+        assert!(restored.params().operator_assignment_flag(0, 1, 1));
         assert!(!restored.params().operator_assignment_flag(3, 3, 0));
         assert!(restored.params().assignment_flag(0, 0, 0));
+        assert!(restored.params().assignment_flag(0, 1, 0));
+        assert!(restored.params().assignment_flag(0, 1, 1));
         assert!(restored.params().assignment_flag(3, 3, 0));
     }
 }

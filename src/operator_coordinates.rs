@@ -98,7 +98,7 @@ mod tests {
     }
 
     #[test]
-    fn normalized_positions_transfer_between_modes_and_use_full_spans() {
+    fn normalized_slots_are_interpreted_in_active_mode_and_use_full_spans() {
         let slots = [0.75, 0.25];
         assert_eq!(
             CoordinateMode::TuneOctave.slot_values(slots, [0.0; 2]),

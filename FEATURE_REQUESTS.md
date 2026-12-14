@@ -13,13 +13,14 @@
 ## feature requirements
 ### Operator modulating matrix
 Each operator can modulate any operator, including itself for self-feedback.
-Each source-to-operator pair has independent normalized Tune/Octave slot
-amounts in -1..=1. The selected coordinate mode interprets those slots as
-Tune/Octave or X/Y; an amount of +1 moves the destination by its full knob span
-before destination-specific processing. All routes use the source operator's
-previous-sample `modulator_signal`, allowing arbitrary routing cycles with a
-one-sample delay. Both matrices are indexed `[source][destination]` and
-default to zero.
+Each source-to-operator pair has normalized first- and second-coordinate
+assignment amounts in -1..=1. They are shared between the Tune/X and
+Octave/Y controls: the selected coordinate mode determines how those same
+assignments are interpreted. An amount of +1 moves the destination by its
+active knob's full span before destination-specific processing. All routes use
+the source operator's previous-sample `modulator_signal`, allowing arbitrary
+routing cycles with a one-sample delay. Both matrices are indexed
+`[source][destination]` and default to zero.
 
 #### Control and numerical contract
 
@@ -45,8 +46,8 @@ default to zero.
   that frequency and remains at or below 0.49 times the sample rate. Very low
   finite pitches may underflow to 0 Hz.
 - Modulator levels remain the unclamped sum of the knob and envelope
-  assignments. Normalized Tune/Octave and X/Y assignments are scaled by the
-  selected slot's full range, so no fixed semitone modulation bound applies
+  assignments. Shared Tune/X and Octave/Y assignment amounts are scaled by the
+  active control's full range, so no fixed semitone modulation bound applies
   across both coordinate modes. These are modulation bounds, not a global
   `result_pitch` bound.
 - Previous-sample history starts at zero independently for each voice and is
@@ -80,15 +81,18 @@ Cyclic references between operators' `base_pitch` values are invalid and must
 be rejected.
 
 Each operator selects either Tune/Octave or X/Y coordinates. Tune and Octave
-remain independent slots when switching to X/Y; X maps to Tune and Y maps to
-Octave. The slots keep their normalized knob positions and assignments, but
-the resulting spiral position and sound may change. X/Y spans -266..=266
-semitones on each axis with X right and Y up. A virtual spiral centered at
--64 semitones converts X/Y to an offset relative to the selected pitch
-reference; with Spiral center selected, the coordinates are absolute. Do not
-clamp X/Y-derived pitches to the displayed range or square's inscribed disk.
-The existing pitch-to-frequency cap at 123 applies, and octave blend remains
-in 0..=1. At a spiral seam, inverse mapping selects octave blend 0.
+and X and Y have separate host-controlled knob values. Switching modes recalls
+the selected mode's values; it does not transfer normalized positions or
+overwrite host automation. Tune/X and Octave/Y share their envelope and
+operator modulation assignments. The same assignments are interpreted using
+the active control's full range, so switching modes can change their effect,
+the resulting spiral position, and the sound. X/Y spans -266..=266 semitones
+on each axis with X right and Y up. A virtual spiral centered at -64 semitones
+converts X/Y to an offset relative to the selected pitch reference; with
+Spiral center selected, the coordinates are absolute. Do not clamp X/Y-derived
+pitches to the displayed range or square's inscribed disk. The existing
+pitch-to-frequency cap at 123 applies, and octave blend remains in 0..=1. At a
+spiral seam, inverse mapping selects octave blend 0.
 
 When entering X/Y, Constant 60 becomes Spiral center; when returning to
 Tune/Octave, Spiral center becomes Constant 60. Other references are retained.
@@ -96,14 +100,14 @@ The transition is derived from host-controlled mode and reference values and
 does not write back to host parameters. Spiral center can also be explicitly
 selected in Tune/Octave, including for finite pitches below -64.
 
-Tune/Octave assignment amounts and X/Y assignment amounts are normalized to
--1..=1. Existing Tune and Octave assignment parameter identifiers are
-preserved, but their former semitone interpretation is intentionally changed:
-an amount of +1 spans the full selected destination knob range. This changes
-legacy project sound and automation interpretation; states remain loadable,
-but are not migrated to preserve their former sound. Spiral center is appended
-to the existing pitch-reference enum to preserve saved enum indices; adding
-the choice can still change normalized host automation mapping.
+Tune/X and Octave/Y assignment amounts are normalized to -1..=1. Existing
+Tune and Octave assignment parameter identifiers are preserved, but their
+former semitone interpretation is intentionally changed: an amount of +1
+spans the full selected destination knob range. This changes legacy project
+sound and automation interpretation; states remain loadable, but are not
+migrated to preserve their former sound. Spiral center is appended to the
+existing pitch-reference enum to preserve saved enum indices; adding the
+choice can still change normalized host automation mapping.
 
 ### Envelopes
 
@@ -121,9 +125,9 @@ to any of the four operators.
 - Each operator has independent carrier and modulator amounts for each
   envelope, both in -1..=1. Each envelope advances once per voice per sample,
   regardless of the number of assignments.
-- Each envelope also has independent first- and second-coordinate slot
-  amounts in -1..=1 for every operator. Both default to zero. Apply the
-  weighted contributions to the selected coordinate slots
+- Each envelope also has shared Tune/X and Octave/Y assignment amounts in
+  -1..=1 for every operator. Both default to zero. Apply the weighted
+  contributions to the selected coordinate slots
   using each destination's full knob span before resolving pitch. In
   Tune/Octave mode, clamp the final octave blend to 0..=1; in X/Y mode, derive
   the blend from the resolved spiral point. Dependent operator references
@@ -161,9 +165,10 @@ signal, and the carrier and modulator levels can exceed their individual
 control ranges.
 
 Each destination separately sums incoming `previous_sample(modulator_signal) *
-routing_amount` contributions for its selected coordinate slots. Route amounts
-are normalized to -1..=1 and scale by the full Tune/Octave or X/Y slot span.
-Negative values invert a route's polarity. For frequency conversion, use `min(result_pitch, 123)` as the pitch input,
+routing_amount` contributions for its selected coordinate slots. Tune/X and
+Octave/Y route amounts are shared across coordinate modes, normalized to
+-1..=1, and scale by the active control's full span. Negative values invert a
+route's polarity. For frequency conversion, use `min(result_pitch, 123)` as the pitch input,
 then apply the specified pitch-to-frequency formula. Limit the shared lower
 frequency to 0..=0.245 times the sample rate; the upper output is exactly twice
 the lower frequency and is consequently limited to 0..=0.49 times the sample
@@ -226,8 +231,9 @@ rate. This lower limit intentionally changes high-pitch behavior even when
   both envelope and operator mini-knobs; operator assignment flags are
   persisted separately from envelope flags and route amounts.
 - [X] Provide Tune/Octave and X/Y coordinate modes for each operator, with
-  independent normalized control and assignment slots, reference-relative
-  spiral mapping, and deterministic Constant 60/Spiral center transitions.
+  separate host-controlled knob values, shared Tune/X and Octave/Y modulation
+  assignments, reference-relative spiral mapping, and deterministic Constant
+  60/Spiral center transitions.
   
 
 ### Dataflow Diagram
