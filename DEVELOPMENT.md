@@ -207,6 +207,21 @@ git worktree remove C:\ProgrammationSSD\OrbitFM-agent-example
 Removing the worktree does not delete its branch. Worktrees isolate working
 files, not access to the filesystem or network.
 
+To reuse the configured agent worktrees instead, select **WORKTREE clean** from
+the Agents Run button and choose a worktree. The script refuses worktrees with
+uncommitted or untracked changes, fetches `origin/develop`, and checks it out
+in detached HEAD mode. It then lists local branches merged into that commit and
+asks for confirmation before deleting them. It excludes `develop` and
+branches checked out in any worktree. Branches are shared across worktrees;
+Git may refuse deletion if a branch has unmerged upstream commits. The script
+does not delete build artifacts, remove worktrees, or delete remote branches.
+Stop any agent using the selected worktree before running it. Run `git fetch`
+again before starting a new task if `develop` may have advanced.
+
+The task and script need to be present in the workspace from which the task is
+run; switching that workspace to a commit that does not contain them removes
+their tracked copies from that checkout.
+
 ## Other useful Truce commands
 
 ```powershell
