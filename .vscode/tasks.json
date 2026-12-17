@@ -34,9 +34,7 @@
                 "-ExecutionPolicy",
                 "Bypass",
                 "-File",
-                "${workspaceFolder}\\scripts\\clean-worktree.ps1",
-                "-WorktreePath",
-                "${input:worktreeToClean}"
+                "${workspaceFolder}\\scripts\\clean-worktree.ps1"
             ],
             "inAgents": true,
             "options": {
@@ -45,17 +43,6 @@
             "presentation": {
                 "reveal": "always"
             }
-        }
-    ],
-    "inputs": [
-        {
-            "id": "worktreeToClean",
-            "type": "pickString",
-            "description": "Choose a worktree to clean",
-            "options": [
-                "C:\\Users\\User\\dev\\OrbitFM-Worktrees\\OrbitFM-A",
-                "C:\\Users\\User\\dev\\OrbitFM-Worktrees\\OrbitFM-B"
-            ]
         }
     ]
 }
