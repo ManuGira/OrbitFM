@@ -441,6 +441,14 @@ fn pitch_config_error_message(error: PitchConfigError) -> String {
         PitchConfigError::NonFiniteBasePitch { operator } => {
             format!("Operator {operator} base pitch is not finite.")
         }
+        PitchConfigError::InvalidCoordinates {
+            operator,
+            error: crate::operator_coordinates::CoordinateError::UnmappableReference,
+        } => {
+            format!(
+                "Operator {operator} X/Y needs a reference at or above the spiral center (-64 st)."
+            )
+        }
         PitchConfigError::InvalidCoordinates { operator, error } => {
             format!("Operator {operator} coordinates are invalid: {error:?}.")
         }

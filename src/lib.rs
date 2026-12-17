@@ -796,11 +796,13 @@ mod tests {
             .set_value(OperatorCoordinateMode::Xy);
         runner.run(&params, &[&input], &empty_events);
         let xy = params.pitch_snapshot.read_latest().unwrap();
-        let expected_xy =
-            crate::spiral::point_to_pitch(crate::spiral::SpiralPoint { x: 50.0, y: -25.0 })
-                .unwrap();
-        let expected_pitch = expected_xy.0 + 69.0 - crate::spiral::SPIRAL_CENTER_PITCH;
-        assert!((xy.result_pitches[0][0] - expected_pitch).abs() < 1e-4);
+        let reference = crate::spiral::pitch_to_point(69.0, 0.0).unwrap();
+        let expected_xy = crate::spiral::point_to_pitch(crate::spiral::SpiralPoint {
+            x: reference.x + 50.0,
+            y: reference.y - 25.0,
+        })
+        .unwrap();
+        assert!((xy.result_pitches[0][0] - expected_xy.0).abs() < 1e-4);
         assert!((xy.octave_ups[0] - expected_xy.1).abs() < 1e-4);
         assert_ne!(xy.result_pitches[0][0], tune.result_pitches[0][0]);
 
@@ -881,12 +883,12 @@ mod tests {
                 };
                 assert!(modulation.abs() > 0.001);
                 let (expected_pitch, expected_blend) = if xy {
+                    let reference = crate::spiral::pitch_to_point(69.0, 0.0).unwrap();
                     let point = crate::spiral::SpiralPoint {
-                        x: 50.0 + if second_slot { 0.0 } else { 532.0 * modulation },
-                        y: -25.0 + if second_slot { 532.0 * modulation } else { 0.0 },
+                        x: reference.x + 50.0 + if second_slot { 0.0 } else { 532.0 * modulation },
+                        y: reference.y - 25.0 + if second_slot { 532.0 * modulation } else { 0.0 },
                     };
-                    let (pitch, blend) = crate::spiral::point_to_pitch(point).unwrap();
-                    (pitch + 69.0 - crate::spiral::SPIRAL_CENTER_PITCH, blend)
+                    crate::spiral::point_to_pitch(point).unwrap()
                 } else {
                     (
                         69.0 + if second_slot { 0.0 } else { 128.0 * modulation },

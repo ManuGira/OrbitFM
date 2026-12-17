@@ -66,8 +66,9 @@ In the core of the vst, Operator frequencies are defined in Hz. But for the user
   limits the shared lower frequency to 0..=0.245 times the sample rate; the
   upper output is exactly twice that lower frequency. In Tune/Octave mode,
   `base_pitch` is the reference pitch plus the Tune slot and its scaled
-  modulation. In X/Y mode, inverse-map the modulated X/Y point on the virtual
-  spiral and add its pitch offset from -64 to the selected reference pitch.
+  modulation. In X/Y mode, map the selected reference pitch to a spiral point
+  with octave blend 0, add the modulated X/Y values to that point, and
+  inverse-map the sum to the operator's `base_pitch` and octave blend.
   The engine accepts any finite resulting pitch.
 
 #### Operator references
@@ -87,9 +88,26 @@ overwrite host automation. Tune/X and Octave/Y share their envelope and
 operator modulation assignments. The same assignments are interpreted using
 the active control's full range, so switching modes can change their effect,
 the resulting spiral position, and the sound. X/Y spans -266..=266 semitones
-on each axis with X right and Y up. A virtual spiral centered at -64 semitones
-converts X/Y to an offset relative to the selected pitch reference; with
-Spiral center selected, the coordinates are absolute. Do not clamp X/Y-derived
+on each axis with X right and Y up. X and Y are Cartesian offsets in spiral
+space from the selected reference: for every voice, the reference pitch (the
+MIDI note, Spiral center, or another operator's `base_pitch`) is mapped to its
+spiral point with octave blend 0, the modulated X and Y are added to that
+point, and the sum is inverse-mapped to the operator's `base_pitch` and octave
+blend. X=Y=0 therefore starts at the reference. For example, MIDI pitch 69
+starts near (-133, 0), and X=10 moves it to (-123, 0). With Spiral center
+(-64, the origin) selected, the coordinates are absolute. The reference's own
+octave blend is not used. Display and DSP share the same geometry; the
+spiral shows the resolved `result_pitch` and blend.
+
+A reference below -64 semitones has no spiral point with blend 0, so X/Y cannot
+be measured from it, for example Spiral center with a negative Tune or an
+operator whose pitch lies on the inner part of the first turn. Such a
+configuration is rejected with the existing pitch-configuration error (the
+previous valid settings stay active and the editor reports the problem). If
+per-voice modulation of a referenced operator makes the reference unmappable
+at run time, the affected voice holds its last resolved pitches until the
+reference is mappable again. No substitute reference is invented. Tune/Octave
+mode accepts any finite reference. Do not clamp X/Y-derived
 pitches to the displayed range or square's inscribed disk. The existing
 pitch-to-frequency cap at 123 applies, and octave blend remains in 0..=1. At a
 spiral seam, inverse mapping selects octave blend 0.

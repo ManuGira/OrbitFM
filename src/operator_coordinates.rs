@@ -1,6 +1,6 @@
 //! Interpretation of normalized operator-control slots.
 
-use crate::spiral::{SPIRAL_CENTER_PITCH, SPIRAL_MAX_RADIUS, SpiralPoint, point_to_pitch};
+use crate::spiral::{SPIRAL_MAX_RADIUS, SpiralPoint, pitch_to_point, point_to_pitch};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CoordinateMode {
@@ -16,9 +16,16 @@ pub struct ResolvedCoordinates {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CoordinateError {
-    InvalidSlot { slot: usize },
-    NonFiniteModulation { slot: usize },
+    InvalidSlot {
+        slot: usize,
+    },
+    NonFiniteModulation {
+        slot: usize,
+    },
     NonFiniteReference,
+    /// The reference pitch is below the spiral center, so it has no spiral
+    /// point with octave blend 0 from which X/Y can be measured.
+    UnmappableReference,
     NonFiniteResult,
 }
 
@@ -57,8 +64,14 @@ impl CoordinateMode {
     }
 
     /// Resolves modulated slots relative to an already-resolved reference.
-    /// X/Y are interpreted on the virtual spiral centered at
-    /// `SPIRAL_CENTER_PITCH`; no display-range or disk clamp is applied.
+    ///
+    /// In X/Y mode the reference pitch is mapped to a spiral point with
+    /// octave blend 0, the modulated X/Y values are added to that point in
+    /// spiral space, and the sum is inverse-mapped to pitch and blend. X=Y=0
+    /// therefore resolves to the reference. A reference below the spiral
+    /// center (negative radius at blend 0) has no spiral point and is
+    /// rejected with `UnmappableReference`. No display-range or disk clamp
+    /// is applied.
     pub fn resolve(
         self,
         positions: [f32; 2],
@@ -69,18 +82,18 @@ impl CoordinateMode {
             return Err(CoordinateError::NonFiniteReference);
         }
         let [first, second] = self.slot_values(positions, modulation)?;
-        let (offset, octave_up) = match self {
-            Self::TuneOctave => (first, second.clamp(0.0, 1.0)),
+        let (pitch, octave_up) = match self {
+            Self::TuneOctave => (reference_pitch + first, second.clamp(0.0, 1.0)),
             Self::Xy => {
-                let (virtual_pitch, octave_up) = point_to_pitch(SpiralPoint {
-                    x: first,
-                    y: second,
+                let reference = pitch_to_point(reference_pitch, 0.0)
+                    .ok_or(CoordinateError::UnmappableReference)?;
+                point_to_pitch(SpiralPoint {
+                    x: (f64::from(reference.x) + f64::from(first)) as f32,
+                    y: (f64::from(reference.y) + f64::from(second)) as f32,
                 })
-                .ok_or(CoordinateError::NonFiniteResult)?;
-                (virtual_pitch - SPIRAL_CENTER_PITCH, octave_up)
+                .ok_or(CoordinateError::NonFiniteResult)?
             }
         };
-        let pitch = reference_pitch + offset;
         if !pitch.is_finite() {
             return Err(CoordinateError::NonFiniteResult);
         }
@@ -91,10 +104,31 @@ impl CoordinateMode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spiral::{DISPLAY_PITCH_MAX, pitch_to_point};
+    use crate::spiral::{DISPLAY_PITCH_MAX, SPIRAL_CENTER_PITCH};
 
     fn near(actual: f32, expected: f32) {
         assert!((actual - expected).abs() < 1e-4, "{actual} != {expected}");
+    }
+
+    fn slot(value: f32) -> f32 {
+        0.5 + value / (2.0 * SPIRAL_MAX_RADIUS)
+    }
+
+    /// Resolves X/Y offsets and returns the resulting spiral point.
+    fn moved_point(reference: f32, x: f32, y: f32) -> SpiralPoint {
+        let resolved = CoordinateMode::Xy
+            .resolve([slot(x), slot(y)], [0.0; 2], reference)
+            .unwrap();
+        pitch_to_point(resolved.pitch, resolved.octave_up).unwrap()
+    }
+
+    fn assert_point(actual: SpiralPoint, x: f32, y: f32) {
+        assert!(
+            (actual.x - x).abs() < 1e-3 && (actual.y - y).abs() < 1e-3,
+            "({}, {}) != ({x}, {y})",
+            actual.x,
+            actual.y
+        );
     }
 
     #[test]
@@ -125,18 +159,60 @@ mod tests {
     }
 
     #[test]
-    fn resolves_relative_to_each_reference_without_clamping_pitch() {
-        let center = CoordinateMode::Xy
-            .resolve([0.5, 0.5], [0.0; 2], SPIRAL_CENTER_PITCH)
-            .unwrap();
-        assert_eq!(
-            center,
-            ResolvedCoordinates {
-                pitch: SPIRAL_CENTER_PITCH,
-                octave_up: 0.0
-            }
+    fn zero_xy_starts_at_the_reference_with_zero_blend() {
+        for reference in [-64.0, -10.5, 0.0, 60.0, 69.0, 69.25, 127.0, 200.0] {
+            let resolved = CoordinateMode::Xy
+                .resolve([0.5, 0.5], [0.0; 2], reference)
+                .unwrap();
+            near(resolved.pitch, reference);
+            assert!(resolved.octave_up < 1e-4, "reference {reference}");
+        }
+    }
+
+    #[test]
+    fn horizontal_and_vertical_moves_follow_the_reference_point() {
+        let origin = pitch_to_point(69.0, 0.0).unwrap();
+        assert_point(origin, -133.0, 0.0);
+        assert_point(moved_point(69.0, 10.0, 0.0), -123.0, 0.0);
+        assert_point(moved_point(69.0, -10.0, 0.0), -143.0, 0.0);
+        assert_point(moved_point(69.0, 0.0, 10.0), -133.0, 10.0);
+        assert_point(moved_point(69.0, 0.0, -10.0), -133.0, -10.0);
+        let reference = pitch_to_point(60.0, 0.0).unwrap();
+        assert_point(
+            moved_point(60.0, 7.0, -3.0),
+            reference.x + 7.0,
+            reference.y - 3.0,
         );
 
+        // X=10 from MIDI 69 lands at radius 123, a different pitch and blend.
+        let resolved = CoordinateMode::Xy
+            .resolve([slot(10.0), 0.5], [0.0; 2], 69.0)
+            .unwrap();
+        near(resolved.pitch, 57.0);
+        near(resolved.octave_up, 1.0 / 6.0);
+    }
+
+    #[test]
+    fn modulation_adds_in_spiral_space_with_unchanged_full_span_scaling() {
+        let span = 2.0 * SPIRAL_MAX_RADIUS;
+        let modulated = CoordinateMode::Xy
+            .resolve([0.5, 0.5], [10.0 / span, -20.0 / span], 69.0)
+            .unwrap();
+        let point = pitch_to_point(modulated.pitch, modulated.octave_up).unwrap();
+        assert_point(point, -123.0, -20.0);
+
+        let base_plus_modulation = CoordinateMode::Xy
+            .resolve([slot(4.0), 0.5], [6.0 / span, 0.0], 69.0)
+            .unwrap();
+        let direct = CoordinateMode::Xy
+            .resolve([slot(10.0), 0.5], [0.0; 2], 69.0)
+            .unwrap();
+        near(base_plus_modulation.pitch, direct.pitch);
+        near(base_plus_modulation.octave_up, direct.octave_up);
+    }
+
+    #[test]
+    fn center_reference_is_absolute_and_other_references_are_relative() {
         let point = pitch_to_point(69.0, 0.5).unwrap();
         let slots = [
             (point.x / SPIRAL_MAX_RADIUS + 1.0) / 2.0,
@@ -145,12 +221,20 @@ mod tests {
         let absolute = CoordinateMode::Xy
             .resolve(slots, [0.0; 2], SPIRAL_CENTER_PITCH)
             .unwrap();
-        let relative = CoordinateMode::Xy.resolve(slots, [0.0; 2], 60.0).unwrap();
         near(absolute.pitch, 69.0);
         near(absolute.octave_up, 0.5);
-        near(relative.pitch, 60.0 + 69.0 - SPIRAL_CENTER_PITCH);
-        near(relative.octave_up, absolute.octave_up);
 
+        let relative = CoordinateMode::Xy.resolve(slots, [0.0; 2], 60.0).unwrap();
+        let reference = pitch_to_point(60.0, 0.0).unwrap();
+        assert_point(
+            pitch_to_point(relative.pitch, relative.octave_up).unwrap(),
+            reference.x + point.x,
+            reference.y + point.y,
+        );
+    }
+
+    #[test]
+    fn results_are_not_clamped_to_the_display_range_or_disk() {
         let corner = CoordinateMode::Xy
             .resolve([1.0, 1.0], [0.0; 2], SPIRAL_CENTER_PITCH)
             .unwrap();
@@ -166,6 +250,37 @@ mod tests {
         })
         .unwrap();
         near(outside_square.pitch, expected);
+    }
+
+    #[test]
+    fn references_below_the_spiral_center_are_unmappable() {
+        assert!(
+            CoordinateMode::Xy
+                .resolve([0.5; 2], [0.0; 2], SPIRAL_CENTER_PITCH)
+                .is_ok()
+        );
+        for reference in [-64.01, -100.0, f32::MIN] {
+            assert_eq!(
+                CoordinateMode::Xy.resolve([0.5; 2], [0.0; 2], reference),
+                Err(CoordinateError::UnmappableReference)
+            );
+        }
+        // Tune/Octave needs no spiral point, so it still accepts them.
+        assert!(
+            CoordinateMode::TuneOctave
+                .resolve([0.5; 2], [0.0; 2], -100.0)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn zero_xy_on_a_seam_keeps_the_reference_turn() {
+        // Pitch 57 at blend 0 is the same point as pitch 45 at blend 1.
+        let resolved = CoordinateMode::Xy
+            .resolve([0.5; 2], [0.0; 2], 57.0)
+            .unwrap();
+        near(resolved.pitch, 57.0);
+        assert!(resolved.octave_up < 1e-4);
     }
 
     #[test]
