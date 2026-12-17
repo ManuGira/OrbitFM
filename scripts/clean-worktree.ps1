@@ -1,9 +1,34 @@
 param(
-    [Parameter(Mandatory = $true)]
     [string] $WorktreePath
 )
 
 $ErrorActionPreference = 'Stop'
+
+$worktreeLines = & git -C $PSScriptRoot worktree list --porcelain
+if ($LASTEXITCODE -ne 0) {
+    throw 'Could not list worktrees.'
+}
+$worktrees = @($worktreeLines | Where-Object { $_ -like 'worktree *' } | ForEach-Object { $_.Substring(9) })
+if ($worktrees.Count -eq 0) {
+    throw 'No Git worktrees found.'
+}
+
+Set-Location -LiteralPath $worktrees[0]
+
+if (-not $WorktreePath) {
+    if ($worktrees.Count -lt 2) {
+        throw 'No linked worktrees are available to clean.'
+    }
+    for ($i = 1; $i -lt $worktrees.Count; $i++) {
+        Write-Host "${i}: $($worktrees[$i])"
+    }
+    $selection = Read-Host 'Enter the worktree number'
+    $number = 0
+    if (-not [int]::TryParse($selection, [ref] $number) -or $number -lt 1 -or $number -ge $worktrees.Count) {
+        throw 'Invalid worktree selection; nothing was changed.'
+    }
+    $WorktreePath = $worktrees[$number]
+}
 
 if (-not (Test-Path -LiteralPath $WorktreePath -PathType Container)) {
     throw "Worktree directory does not exist: $WorktreePath"
