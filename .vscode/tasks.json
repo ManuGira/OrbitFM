@@ -24,6 +24,35 @@
             "type": "shell",
             "command": "cargo run --locked --bin knob-playground",
             "inAgents": true
+        },
+        {
+            "label": "WORKTREE clean",
+            "type": "process",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}\\scripts\\clean-worktree.ps1",
+                "-WorktreePath",
+                "${input:worktreeToClean}"
+            ],
+            "inAgents": true,
+            "presentation": {
+                "reveal": "always"
+            }
+        }
+    ],
+    "inputs": [
+        {
+            "id": "worktreeToClean",
+            "type": "pickString",
+            "description": "Choose a worktree to clean",
+            "options": [
+                "C:\\Users\\User\\dev\\OrbitFM-Worktrees\\OrbitFM-A",
+                "C:\\Users\\User\\dev\\OrbitFM-Worktrees\\OrbitFM-B"
+            ]
         }
     ]
 }
