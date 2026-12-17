@@ -39,6 +39,9 @@
                 "${input:worktreeToClean}"
             ],
             "inAgents": true,
+            "options": {
+                "cwd": "C:\\Users\\User\\dev\\OrbitFM"
+            },
             "presentation": {
                 "reveal": "always"
             }
