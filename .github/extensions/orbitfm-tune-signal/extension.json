@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "orbitfm-tune-signal",
+      "displayName": "OrbitFM Tune Signal Flow",
+      "description": "Explains how assigned signals affect an operator's Tune control."
+    }
+  ]
+}

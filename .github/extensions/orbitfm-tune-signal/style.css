@@ -1,0 +1,47 @@
+:root {
+  color-scheme: dark light;
+  font: 15px/1.55 system-ui, sans-serif;
+  background: #101724;
+  color: #e8edf5;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 1500px; margin: auto; padding: 28px clamp(18px, 4vw, 48px) 48px; }
+h1 { margin: 0 0 6px; font-size: clamp(1.7rem, 3vw, 2.5rem); line-height: 1.15; }
+h2 { font-size: 1.15rem; margin: 0 0 8px; }
+p { margin: 8px 0; }
+header { margin-bottom: 30px; }
+header > p:last-child, .hint { color: #b6c4d6; }
+.eyebrow { color: #91c9ef; text-transform: uppercase; font-size: .75rem; font-weight: 700; letter-spacing: .13em; }
+section { margin-top: 30px; }
+.diagram { overflow-x: auto; border: 1px solid #3c526a; border-radius: 12px; background: #172335; }
+.diagram:focus-visible { outline: 3px solid #9bd5ff; outline-offset: 3px; }
+svg { display: block; min-width: 1120px; width: 100%; height: auto; }
+.wires path { fill: none; stroke: #b6c4d6; stroke-width: 2; marker-end: url(#arrow); }
+.arrow-head { fill: #b6c4d6; }
+.node rect { stroke-width: 1.5; }
+.node text { fill: #eef4fa; font: 14px system-ui, sans-serif; }
+.node .title { font-weight: 700; }
+.source rect { fill: #17455d; stroke: #68c2e6; }
+.timing rect { fill: #4a3c66; stroke: #c9abef; }
+.control rect { fill: #544326; stroke: #edcc79; }
+.combine rect { fill: #334351; stroke: #a9c1d6; }
+.scale rect { fill: #614831; stroke: #ffce91; }
+.output rect { fill: #254c42; stroke: #8ed3b4; }
+.formula { padding: 16px; border-left: 3px solid #81ceab; background: #1b2c37; overflow-x: auto; }
+code { color: #d3f0e2; overflow-wrap: anywhere; }
+.example, .note { padding: 14px 16px; background: #1b2b3f; border-radius: 8px; }
+dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+dl div { padding: 14px; background: #1b2b3f; border-radius: 8px; }
+dt { font-weight: 700; color: #cbe6fa; }
+dd { margin: 4px 0 0; color: #d3dce8; }
+@media (prefers-color-scheme: light) {
+  :root { background: #f3f6fa; color: #1c2a39; }
+  header > p:last-child, .hint { color: #455d73; }
+  .eyebrow { color: #225d80; }
+  .formula { background: #e5f1ec; }
+  code { color: #164b38; }
+  .example, .note, dl div { background: #e5edf5; }
+  dt { color: #1d4867; }
+  dd { color: #32485b; }
+}
