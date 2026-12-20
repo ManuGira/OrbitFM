@@ -224,7 +224,7 @@ mod tests {
         assert!(
             routes
                 .iter()
-                .all(|route| route.info.range.min() == -1.0 && route.info.range.max() == 1.0)
+                .all(|route| route.info.range.min() == -128.0 && route.info.range.max() == 128.0)
         );
         assert!(octave_routes.iter().all(|route| route.read() == 0.0
             && route.info.range.min() == -1.0
@@ -238,12 +238,12 @@ mod tests {
             |amplitude| amplitude.info.range.min() == -1.0 && amplitude.info.range.max() == 1.0
         ));
 
-        params.route_0_to_0_tune.set_value(-1.0);
-        params.route_3_to_3_tune.set_value(1.0);
+        params.route_0_to_0_tune.set_value(-128.0);
+        params.route_3_to_3_tune.set_value(128.0);
         params.modulator_amplitude_0.set_value(-1.0);
         params.modulator_amplitude_3.set_value(1.0);
-        assert_eq!(params.route_0_to_0_tune.read(), -1.0);
-        assert_eq!(params.route_3_to_3_tune.read(), 1.0);
+        assert_eq!(params.route_0_to_0_tune.read(), -128.0);
+        assert_eq!(params.route_3_to_3_tune.read(), 128.0);
         assert_eq!(params.modulator_amplitude_0.read(), -1.0);
         assert_eq!(params.modulator_amplitude_3.read(), 1.0);
     }
@@ -614,7 +614,7 @@ mod tests {
         assert_eq!(before.result_pitches[0][0], 71.0);
         assert_eq!(before.octave_ups[0], 0.25);
 
-        params.env0_op0_tune.set_value(12.0 / 128.0);
+        params.env0_op0_tune.set_value(12.0);
         params.env0_op0_octave.set_value(1.0);
         let output = runner.run(&params, &[&[0.0; 8]], &EventList::with_capacity(0));
         assert!(output.audio[0].iter().all(|sample| sample.is_finite()));
@@ -665,11 +665,120 @@ mod tests {
             &params.env3_op3_octave,
         ];
         assert!(tunes.iter().all(|param| param.read() == 0.0
-            && param.info.range.min() == -1.0
-            && param.info.range.max() == 1.0));
+            && param.info.range.min() == -128.0
+            && param.info.range.max() == 128.0));
         assert!(octaves.iter().all(|param| param.read() == 0.0
             && param.info.range.min() == -1.0
             && param.info.range.max() == 1.0));
+    }
+
+    #[test]
+    fn modulation_amount_host_parameters_use_destination_units() {
+        use truce::params::{ParamUnit, Params};
+
+        let params = OrbitFmParams::default();
+        let infos = params.param_infos();
+        let amounts = |suffix: &str| -> Vec<_> {
+            infos
+                .iter()
+                .filter(|info| {
+                    (info.name.starts_with("Envelope ") || info.name.starts_with("Operator "))
+                        && info.name.contains(" to Operator ")
+                        && info.name.ends_with(suffix)
+                })
+                .collect()
+        };
+
+        // 16 routes and 16 envelope assignments per destination parameter.
+        for (suffix, limit, unit) in [
+            (" Tune", 128.0, ParamUnit::Semitones),
+            (" X", 532.0, ParamUnit::Semitones),
+            (" Y", 532.0, ParamUnit::Semitones),
+        ] {
+            let found = amounts(suffix);
+            assert_eq!(found.len(), 32, "{suffix}");
+            for info in found {
+                assert_eq!(info.range.min(), -limit, "{}", info.name);
+                assert_eq!(info.range.max(), limit, "{}", info.name);
+                assert_eq!(info.default_plain, 0.0, "{}", info.name);
+                assert_eq!(info.unit, unit, "{}", info.name);
+            }
+        }
+        let octaves = amounts(" Octave");
+        assert_eq!(octaves.len(), 32);
+        assert!(octaves.iter().all(|info| info.range.min() == -1.0
+            && info.range.max() == 1.0
+            && info.default_plain == 0.0));
+    }
+
+    #[test]
+    fn each_coordinate_mode_keeps_its_own_modulation_amounts() {
+        use crate::operator_coordinates::CoordinateMode;
+
+        let params = routed_params();
+        // Operator 1 stops modulating so the envelope amounts are the only modulation.
+        params.modulator_amplitude_1.set_value(0.0);
+        params.env0_op0_tune.set_value(7.0);
+        params.env0_op0_octave.set_value(0.5);
+        params.env0_op0_x.set_value(-250.0);
+        params.env0_op0_y.set_value(125.5);
+        params.route_1_to_0_tune.set_value(-3.25);
+        params.route_1_to_0_octave.set_value(-0.5);
+        params.route_1_to_0_x.set_value(40.0);
+        params.route_1_to_0_y.set_value(-60.0);
+        let amounts = |params: &OrbitFmParams| {
+            [
+                params.env0_op0_tune.read(),
+                params.env0_op0_octave.read(),
+                params.env0_op0_x.read(),
+                params.env0_op0_y.read(),
+                params.route_1_to_0_tune.read(),
+                params.route_1_to_0_octave.read(),
+                params.route_1_to_0_x.read(),
+                params.route_1_to_0_y.read(),
+            ]
+        };
+        let before = amounts(&params);
+        let mut runner = BlockRunner::<OrbitFm>::new(&params).sample_rate(48_000.0);
+        let mut events = EventList::with_capacity(1);
+        events.push(Event::new(
+            0,
+            EventBody::NoteOn {
+                group: 0,
+                channel: 0,
+                note: 69,
+                velocity: 127,
+            },
+        ));
+        let input = [0.0; 128];
+        let empty = EventList::with_capacity(0);
+        let mut snapshots = Vec::new();
+        for (index, mode) in [
+            OperatorCoordinateMode::TuneOctave,
+            OperatorCoordinateMode::Xy,
+            OperatorCoordinateMode::TuneOctave,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            params.coordinate_mode_0.set_value(mode);
+            runner.run(
+                &params,
+                &[&input],
+                if index == 0 { &events } else { &empty },
+            );
+            let snapshot = params.pitch_snapshot.read_latest().unwrap();
+            snapshots.push((snapshot.result_pitches[0][0], snapshot.octave_ups[0]));
+        }
+
+        assert_eq!(snapshots[0], (76.0, 0.5));
+        let expected = CoordinateMode::Xy
+            .resolve([0.5; 2], [-250.0, 125.5], 69.0)
+            .unwrap();
+        assert!((snapshots[1].0 - expected.pitch).abs() < 1e-3);
+        assert!((snapshots[1].1 - expected.octave_up).abs() < 1e-4);
+        assert_eq!(snapshots[2], snapshots[0]);
+        assert_eq!(amounts(&params), before);
     }
 
     #[test]
@@ -829,7 +938,7 @@ mod tests {
     }
 
     #[test]
-    fn host_coordinate_modes_apply_shared_envelope_and_operator_assignments() {
+    fn host_coordinate_modes_apply_only_their_own_envelope_and_operator_amounts() {
         for (envelope, second_slot) in [(true, false), (true, true), (false, false), (false, true)]
         {
             let params = routed_params();
@@ -837,16 +946,37 @@ mod tests {
             params.xy_x_0.set_value(50.0);
             params.xy_y_0.set_value(-25.0);
             let slot = usize::from(second_slot);
+            // Tune/Octave amounts and X/Y amounts for the same envelope or route.
+            let (tune_octave_amount, xy_amount) = if second_slot {
+                (0.1, -30.0)
+            } else {
+                (3.0, 40.0)
+            };
             match (envelope, second_slot) {
-                (true, false) => params.env0_op0_tune.set_value(0.1),
-                (true, true) => params.env0_op0_octave.set_value(0.1),
-                (false, false) => params.route_1_to_0_tune.set_value(0.1),
-                (false, true) => params.route_1_to_0_octave.set_value(0.1),
+                (true, false) => {
+                    params.env0_op0_tune.set_value(tune_octave_amount);
+                    params.env0_op0_x.set_value(xy_amount);
+                }
+                (true, true) => {
+                    params.env0_op0_octave.set_value(tune_octave_amount);
+                    params.env0_op0_y.set_value(xy_amount);
+                }
+                (false, false) => {
+                    params.route_1_to_0_tune.set_value(tune_octave_amount);
+                    params.route_1_to_0_x.set_value(xy_amount);
+                }
+                (false, true) => {
+                    params.route_1_to_0_octave.set_value(tune_octave_amount);
+                    params.route_1_to_0_y.set_value(xy_amount);
+                }
             }
+            // Tune/Octave flags use destinations 2 and 3; X/Y use 4 and 5.
             if envelope {
-                params.set_assignment_flag(0, 0, slot, true);
+                params.set_assignment_flag(0, 0, 2 + slot, true);
+                params.set_assignment_flag(0, 0, 4 + slot, true);
             } else {
                 params.set_operator_assignment_flag(1, 0, slot, true);
+                params.set_operator_assignment_flag(1, 0, 2 + slot, true);
             }
             let mut runner = BlockRunner::<OrbitFm>::new(&params).sample_rate(48_000.0);
             let mut events = EventList::with_capacity(1);
@@ -876,22 +1006,26 @@ mod tests {
 
                 let mut source_samples = [0.0; 2];
                 params.scope.read_recent(1, &mut source_samples);
-                let modulation = if envelope {
-                    0.1
+                // Operator routes scale the previous source sample by its 0.5 modulator amplitude.
+                let scale = if envelope {
+                    1.0
                 } else {
-                    source_samples[0] * 0.5 * 0.1
+                    source_samples[0] * 0.5
                 };
-                assert!(modulation.abs() > 0.001);
+                let (tune_octave_amount, xy_amount) = (tune_octave_amount as f32, xy_amount as f32);
+                assert!((scale * xy_amount).abs() > 0.001);
                 let (expected_pitch, expected_blend) = if xy {
+                    let modulation = scale * xy_amount;
                     let reference = crate::spiral::pitch_to_point(69.0, 0.0).unwrap();
                     let point = crate::spiral::SpiralPoint {
-                        x: reference.x + 50.0 + if second_slot { 0.0 } else { 532.0 * modulation },
-                        y: reference.y - 25.0 + if second_slot { 532.0 * modulation } else { 0.0 },
+                        x: reference.x + 50.0 + if second_slot { 0.0 } else { modulation },
+                        y: reference.y - 25.0 + if second_slot { modulation } else { 0.0 },
                     };
                     crate::spiral::point_to_pitch(point).unwrap()
                 } else {
+                    let modulation = scale * tune_octave_amount;
                     (
-                        69.0 + if second_slot { 0.0 } else { 128.0 * modulation },
+                        69.0 + if second_slot { 0.0 } else { modulation },
                         0.5 + if second_slot { modulation } else { 0.0 },
                     )
                 };
@@ -905,9 +1039,11 @@ mod tests {
                     "envelope={envelope}, second_slot={second_slot}, xy={xy}"
                 );
                 if envelope {
-                    assert!(params.assignment_flag(0, 0, slot));
+                    assert!(params.assignment_flag(0, 0, 2 + slot));
+                    assert!(params.assignment_flag(0, 0, 4 + slot));
                 } else {
                     assert!(params.operator_assignment_flag(1, 0, slot));
+                    assert!(params.operator_assignment_flag(1, 0, 2 + slot));
                 }
             }
         }
@@ -1071,9 +1207,9 @@ mod tests {
                     .duration(Duration::from_millis(20));
                 if routed {
                     builder = builder
-                        .set_param(P::Route0To1Tune, normalize(1.0, -64.0, 64.0))
-                        .set_param(P::Route1To0Tune, normalize(-0.5, -64.0, 64.0))
-                        .set_param(P::Route0To0Tune, normalize(0.25, -64.0, 64.0))
+                        .set_param(P::Route0To1Tune, normalize(1.0, -128.0, 128.0))
+                        .set_param(P::Route1To0Tune, normalize(-0.5, -128.0, 128.0))
+                        .set_param(P::Route0To0Tune, normalize(0.25, -128.0, 128.0))
                         .set_param(P::OctaveUp0, 0.5)
                         .set_param(P::OctaveUp1, 1.0);
                 }
@@ -1122,7 +1258,7 @@ mod tests {
             .set_param(P::Env0Sustain, 1.0)
             .set_param(P::Env0Op0Carrier, 1.0)
             .set_param(P::ModulatorAmplitude0, normalize(1.0, -1.0, 1.0))
-            .set_param(P::Route0To0Tune, normalize(64.0, -64.0, 64.0))
+            .set_param(P::Route0To0Tune, normalize(128.0, -128.0, 128.0))
             .sample_rate(48_000.0)
             .channels(1)
             .block_size(64)
@@ -1299,13 +1435,13 @@ mod tests {
                 .set_param(P::Env0Op1Carrier, 1.0)
                 .set_param(P::Env0Op0Modulator, 1.0)
                 .set_param(P::Env1Op1Modulator, 0.0)
-                .set_param(P::Env0Op0Tune, 1.0)
+                .set_param(P::Env0Op0Tune, normalize(12.0, -128.0, 128.0))
                 .set_param(P::Env1Op1Octave, 0.0)
                 .set_param(P::ModulatorAmplitude0, normalize(0.5, -1.0, 1.0))
                 .set_param(P::ModulatorAmplitude1, normalize(-0.5, -1.0, 1.0))
-                .set_param(P::Route0To0Tune, normalize(0.5, -64.0, 64.0))
-                .set_param(P::Route0To1Tune, normalize(1.0, -64.0, 64.0))
-                .set_param(P::Route1To0Tune, normalize(-0.5, -64.0, 64.0))
+                .set_param(P::Route0To0Tune, normalize(0.5, -128.0, 128.0))
+                .set_param(P::Route0To1Tune, normalize(1.0, -128.0, 128.0))
+                .set_param(P::Route1To0Tune, normalize(-0.5, -128.0, 128.0))
                 .set_param(P::OctaveUp0, 0.5)
                 .set_param(P::OctaveUp1, 1.0)
                 .duration(Duration::from_millis(40))
@@ -1498,24 +1634,32 @@ mod tests {
         source.params().env0_op2_modulator.set_value(1.0);
         source.params().env0_op0_carrier.set_value(-1.0);
         source.params().env1_op1_carrier.set_value(1.0);
-        source.params().env0_op1_tune.set_value(-27.5 / 128.0);
+        source.params().env0_op1_tune.set_value(-27.5);
         source.params().env0_op1_octave.set_value(0.375);
-        source.params().env1_op3_tune.set_value(0.5);
+        source.params().env1_op3_tune.set_value(100.25);
         source.params().env0_op2_octave.set_value(-0.75);
         source.params().env1_op0_octave.set_value(1.0);
         source.params().env3_attack.set_value(0.25);
         source.params().env3_op3_carrier.set_value(-0.5);
-        source.params().env3_op2_tune.set_value(12.0 / 128.0);
+        source.params().env3_op2_tune.set_value(12.0);
         source.params().route_3_to_2_octave.set_value(-0.75);
-        source.params().route_1_to_0_tune.set_value(0.25);
+        source.params().route_1_to_0_tune.set_value(-128.0);
         source.params().route_1_to_0_octave.set_value(-0.5);
+        source.params().route_2_to_1_x.set_value(300.5);
+        source.params().route_0_to_3_y.set_value(-532.0);
+        source.params().env2_op1_x.set_value(123.5);
+        source.params().env3_op0_y.set_value(-400.25);
         source.params().set_operator_assignment_flag(3, 3, 1, true);
         source.params().set_operator_assignment_flag(0, 1, 0, true);
         source.params().set_operator_assignment_flag(0, 1, 1, true);
+        source.params().set_operator_assignment_flag(2, 1, 2, true);
+        source.params().set_operator_assignment_flag(0, 3, 3, true);
         source.params().set_assignment_flag(0, 0, 0, true);
         source.params().set_assignment_flag(0, 1, 0, true);
         source.params().set_assignment_flag(0, 1, 1, true);
         source.params().set_assignment_flag(3, 3, 0, true);
+        source.params().set_assignment_flag(2, 1, 4, true);
+        source.params().set_assignment_flag(3, 0, 5, true);
         let state = truce::core::state::snapshot_plugin(&source);
 
         let mut restored = Plugin::create();
@@ -1554,24 +1698,37 @@ mod tests {
         assert_eq!(restored.params().env0_op2_modulator.read(), 1.0);
         assert_eq!(restored.params().env0_op0_carrier.read(), -1.0);
         assert_eq!(restored.params().env1_op1_carrier.read(), 1.0);
-        assert_eq!(restored.params().env0_op1_tune.read(), -27.5 / 128.0);
+        assert_eq!(restored.params().env0_op1_tune.read(), -27.5);
         assert_eq!(restored.params().env0_op1_octave.read(), 0.375);
-        assert_eq!(restored.params().env1_op3_tune.read(), 0.5);
+        assert_eq!(restored.params().env1_op3_tune.read(), 100.25);
         assert_eq!(restored.params().env0_op2_octave.read(), -0.75);
         assert_eq!(restored.params().env1_op0_octave.read(), 1.0);
         assert_eq!(restored.params().env3_attack.read(), 0.25);
         assert_eq!(restored.params().env3_op3_carrier.read(), -0.5);
-        assert_eq!(restored.params().env3_op2_tune.read(), 12.0 / 128.0);
+        assert_eq!(restored.params().env3_op2_tune.read(), 12.0);
         assert_eq!(restored.params().route_3_to_2_octave.read(), -0.75);
-        assert_eq!(restored.params().route_1_to_0_tune.read(), 0.25);
+        assert_eq!(restored.params().route_1_to_0_tune.read(), -128.0);
         assert_eq!(restored.params().route_1_to_0_octave.read(), -0.5);
+        assert_eq!(restored.params().route_2_to_1_x.read(), 300.5);
+        assert_eq!(restored.params().route_0_to_3_y.read(), -532.0);
+        assert_eq!(restored.params().env2_op1_x.read(), 123.5);
+        assert_eq!(restored.params().env3_op0_y.read(), -400.25);
+        assert_eq!(restored.params().route_2_to_1_tune.read(), 0.0);
+        assert_eq!(restored.params().env2_op1_tune.read(), 0.0);
         assert!(restored.params().operator_assignment_flag(3, 3, 1));
         assert!(restored.params().operator_assignment_flag(0, 1, 0));
         assert!(restored.params().operator_assignment_flag(0, 1, 1));
+        assert!(restored.params().operator_assignment_flag(2, 1, 2));
+        assert!(restored.params().operator_assignment_flag(0, 3, 3));
+        assert!(!restored.params().operator_assignment_flag(2, 1, 0));
         assert!(!restored.params().operator_assignment_flag(3, 3, 0));
         assert!(restored.params().assignment_flag(0, 0, 0));
         assert!(restored.params().assignment_flag(0, 1, 0));
         assert!(restored.params().assignment_flag(0, 1, 1));
         assert!(restored.params().assignment_flag(3, 3, 0));
+        assert!(restored.params().assignment_flag(2, 1, 4));
+        assert!(restored.params().assignment_flag(3, 0, 5));
+        assert!(!restored.params().assignment_flag(2, 1, 2));
+        assert!(!restored.params().assignment_flag(3, 0, 3));
     }
 }

@@ -22,8 +22,9 @@ with master volume below. Each operator panel selects Tune / Octave or X / Y
 coordinates and contains those two coordinate knobs plus a Mod control. The
 Matrix tab shows the modulation matrix: rows are
 sources and each operator has carrier, modulator, Tune, and Octave columns.
-The coordinate columns change to X and Y in X / Y mode. The same Tune/X and
-Octave/Y operator and envelope assignments apply in either mode; Main-tab
+The coordinate columns change to X and Y in X / Y mode. Tune / Octave and
+X / Y keep separate envelope and operator assignments (flags and amounts); the
+destination operator's mode selects which pair is shown and applies. Main-tab
 colored squares provide assignment shortcuts.
 Envelope 0 feeds operator 0's carrier by default; MIDI notes trigger sound.
 Each tab scrolls horizontally and
@@ -34,22 +35,28 @@ Double-click to reset a knob. Click or drag it to focus it, then use the up and
 down arrow keys to move to the next value. Focus remains on the knob during
 arrow adjustments; clicking another control or using Tab moves focus. Main-tab
 knobs use 270-degree tracks; matrix knobs use overlapping 720-degree tracks.
-Matrix, unit-range, and pitch controls use 0.01 steps. Envelope time controls
+Unit-range, pitch, and Octave amount controls use 0.01 steps; Tune amounts
+(-128..=128 semitones) also use 0.01-semitone steps, and X / Y amounts
+(-532..=532 semitones) use 0.1 steps. Envelope time controls
 use 361 piecewise-linear values from 1 ms to 10 seconds, with 90 steps per
 decade. Host automation remains continuous.
 
 The Tune and Octave controls retain their existing ranges (-64..=64 semitones
 and 0..=1). X and Y each range from -266 to 266 semitones. Each mode keeps its
 own host-controlled knob values; switching modes recalls them without
-transferring normalized positions or overwriting automation. Tune/X and
-Octave/Y share envelope and operator modulation assignments, which scale by
-the active knob's full span. This intentionally changes the sound and
-interpretation of legacy Tune route and envelope-Tune automation values.
-Existing Tune and Octave parameter identifiers are retained, and old states
-remain loadable but are not migrated to preserve their former sound. Spiral
-center was appended to the pitch-reference choices, so old states keep their
-enum index while normalized host automation values may map differently after
-the enum grows.
+transferring normalized positions or overwriting automation.
+
+Route and envelope assignment amounts are applied directly in destination
+units, and the host parameters show the same ranges and units as the editor:
+Tune amounts are -128..=128 semitones, Octave amounts -1..=1, and X and Y
+amounts -532..=532 semitones. In Tune / Octave mode a destination's pitch is
+`reference_pitch + tune_pitch + Σ(previous_modulator_signal × route_amount) +
+Σ(envelope_output × assignment_amount)`. Each mode has its own parameters, so
+switching modes never changes or erases the other mode's amounts. Compatibility
+with earlier unreleased parameter values and saved states is not provided.
+Spiral center was appended to the pitch-reference choices, so old states keep
+their enum index while normalized host automation values may map differently
+after the enum grows.
 The Mod control and
 envelope-to-Mod ranges remain -1..=1, and envelope times are 0.001..=10
 seconds.

@@ -4,7 +4,8 @@
 //! [`finish`] then resolves drops, highlights, connection lines and the
 //! mini-knob popup once every rectangle is known.
 
-use super::{Ctx, MATRIX_VALUES, MODULATION_ROWS, knob_style, theme, widgets};
+use super::{Ctx, amount_values, coordinate_mode, knob_style, modulation_param, theme, widgets};
+use crate::operator_coordinates::CoordinateMode;
 use crate::plugin::OrbitFmParamsParamId as P;
 use truce::core::editor::PluginContextReadF32;
 use truce::prelude::*;
@@ -15,11 +16,15 @@ const SQUARE_SIZE: f32 = 18.0;
 const MINI_KNOB_SCALE: f32 = 0.7;
 const HIGHLIGHT_MARGIN: f32 = 3.0;
 
-/// Destination order matches the matrix columns: carrier, modulator, tune, octave.
+/// Editor slots match the matrix columns: carrier, modulator, then the operator's first and
+/// second coordinate. The latter two are Tune and Octave, or X and Y in X/Y mode.
 pub(super) const CARRIER: usize = 0;
 pub(super) const MODULATOR: usize = 1;
 pub(super) const TUNE: usize = 2;
 pub(super) const OCTAVE: usize = 3;
+/// Persisted assignment destinations that exist only in X/Y mode.
+pub(super) const X: usize = 4;
+pub(super) const Y: usize = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Target {
@@ -52,12 +57,22 @@ fn supports(source: Source, target: Target) -> bool {
     matches!(source, Source::Envelope(_)) || matches!(target.destination, TUNE | OCTAVE)
 }
 
-fn assignment_param(source: Source, target: Target) -> P {
+/// Destination index stored with the assignment flags for the target's active mode.
+fn flag_destination(state: &Ctx, target: Target) -> usize {
+    match (coordinate_mode(state, target.operator), target.destination) {
+        (CoordinateMode::Xy, TUNE) => X,
+        (CoordinateMode::Xy, OCTAVE) => Y,
+        (_, destination) => destination,
+    }
+}
+
+fn assignment_param(state: &Ctx, source: Source, target: Target) -> P {
     let row = match source {
         Source::Envelope(index) => OPERATORS + index,
         Source::Operator(index) => index,
     };
-    MODULATION_ROWS[row].1[target.operator * 4 + target.destination]
+    let mode = coordinate_mode(state, target.operator);
+    modulation_param(row, target.operator, target.destination, mode)
         .expect("source must support the destination")
 }
 
@@ -67,32 +82,34 @@ fn is_assigned(state: &Ctx, source: Source, target: Target) -> bool {
     if !supports(source, target) {
         return false;
     }
+    let destination = flag_destination(state, target);
     let flag = match source {
         Source::Envelope(index) => {
             state
                 .params()
-                .assignment_flag(index, target.operator, target.destination)
+                .assignment_flag(index, target.operator, destination)
         }
-        Source::Operator(index) => state.params().operator_assignment_flag(
-            index,
-            target.operator,
-            target.destination - TUNE,
-        ),
+        Source::Operator(index) => {
+            state
+                .params()
+                .operator_assignment_flag(index, target.operator, destination - TUNE)
+        }
     };
-    flag || state.get_param_plain(assignment_param(source, target)) != 0.0
+    flag || state.get_param_plain(assignment_param(state, source, target)) != 0.0
 }
 
 fn set_flag(state: &Ctx, source: Source, target: Target, assigned: bool) {
+    let destination = flag_destination(state, target);
     match source {
         Source::Envelope(index) => {
             state
                 .params()
-                .set_assignment_flag(index, target.operator, target.destination, assigned)
+                .set_assignment_flag(index, target.operator, destination, assigned)
         }
         Source::Operator(index) => state.params().set_operator_assignment_flag(
             index,
             target.operator,
-            target.destination - TUNE,
+            destination - TUNE,
             assigned,
         ),
     }
@@ -104,7 +121,7 @@ fn assign(state: &Ctx, source: Source, target: Target) {
 
 fn unassign(state: &Ctx, source: Source, target: Target) {
     set_flag(state, source, target, false);
-    let id: u32 = assignment_param(source, target).into();
+    let id: u32 = assignment_param(state, source, target).into();
     let zero = state
         .params()
         .param_infos()
@@ -397,12 +414,13 @@ fn mini_knob(
 ) {
     let mut style = knob_style(ui, 100, -450.0, 270.0);
     style.active_arc_color = source_color(source);
-    let values = mini_knob_values();
+    let mode = coordinate_mode(state, target.operator);
+    let values = amount_values(mode, target.destination);
     ui.vertical(|ui| {
         let response = widgets::knob_scaled(
             ui,
             state,
-            assignment_param(source, target),
+            assignment_param(state, source, target),
             values,
             &style,
             MINI_KNOB_SCALE,
@@ -424,10 +442,6 @@ fn mini_knob(
         });
         popup.keep_open |= menu.is_some();
     });
-}
-
-fn mini_knob_values() -> &'static [f64] {
-    &MATRIX_VALUES
 }
 
 #[cfg(test)]
@@ -537,7 +551,7 @@ mod tests {
         assert!(state.params().assignment_flag(1, 1, TUNE));
         assert!(is_assigned(&state, Source::Envelope(1), target));
         assert_eq!(
-            state.get_param_plain(assignment_param(Source::Envelope(1), target)),
+            state.get_param_plain(assignment_param(&state, Source::Envelope(1), target)),
             0.0
         );
         assert!(!state.params().assignment_flag(0, 1, TUNE));
@@ -570,8 +584,16 @@ mod tests {
 
     #[test]
     fn mini_knob_value_ranges_match_assignment_destinations() {
-        assert_eq!(mini_knob_values().first(), Some(&-1.0));
-        assert_eq!(mini_knob_values().last(), Some(&1.0));
+        let ends = |mode, slot| {
+            let values = amount_values(mode, slot);
+            (values[0], values[values.len() - 1])
+        };
+        let tune_octave = CoordinateMode::TuneOctave;
+        assert_eq!(ends(tune_octave, TUNE), (-128.0, 128.0));
+        assert_eq!(ends(tune_octave, OCTAVE), (-1.0, 1.0));
+        assert_eq!(ends(tune_octave, MODULATOR), (-1.0, 1.0));
+        assert_eq!(ends(CoordinateMode::Xy, TUNE), (-532.0, 532.0));
+        assert_eq!(ends(CoordinateMode::Xy, OCTAVE), (-532.0, 532.0));
     }
 
     #[test]
@@ -585,7 +607,7 @@ mod tests {
             destination: CARRIER,
         };
         assert_eq!(
-            state.get_param_plain(assignment_param(Source::Envelope(0), target)),
+            state.get_param_plain(assignment_param(&state, Source::Envelope(0), target)),
             1.0
         );
         assert!(!state.params().assignment_flag(0, 0, CARRIER));
@@ -698,7 +720,7 @@ mod tests {
 
         assert!(!is_assigned(&state, Source::Envelope(0), target));
         assert_eq!(
-            state.get_param_plain(assignment_param(Source::Envelope(0), target)),
+            state.get_param_plain(assignment_param(&state, Source::Envelope(0), target)),
             0.0
         );
     }
@@ -714,6 +736,80 @@ mod tests {
         assert!(restored.assignment_flag(3, 3, MODULATOR));
         assert!(!restored.assignment_flag(0, 3, MODULATOR));
         assert!(!restored.assignment_flag(2, 3, MODULATOR));
+    }
+
+    #[test]
+    fn each_mode_keeps_its_own_assignment_flags_and_amounts() {
+        use crate::plugin::OperatorCoordinateMode;
+
+        let context = egui::Context::default();
+        let state = knob_tests::tests::layout_test_context();
+        let target = Target {
+            operator: 1,
+            destination: TUNE,
+        };
+        let envelope = Source::Envelope(1);
+        let operator = Source::Operator(2);
+
+        assert_eq!(assignment_param(&state, envelope, target), P::Env1Op1Tune);
+        assert_eq!(assignment_param(&state, operator, target), P::Route2To1Tune);
+        drag_square(
+            &context,
+            &state,
+            1,
+            target_center(&layout(&context, &state), 1, TUNE),
+        );
+        state.params().env1_op1_tune.set_value(12.0);
+        assert!(state.params().assignment_flag(1, 1, TUNE));
+
+        state
+            .params()
+            .coordinate_mode_1
+            .set_value(OperatorCoordinateMode::Xy);
+        assert_eq!(assignment_param(&state, envelope, target), P::Env1Op1X);
+        assert_eq!(assignment_param(&state, operator, target), P::Route2To1X);
+        assert!(!is_assigned(&state, envelope, target));
+        drag_square(
+            &context,
+            &state,
+            1,
+            target_center(&layout(&context, &state), 1, TUNE),
+        );
+        assert!(state.params().assignment_flag(1, 1, X));
+        state.params().env1_op1_x.set_value(-200.5);
+        assert!(is_assigned(&state, envelope, target));
+        assert!(!state.params().assignment_flag(1, 1, Y));
+
+        // Removing the X/Y assignment leaves the Tune/Octave one untouched.
+        unassign(&state, envelope, target);
+        assert!(!state.params().assignment_flag(1, 1, X));
+        assert_eq!(state.params().env1_op1_x.read(), 0.0);
+        assert!(state.params().assignment_flag(1, 1, TUNE));
+        assert_eq!(state.params().env1_op1_tune.read(), 12.0);
+
+        state
+            .params()
+            .coordinate_mode_1
+            .set_value(OperatorCoordinateMode::TuneOctave);
+        assert!(is_assigned(&state, envelope, target));
+
+        let second = Target {
+            operator: 1,
+            destination: OCTAVE,
+        };
+        assign(&state, operator, second);
+        state
+            .params()
+            .coordinate_mode_1
+            .set_value(OperatorCoordinateMode::Xy);
+        assert_eq!(assignment_param(&state, operator, second), P::Route2To1Y);
+        assert!(!is_assigned(&state, operator, second));
+        assign(&state, operator, second);
+        assert!(state.params().operator_assignment_flag(2, 1, 3));
+        assert!(state.params().operator_assignment_flag(2, 1, 1));
+        unassign(&state, operator, second);
+        assert!(!state.params().operator_assignment_flag(2, 1, 3));
+        assert!(state.params().operator_assignment_flag(2, 1, 1));
     }
 
     #[test]

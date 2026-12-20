@@ -166,11 +166,115 @@ fn envelope_config(params: &OrbitFmParams) -> EnvelopeConfig {
                 params.env3_op3_octave.read(),
             ],
         ],
+        x_assignments: [
+            [
+                params.env0_op0_x.read(),
+                params.env1_op0_x.read(),
+                params.env2_op0_x.read(),
+                params.env3_op0_x.read(),
+            ],
+            [
+                params.env0_op1_x.read(),
+                params.env1_op1_x.read(),
+                params.env2_op1_x.read(),
+                params.env3_op1_x.read(),
+            ],
+            [
+                params.env0_op2_x.read(),
+                params.env1_op2_x.read(),
+                params.env2_op2_x.read(),
+                params.env3_op2_x.read(),
+            ],
+            [
+                params.env0_op3_x.read(),
+                params.env1_op3_x.read(),
+                params.env2_op3_x.read(),
+                params.env3_op3_x.read(),
+            ],
+        ],
+        y_assignments: [
+            [
+                params.env0_op0_y.read(),
+                params.env1_op0_y.read(),
+                params.env2_op0_y.read(),
+                params.env3_op0_y.read(),
+            ],
+            [
+                params.env0_op1_y.read(),
+                params.env1_op1_y.read(),
+                params.env2_op1_y.read(),
+                params.env3_op1_y.read(),
+            ],
+            [
+                params.env0_op2_y.read(),
+                params.env1_op2_y.read(),
+                params.env2_op2_y.read(),
+                params.env3_op2_y.read(),
+            ],
+            [
+                params.env0_op3_y.read(),
+                params.env1_op3_y.read(),
+                params.env2_op3_y.read(),
+                params.env3_op3_y.read(),
+            ],
+        ],
     }
 }
 
 fn routing_matrix(params: &OrbitFmParams) -> OperatorRoutingMatrix {
     OperatorRoutingMatrix {
+        x: [
+            [
+                params.route_0_to_0_x.read(),
+                params.route_0_to_1_x.read(),
+                params.route_0_to_2_x.read(),
+                params.route_0_to_3_x.read(),
+            ],
+            [
+                params.route_1_to_0_x.read(),
+                params.route_1_to_1_x.read(),
+                params.route_1_to_2_x.read(),
+                params.route_1_to_3_x.read(),
+            ],
+            [
+                params.route_2_to_0_x.read(),
+                params.route_2_to_1_x.read(),
+                params.route_2_to_2_x.read(),
+                params.route_2_to_3_x.read(),
+            ],
+            [
+                params.route_3_to_0_x.read(),
+                params.route_3_to_1_x.read(),
+                params.route_3_to_2_x.read(),
+                params.route_3_to_3_x.read(),
+            ],
+        ],
+        y: [
+            [
+                params.route_0_to_0_y.read(),
+                params.route_0_to_1_y.read(),
+                params.route_0_to_2_y.read(),
+                params.route_0_to_3_y.read(),
+            ],
+            [
+                params.route_1_to_0_y.read(),
+                params.route_1_to_1_y.read(),
+                params.route_1_to_2_y.read(),
+                params.route_1_to_3_y.read(),
+            ],
+            [
+                params.route_2_to_0_y.read(),
+                params.route_2_to_1_y.read(),
+                params.route_2_to_2_y.read(),
+                params.route_2_to_3_y.read(),
+            ],
+            [
+                params.route_3_to_0_y.read(),
+                params.route_3_to_1_y.read(),
+                params.route_3_to_2_y.read(),
+                params.route_3_to_3_y.read(),
+            ],
+        ],
         tune: [
             [
                 params.route_0_to_0_tune.read(),
@@ -385,15 +489,21 @@ mod tests {
         params.env3_attack.set_value(0.25);
         params.env3_op2_carrier.set_value(-0.5);
         params.env3_op1_modulator.set_value(0.75);
-        params.env3_op0_tune.set_value(12.0 / 128.0);
+        params.env3_op0_tune.set_value(12.0);
         params.env3_op3_octave.set_value(-0.25);
+        params.env3_op1_x.set_value(-300.5);
+        params.env2_op2_y.set_value(532.0);
 
         let config = envelope_config(&params);
 
         assert_eq!(config.params[3].attack_s, 0.25);
         assert_eq!(config.carrier_assignments[2][3], -0.5);
         assert_eq!(config.modulator_assignments[1][3], 0.75);
-        assert_eq!(config.tune_assignments[0][3], 12.0 / 128.0);
+        assert_eq!(config.tune_assignments[0][3], 12.0);
         assert_eq!(config.octave_assignments[3][3], -0.25);
+        assert_eq!(config.x_assignments[1][3], -300.5);
+        assert_eq!(config.y_assignments[2][2], 532.0);
+        assert_eq!(config.x_assignments[0][3], 0.0);
+        assert_eq!(config.tune_assignments[1][3], 0.0);
     }
 }
