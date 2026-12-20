@@ -412,10 +412,10 @@ fn mini_knob(
     popup: &mut Popup,
     hovered_source: &mut Option<Source>,
 ) {
-    let mut style = knob_style(ui, 100, -450.0, 270.0);
-    style.active_arc_color = source_color(source);
     let mode = coordinate_mode(state, target.operator);
     let values = amount_values(mode, target.destination);
+    let mut style = knob_style(ui, values.len() / 2, -450.0, 270.0);
+    style.active_arc_color = source_color(source);
     ui.vertical(|ui| {
         let response = widgets::knob_scaled(
             ui,
@@ -594,6 +594,31 @@ mod tests {
         assert_eq!(ends(tune_octave, MODULATOR), (-1.0, 1.0));
         assert_eq!(ends(CoordinateMode::Xy, TUNE), (-532.0, 532.0));
         assert_eq!(ends(CoordinateMode::Xy, OCTAVE), (-532.0, 532.0));
+    }
+
+    #[test]
+    fn zero_tune_assignment_has_no_active_trace() {
+        let state = knob_tests::tests::layout_test_context();
+        let source = Source::Envelope(1);
+        let target = Target {
+            operator: 2,
+            destination: TUNE,
+        };
+        let mut popup = Popup::default();
+        let mut hovered_source = None;
+        let output = egui::Context::default().run_ui(Default::default(), |ui| {
+            mini_knob(ui, &state, source, target, &mut popup, &mut hovered_source);
+        });
+        let color = source_color(source);
+
+        assert!(!output.shapes.iter().any(|clipped| matches!(
+            &clipped.shape,
+            egui::Shape::Path(path)
+                if matches!(
+                    path.stroke.color,
+                    egui::epaint::ColorMode::Solid(actual) if actual == color
+                )
+        )));
     }
 
     #[test]

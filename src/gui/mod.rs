@@ -464,8 +464,6 @@ fn envelope_group(ui: &mut egui::Ui, state: &Ctx, envelope: usize, ids: [P; 4]) 
 }
 
 fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
-    let mut style = knob_style(ui, 100, -450.0, 270.0);
-    style.active_arc_color = theme::MATRIX_KNOB_ACTIVE;
     ui.group(|ui| {
         ui.vertical(|ui| {
             ui.label(egui::RichText::new("Modulation Matrix").heading());
@@ -488,7 +486,10 @@ fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
                             let mode = coordinate_mode(state, operator);
                             for slot in 0..4 {
                                 if let Some(id) = modulation_param(row, operator, slot, mode) {
-                                    widgets::knob(ui, state, id, amount_values(mode, slot), &style);
+                                    let values = amount_values(mode, slot);
+                                    let mut style = knob_style(ui, values.len() / 2, -450.0, 270.0);
+                                    style.active_arc_color = theme::MATRIX_KNOB_ACTIVE;
+                                    widgets::knob(ui, state, id, values, &style);
                                 } else {
                                     ui.label("");
                                 }
@@ -1405,7 +1406,27 @@ mod tests {
 
         render_matrix(&context, &state, Vec::new());
         // The first source row's tune cell for destination operator 2.
-        let tune_cell = knob_centers(&render_matrix(&context, &state, Vec::new()))[12];
+        let output = render_matrix(&context, &state, Vec::new());
+        let tune_cell = knob_centers(&output)[12];
+        let has_active_trace = output.shapes.iter().any(|clipped| {
+            matches!(
+                &clipped.shape,
+                egui::Shape::Path(path)
+                    if matches!(
+                        path.stroke.color,
+                        egui::epaint::ColorMode::Solid(color)
+                            if color == theme::MATRIX_KNOB_ACTIVE
+                    )
+                    && path
+                        .points
+                        .iter()
+                        .all(|point| point.distance(tune_cell) < 16.0)
+            )
+        });
+        assert!(
+            !has_active_trace,
+            "a zero Tune assignment must not paint a colored trace"
+        );
         press_arrow_up_on(tune_cell);
         // Host values are normalized f32 values, so plain readbacks are approximate.
         assert!((state.params().route_1_to_2_tune.read() - 0.01).abs() < 1e-4);
