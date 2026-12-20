@@ -1,5 +1,3 @@
-pub(super) const MATRIX_KNOB_ACTIVE: egui::Color32 = egui::Color32::WHITE;
-
 pub(super) const ENVELOPE_COLORS: [egui::Color32; 4] = [
     egui::Color32::from_rgb(0, 206, 125),
     egui::Color32::from_rgb(89, 161, 190),

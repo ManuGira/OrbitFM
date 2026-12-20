@@ -488,7 +488,11 @@ fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
                                 if let Some(id) = modulation_param(row, operator, slot, mode) {
                                     let values = amount_values(mode, slot);
                                     let mut style = knob_style(ui, values.len() / 2, -450.0, 270.0);
-                                    style.active_arc_color = theme::MATRIX_KNOB_ACTIVE;
+                                    style.active_arc_color = if row < 4 {
+                                        assignment::operator_color(row)
+                                    } else {
+                                        assignment::envelope_color(row - 4)
+                                    };
                                     widgets::knob(ui, state, id, values, &style);
                                 } else {
                                     ui.label("");
@@ -1415,7 +1419,7 @@ mod tests {
                     if matches!(
                         path.stroke.color,
                         egui::epaint::ColorMode::Solid(color)
-                            if color == theme::MATRIX_KNOB_ACTIVE
+                            if color == assignment::operator_color(1)
                     )
                     && path
                         .points
@@ -1441,6 +1445,31 @@ mod tests {
         press_arrow_up_on(x_cell);
         assert!((state.params().route_1_to_2_x.read() - 0.1).abs() < 1e-3);
         assert!((state.params().route_1_to_2_tune.read() - 0.01).abs() < 1e-4);
+    }
+
+    #[test]
+    fn matrix_assignment_traces_use_the_source_colors() {
+        let context = egui::Context::default();
+        let state = knob_tests::tests::layout_test_context();
+        state.params().route_0_to_1_tune.set_value(0.5);
+        state.params().env2_op3_octave.set_value(0.5);
+
+        let output = render_matrix(&context, &state, Vec::new());
+        let has_trace = |color| {
+            output.shapes.iter().any(|clipped| {
+                matches!(
+                    &clipped.shape,
+                    egui::Shape::Path(path)
+                        if matches!(
+                            path.stroke.color,
+                            egui::epaint::ColorMode::Solid(actual) if actual == color
+                        )
+                )
+            })
+        };
+
+        assert!(has_trace(assignment::operator_color(0)));
+        assert!(has_trace(assignment::envelope_color(2)));
     }
 
     #[test]
