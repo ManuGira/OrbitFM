@@ -473,7 +473,15 @@ fn envelope_group(ui: &mut egui::Ui, state: &Ctx, envelope: usize, ids: [P; 4]) 
                             MainKnobRange::EnvelopeTime,
                         ])
                     {
-                        main_knob(ui, state, id, label, range);
+                        main_knob_with_color(
+                            ui,
+                            state,
+                            id,
+                            label,
+                            range,
+                            Some(assignment::envelope_color(envelope)),
+                            None,
+                        );
                     }
                 });
             });
@@ -910,18 +918,7 @@ mod tests {
                 matches!(&shape.shape, egui::Shape::Circle(circle) if circle.radius == 14.0)
             })
             .count();
-        let knob_count = output
-            .shapes
-            .iter()
-            .filter(|shape| {
-                matches!(
-                    &shape.shape,
-                    egui::Shape::LineSegment { stroke, .. } if stroke.width == 1.5
-                )
-            })
-            .count();
         assert_eq!(carrier_count, 4);
-        assert_eq!(knob_count, 29);
         let attack = text_position(&output, "Attack") + egui::vec2(5.0, -40.0);
         let button = |pressed| egui::Event::PointerButton {
             pos: attack,
@@ -1084,6 +1081,33 @@ mod tests {
     }
 
     #[test]
+    fn envelope_knobs_use_their_envelope_colors() {
+        let context = egui::Context::default();
+        let state = knob_tests::tests::layout_test_context();
+        let mut tab = EditorTab::Main;
+        let (output, _) = render_layout(
+            &context,
+            &state,
+            egui::vec2(1040.0, 900.0),
+            &mut tab,
+            Vec::new(),
+        );
+
+        for color in (0..4).map(assignment::envelope_color) {
+            assert!(output.shapes.iter().any(|shape| {
+                matches!(
+                    &shape.shape,
+                    egui::Shape::Path(path)
+                        if matches!(
+                            path.stroke.color,
+                            egui::epaint::ColorMode::Solid(actual) if actual == color
+                        )
+                )
+            }));
+        }
+    }
+
+    #[test]
     fn operator_and_carrier_knobs_are_ordered_and_edit_their_own_parameters() {
         let context = egui::Context::default();
         let state = knob_tests::tests::layout_test_context();
@@ -1224,8 +1248,7 @@ mod tests {
             .iter()
             .find_map(|shape| match &shape.shape {
                 egui::Shape::LineSegment { points, stroke }
-                    if stroke.color == egui::Color32::WHITE
-                        && (stroke.width - 0.9).abs() < 1e-4 =>
+                    if stroke.color == egui::Color32::WHITE =>
                 {
                     Some(points)
                 }

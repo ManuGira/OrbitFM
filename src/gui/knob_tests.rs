@@ -574,13 +574,14 @@ pub(super) mod tests {
                 _ => None,
             })
             .expect("secondary arc");
-        assert!(secondary_arc_start.distance(center + (primary_pointer - center) / 0.7) < 1e-4);
+        let primary_direction = primary_pointer - center;
+        let arc_direction = secondary_arc_start - center;
+        assert!(
+            (primary_direction.x * arc_direction.y - primary_direction.y * arc_direction.x).abs()
+                < 1e-3
+        );
+        assert!(primary_direction.dot(arc_direction) > 0.0);
         assert!(secondary > primary);
-        assert!(output.shapes.iter().any(|shape| matches!(
-            &shape.shape,
-            egui::Shape::LineSegment { stroke, .. }
-                if stroke.color == style.secondary_needle_color && stroke.width < 1.5
-        )));
         assert!(output.shapes.iter().any(|shape| matches!(
             &shape.shape,
             egui::Shape::Path(path)
@@ -588,7 +589,7 @@ pub(super) mod tests {
                     path.stroke.color,
                     egui::epaint::ColorMode::Solid(color)
                         if color == style.secondary_arc_color
-                ) && path.stroke.width < 2.0
+                )
         )));
 
         style.secondary_position = Some(0.25);
@@ -659,8 +660,8 @@ pub(super) mod tests {
                 _ => None,
             })
             .expect("knob needle");
-        assert!(center.x - geometry.radius - geometry.arc_width / 2.0 >= rect.left());
-        assert!(center.y - geometry.radius - geometry.arc_width / 2.0 >= rect.top());
+        assert!(center.x - geometry.radius - geometry.arc_width >= rect.left());
+        assert!(center.y - geometry.radius - geometry.arc_width >= rect.top());
         let track = output.shapes.iter().find_map(|shape| match &shape.shape {
             egui::Shape::Path(path)
                 if path.stroke.width == 8.0

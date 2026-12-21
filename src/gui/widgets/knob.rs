@@ -34,7 +34,7 @@ impl Default for KnobGeometry {
         Self {
             radius: 14.0,
             arc_width: 2.0,
-            needle_width: 1.5,
+            needle_width: 3.0,
         }
     }
 }
@@ -213,7 +213,7 @@ pub fn knob_with_geometry<P: Params + ?Sized>(
             && geometry.needle_width > 0.0,
         "knob scale and geometry must be finite and positive"
     );
-    let padding = (geometry.arc_width * 0.5).max(3.0);
+    let padding = geometry.arc_width.max(3.0);
     let size = KNOB_SIZE
         + egui::vec2(
             2.0 * (geometry.radius - 14.0) + 2.0 * (padding - 3.0),
@@ -380,7 +380,7 @@ pub fn knob_with_geometry<P: Params + ?Sized>(
             center_angle,
             angle,
             style.active_arc_color,
-            geometry.arc_width,
+            geometry.arc_width * 2.0,
         );
         let pointer = center + egui::vec2(angle.cos(), angle.sin()) * radius * 0.7;
         painter.line_segment(
@@ -400,10 +400,10 @@ pub fn knob_with_geometry<P: Params + ?Sized>(
                 geometry.arc_width * 0.5,
             );
             let secondary_pointer =
-                center + egui::vec2(secondary_angle.cos(), secondary_angle.sin()) * radius * 0.7;
+                center + egui::vec2(secondary_angle.cos(), secondary_angle.sin()) * radius * 0.62;
             painter.line_segment(
                 [center, secondary_pointer],
-                egui::Stroke::new(geometry.needle_width * 0.6, style.secondary_needle_color),
+                egui::Stroke::new(geometry.needle_width / 3.0, style.secondary_needle_color),
             );
         }
         painter.text(
