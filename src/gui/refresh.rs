@@ -18,6 +18,9 @@ struct DisplayedFrame {
     active: bool,
     pitches: [u32; OPERATOR_COUNT],
     octave_ups: [u32; OPERATOR_COUNT],
+    first_coordinate_modulations: [u32; OPERATOR_COUNT],
+    second_coordinate_modulations: [u32; OPERATOR_COUNT],
+    modulator_modulations: [u32; OPERATOR_COUNT],
     note_generation: u64,
 }
 
@@ -31,6 +34,15 @@ impl From<&PitchSnapshotFrame> for DisplayedFrame {
                 frame.result_pitches[index].map(f32::to_bits)
             }),
             octave_ups: voice.map_or([0; OPERATOR_COUNT], |_| frame.octave_ups.map(f32::to_bits)),
+            first_coordinate_modulations: voice.map_or([0; OPERATOR_COUNT], |_| {
+                frame.first_coordinate_modulations.map(f32::to_bits)
+            }),
+            second_coordinate_modulations: voice.map_or([0; OPERATOR_COUNT], |_| {
+                frame.second_coordinate_modulations.map(f32::to_bits)
+            }),
+            modulator_modulations: voice.map_or([0; OPERATOR_COUNT], |_| {
+                frame.modulator_modulations.map(f32::to_bits)
+            }),
             note_generation: frame.note_generation,
         }
     }
@@ -289,6 +301,9 @@ mod tests {
         assert!(request_due(&rendered, &frame, None, now + REFRESH_INTERVAL));
         frame.note_generation -= 1;
         frame.result_pitches[0][0] = 60.5;
+        assert!(request_due(&rendered, &frame, None, now + REFRESH_INTERVAL));
+        frame.result_pitches[0][0] = 0.0;
+        frame.modulator_modulations[0] = 0.25;
         assert!(request_due(&rendered, &frame, None, now + REFRESH_INTERVAL));
     }
 

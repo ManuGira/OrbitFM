@@ -98,6 +98,10 @@ fn is_assigned(state: &Ctx, source: Source, target: Target) -> bool {
     flag || state.get_param_plain(assignment_param(state, source, target)) != 0.0
 }
 
+pub(super) fn target_has_assignment(state: &Ctx, target: Target) -> bool {
+    sources().any(|source| is_assigned(state, source, target))
+}
+
 fn set_flag(state: &Ctx, source: Source, target: Target, assigned: bool) {
     let destination = flag_destination(state, target);
     match source {

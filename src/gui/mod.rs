@@ -381,7 +381,7 @@ fn main_knob(
     label: &str,
     range: MainKnobRange,
 ) -> egui::Response {
-    main_knob_with_color(ui, state, id, label, range, None)
+    main_knob_with_color(ui, state, id, label, range, None, None)
 }
 
 fn operator_knob(
@@ -391,6 +391,7 @@ fn operator_knob(
     label: &str,
     range: MainKnobRange,
     operator: usize,
+    modulation: Option<f32>,
 ) -> egui::Response {
     main_knob_with_color(
         ui,
@@ -399,6 +400,7 @@ fn operator_knob(
         label,
         range,
         Some(assignment::operator_color(operator)),
+        modulation,
     )
 }
 
@@ -409,6 +411,7 @@ fn main_knob_with_color(
     label: &str,
     range: MainKnobRange,
     active_arc_color: Option<egui::Color32>,
+    modulation: Option<f32>,
 ) -> egui::Response {
     let (values, center_index): (&[f64], usize) = match range {
         MainKnobRange::Unit => (&UNIT_VALUES, 0),
@@ -420,6 +423,19 @@ fn main_knob_with_color(
     let mut style = knob_style(ui, center_index, -135.0, 135.0);
     if let Some(color) = active_arc_color {
         style.active_arc_color = color;
+    }
+    if let Some(modulation) = modulation {
+        let id: u32 = id.into();
+        let info = state
+            .params()
+            .param_infos()
+            .into_iter()
+            .find(|info| info.id == id)
+            .expect("knob parameter must exist");
+        style.secondary_position = Some(
+            info.range
+                .normalize(f64::from(state.get_param_plain(id) + modulation)) as f32,
+        );
     }
     ui.vertical(|ui| {
         let response = widgets::knob(ui, state, id, values, &style);
@@ -629,6 +645,7 @@ fn editor_contents(
                 return;
             }
             assignment::begin(ui.ctx());
+            let frame = pitch_spiral::cached_frame(ui, pitch_snapshot);
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.heading("Operator Controls");
@@ -673,7 +690,7 @@ fn editor_contents(
                 .into_iter()
                 .enumerate()
                 {
-                    operator_panel::operator_panel(ui, state, operator, ids);
+                    operator_panel::operator_panel(ui, state, operator, ids, &frame);
                 }
                     if let Err(error) = operator_pitch_config(state.params().as_ref()).validate() {
                         ui.colored_label(
@@ -713,7 +730,6 @@ fn editor_contents(
                 });
                 ui.vertical(|ui| {
                     ui.set_max_width(380.0);
-                    let frame = pitch_spiral::cached_frame(ui, pitch_snapshot);
                     pitch_spiral::show(ui, &frame);
                     refresh_state.rendered(ui.ctx(), &frame);
                     scope::show(ui, &state.params().scope);
@@ -1173,6 +1189,51 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn assigned_main_knob_shows_clamped_live_modulation() {
+        use crate::visualization::PitchSnapshotFrame;
+
+        let context = egui::Context::default();
+        let state = knob_tests::tests::layout_test_context();
+        state.params().tune_pitch_0.set_value(64.0);
+        state
+            .params()
+            .set_assignment_flag(0, 0, assignment::TUNE, true);
+        state.params().pitch_snapshot.publish(&PitchSnapshotFrame {
+            displayed_voice: Some(0),
+            active_voices: [
+                true, false, false, false, false, false, false, false, false, false, false, false,
+                false, false, false, false,
+            ],
+            first_coordinate_modulations: [128.0, 0.0, 0.0, 0.0],
+            ..PitchSnapshotFrame::default()
+        });
+        let mut tab = EditorTab::Main;
+        let (output, _) = render_layout(
+            &context,
+            &state,
+            egui::vec2(1040.0, 900.0),
+            &mut tab,
+            Vec::new(),
+        );
+
+        let secondary = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::LineSegment { points, stroke }
+                    if stroke.color == egui::Color32::WHITE
+                        && (stroke.width - 0.9).abs() < 1e-4 =>
+                {
+                    Some(points)
+                }
+                _ => None,
+            })
+            .expect("assigned knob secondary needle");
+        assert!(secondary[1].x > secondary[0].x);
+        assert!(secondary[1].y > secondary[0].y);
     }
 
     #[test]

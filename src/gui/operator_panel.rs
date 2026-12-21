@@ -143,7 +143,13 @@ fn coordinate_mode_dropdown(ui: &mut egui::Ui, state: &Ctx, id: P) -> Coordinate
     mode
 }
 
-pub(super) fn operator_panel(ui: &mut egui::Ui, state: &Ctx, operator: usize, ids: [P; 7]) {
+pub(super) fn operator_panel(
+    ui: &mut egui::Ui,
+    state: &Ctx,
+    operator: usize,
+    ids: [P; 7],
+    frame: &crate::visualization::PitchSnapshotFrame,
+) {
     let [
         reference,
         coordinate_mode,
@@ -191,15 +197,26 @@ pub(super) fn operator_panel(ui: &mut egui::Ui, state: &Ctx, operator: usize, id
                         ),
                     ];
                     for (id, label, range, destination) in knobs {
-                        let response = operator_knob(ui, state, id, label, range, operator);
-                        assignment::register_target(
-                            ui.ctx(),
-                            response.rect,
-                            assignment::Target {
-                                operator,
-                                destination,
-                            },
-                        );
+                        let target = assignment::Target {
+                            operator,
+                            destination,
+                        };
+                        let offset = frame.displayed_voice.and_then(|_| {
+                            assignment::target_has_assignment(state, target).then(|| {
+                                match destination {
+                                    assignment::TUNE => {
+                                        frame.first_coordinate_modulations[operator]
+                                    }
+                                    assignment::OCTAVE => {
+                                        frame.second_coordinate_modulations[operator]
+                                    }
+                                    assignment::MODULATOR => frame.modulator_modulations[operator],
+                                    _ => 0.0,
+                                }
+                            })
+                        });
+                        let response = operator_knob(ui, state, id, label, range, operator, offset);
+                        assignment::register_target(ui.ctx(), response.rect, target);
                     }
                     assignment::carrier_slot(ui, operator);
                 });

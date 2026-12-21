@@ -15,6 +15,9 @@ pub struct PitchSnapshotFrame {
     pub result_pitches: [[f32; OPERATOR_COUNT]; VOICE_CAPACITY],
     /// Effective blends of the displayed voice, retained after it ends.
     pub octave_ups: [f32; OPERATOR_COUNT],
+    pub first_coordinate_modulations: [f32; OPERATOR_COUNT],
+    pub second_coordinate_modulations: [f32; OPERATOR_COUNT],
+    pub modulator_modulations: [f32; OPERATOR_COUNT],
     pub effective_references: [u32; OPERATOR_COUNT],
     pub control_references: [u32; OPERATOR_COUNT],
     pub coordinate_modes: [u32; OPERATOR_COUNT],
@@ -29,6 +32,9 @@ impl Default for PitchSnapshotFrame {
             active_voices: [false; VOICE_CAPACITY],
             result_pitches: [[0.0; OPERATOR_COUNT]; VOICE_CAPACITY],
             octave_ups: [0.0; OPERATOR_COUNT],
+            first_coordinate_modulations: [0.0; OPERATOR_COUNT],
+            second_coordinate_modulations: [0.0; OPERATOR_COUNT],
+            modulator_modulations: [0.0; OPERATOR_COUNT],
             effective_references: [0; OPERATOR_COUNT],
             control_references: [0; OPERATOR_COUNT],
             coordinate_modes: [0; OPERATOR_COUNT],
@@ -49,6 +55,9 @@ pub struct PitchSnapshot {
     active_voices: AtomicU32,
     result_pitches: [[AtomicU32; OPERATOR_COUNT]; VOICE_CAPACITY],
     octave_ups: [AtomicU32; OPERATOR_COUNT],
+    first_coordinate_modulations: [AtomicU32; OPERATOR_COUNT],
+    second_coordinate_modulations: [AtomicU32; OPERATOR_COUNT],
+    modulator_modulations: [AtomicU32; OPERATOR_COUNT],
     effective_references: [AtomicU32; OPERATOR_COUNT],
     control_references: [AtomicU32; OPERATOR_COUNT],
     coordinate_modes: [AtomicU32; OPERATOR_COUNT],
@@ -66,6 +75,13 @@ impl Default for PitchSnapshot {
                 std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits()))
             }),
             octave_ups: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
+            first_coordinate_modulations: std::array::from_fn(|_| {
+                AtomicU32::new(0.0_f32.to_bits())
+            }),
+            second_coordinate_modulations: std::array::from_fn(|_| {
+                AtomicU32::new(0.0_f32.to_bits())
+            }),
+            modulator_modulations: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
             effective_references: std::array::from_fn(|_| AtomicU32::new(0)),
             control_references: std::array::from_fn(|_| AtomicU32::new(0)),
             coordinate_modes: std::array::from_fn(|_| AtomicU32::new(0)),
@@ -95,6 +111,27 @@ impl PitchSnapshot {
         }
         for (slot, octave_up) in self.octave_ups.iter().zip(frame.octave_ups) {
             slot.store(octave_up.to_bits(), Ordering::SeqCst);
+        }
+        for (slot, value) in self
+            .first_coordinate_modulations
+            .iter()
+            .zip(frame.first_coordinate_modulations)
+        {
+            slot.store(value.to_bits(), Ordering::SeqCst);
+        }
+        for (slot, value) in self
+            .second_coordinate_modulations
+            .iter()
+            .zip(frame.second_coordinate_modulations)
+        {
+            slot.store(value.to_bits(), Ordering::SeqCst);
+        }
+        for (slot, value) in self
+            .modulator_modulations
+            .iter()
+            .zip(frame.modulator_modulations)
+        {
+            slot.store(value.to_bits(), Ordering::SeqCst);
         }
         for (slot, reference) in self
             .effective_references
@@ -150,6 +187,27 @@ impl PitchSnapshot {
             }
             for (octave_up, slot) in frame.octave_ups.iter_mut().zip(&self.octave_ups) {
                 *octave_up = f32::from_bits(slot.load(Ordering::SeqCst));
+            }
+            for (value, slot) in frame
+                .first_coordinate_modulations
+                .iter_mut()
+                .zip(&self.first_coordinate_modulations)
+            {
+                *value = f32::from_bits(slot.load(Ordering::SeqCst));
+            }
+            for (value, slot) in frame
+                .second_coordinate_modulations
+                .iter_mut()
+                .zip(&self.second_coordinate_modulations)
+            {
+                *value = f32::from_bits(slot.load(Ordering::SeqCst));
+            }
+            for (value, slot) in frame
+                .modulator_modulations
+                .iter_mut()
+                .zip(&self.modulator_modulations)
+            {
+                *value = f32::from_bits(slot.load(Ordering::SeqCst));
             }
             for (reference, slot) in frame
                 .effective_references
@@ -396,6 +454,9 @@ mod tests {
         frame.result_pitches[0] = [60.0, 72.5, -64.0, 190.0];
         frame.result_pitches[VOICE_CAPACITY - 1] = [127.0; OPERATOR_COUNT];
         frame.octave_ups = [0.0, 0.25, 0.5, 1.0];
+        frame.first_coordinate_modulations = [1.0, -2.0, 3.0, -4.0];
+        frame.second_coordinate_modulations = [0.1, 0.2, 0.3, 0.4];
+        frame.modulator_modulations = [-0.1, -0.2, -0.3, -0.4];
         frame.note_generation = 42;
 
         snapshot.publish(&frame);

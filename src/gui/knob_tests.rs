@@ -689,7 +689,15 @@ pub(super) mod tests {
         params.tune_pitch_2.set_value(1.0);
         let color = assignment::operator_color(2);
         let output = egui::Context::default().run_ui(Default::default(), |ui| {
-            operator_knob(ui, &state, P::TunePitch2, "Tune", MainKnobRange::Pitch, 2);
+            operator_knob(
+                ui,
+                &state,
+                P::TunePitch2,
+                "Tune",
+                MainKnobRange::Pitch,
+                2,
+                None,
+            );
         });
 
         assert!(output.shapes.iter().any(|shape| matches!(

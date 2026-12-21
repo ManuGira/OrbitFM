@@ -35,6 +35,8 @@ struct Voice {
     oscillators: [SineOscillator; OPERATOR_COUNT],
     operator_pitches: [OperatorPitchState; OPERATOR_COUNT],
     effective_octave_ups: [f32; OPERATOR_COUNT],
+    coordinate_modulations: [(f32, f32); OPERATOR_COUNT],
+    modulator_modulations: [f32; OPERATOR_COUNT],
     pitch_modulated: bool,
     previous_modulator_signals: [f32; OPERATOR_COUNT],
     raw_signals: [f32; OPERATOR_COUNT],
@@ -75,6 +77,8 @@ impl Voice {
         self.previous_modulator_signals = [0.0; OPERATOR_COUNT];
         self.set_operator_pitches(operator_pitches);
         self.effective_octave_ups = octave_ups;
+        self.coordinate_modulations = [(0.0, 0.0); OPERATOR_COUNT];
+        self.modulator_modulations = [0.0; OPERATOR_COUNT];
         self.pitch_modulated = false;
         self.fade_gain = if self.note.is_some() { 0.0 } else { 1.0 };
         self.note = Some(note);
@@ -166,6 +170,7 @@ impl Voice {
         let mut carrier_signals = [0.0; OPERATOR_COUNT];
         let mut current_modulator_signals = [0.0; OPERATOR_COUNT];
         for (index, oscillator) in self.oscillators.iter_mut().enumerate() {
+            self.coordinate_modulations[index] = modulations[index];
             let result_pitch = self.operator_pitches[index].base_pitch;
             self.operator_pitches[index].result_pitch = result_pitch;
             let frequency_hz = pitch_to_frequency(result_pitch);
@@ -189,6 +194,8 @@ impl Voice {
             );
             carrier_signals[index] = carrier_signal(raw_signal, carrier_level);
             current_modulator_signals[index] = modulator_signal(raw_signal, modulator_level);
+            self.modulator_modulations[index] =
+                modulator_level - settings.modulator_amplitudes[index];
         }
         self.previous_modulator_signals = current_modulator_signals;
         let sample = sum_carriers(&carrier_signals) * self.velocity_gain * self.fade_gain;
@@ -293,6 +300,13 @@ impl SynthEngine {
         }
         if let Some(index) = self.last_started_voice {
             frame.octave_ups = self.voices[index].effective_octave_ups;
+            frame.first_coordinate_modulations = self.voices[index]
+                .coordinate_modulations
+                .map(|(first, _)| first);
+            frame.second_coordinate_modulations = self.voices[index]
+                .coordinate_modulations
+                .map(|(_, second)| second);
+            frame.modulator_modulations = self.voices[index].modulator_modulations;
             for (operator, pitch) in self.voices[index].operator_pitches.iter().enumerate() {
                 frame.result_pitches[index][operator] = pitch.result_pitch;
             }
@@ -876,6 +890,9 @@ mod tests {
     #[test]
     fn pitch_snapshots_follow_modulation_voice_lifecycle_and_reset() {
         let mut engine = audible_engine(0.001);
+        let mut config = constant_envelope_config(0.001);
+        config.modulator_assignments[0][0] = 0.5;
+        engine.set_envelope_config(config).unwrap();
         engine
             .set_modulator_amplitudes([1.0, 0.0, 0.0, 0.0])
             .unwrap();
@@ -895,6 +912,11 @@ mod tests {
         assert!(frame.active_voices[1]);
         assert_eq!(frame.displayed_voice, Some(1));
         assert_eq!(frame.note_generation, 2);
+        assert_eq!(
+            frame.first_coordinate_modulations[0],
+            engine.voices[1].coordinate_modulations[0].0
+        );
+        assert_eq!(frame.modulator_modulations[0], 0.5);
         assert_eq!(
             frame.result_pitches[0][0],
             engine.voices[0].operator_pitches[0].result_pitch
