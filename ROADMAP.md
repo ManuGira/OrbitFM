@@ -24,9 +24,10 @@ chords can exceed the single-voice output range.
 
 Each voice has four independent ADSR states with shared host settings. Each
 envelope can independently feed each operator's carrier and modulator
-(-1..=1), and the shared Tune/X and Octave/Y assignments with normalized
-amounts (-1..=1). Contributions scale by the active control's full range
-before coordinate-specific processing. Tune/Octave blend is clamped to 0..=1.
+(-1..=1), and separate Tune, Octave, X and Y assignments in destination units
+(Tune -128..=128 semitones, Octave -1..=1, X/Y -532..=532 semitones). The
+destination operator's coordinate mode selects the Tune/Octave or X/Y pair,
+and amounts apply directly before coordinate-specific processing. Tune/Octave blend is clamped to 0..=1.
 Carrier level is the unclamped weighted
 envelope sum; modulator level is the unclamped sum of its knob and weighted
 envelopes. Each level multiplies the raw oscillator independently. Envelope 0
@@ -38,15 +39,16 @@ destination finish, or immediately if none are assigned.
 Pre-release policy: saved states and host automation from older builds need
 not remain compatible; parameter IDs and sounds may change without migration.
 
-The two operator-to-coordinate assignment values per source/destination pair
-are shared between Tune/X and Octave/Y; only the selected mode determines how
-they affect the destination. The four modulator-amplitude values are also host
+Each source/destination pair has separate Tune, Octave, X and Y route amounts
+in destination units; the destination operator's selected mode determines
+which pair modulates it. The four modulator-amplitude values are also host
 parameters. They are read at audio block boundaries and remain separate from
 each voice's derived `modulator_signal` and `result_pitch`. The editor has
 four per-operator panels and a labeled routing and assignment matrix.
 The Main tab offers drag-and-drop envelope and operator assignment shortcuts;
 their separate assigned flags are persisted GUI state, while DSP reads only amounts.
-The matrix edits signed values through normalized host parameters, so host
+The matrix edits signed values through host parameters in destination units
+(Tune amounts use 0.01-semitone editor steps), so host
 automation and restored state remain visible without direct DSP-state access.
 Each operator also has a host `octave_up` parameter, defaulting to zero. Its
 two sine outputs share one per-voice phase; the upper output uses twice that
@@ -70,8 +72,8 @@ flowchart TB
     operatorInputs["Pitch, envelope, coordinate, and amplitude inputs"] --> inputSplit(( ))
     previousModulators["Previous-sample modulator signals"] --> routingMix["Routing matrix and per-destination coordinate-slot sums"]
     routingControls["Routing matrix controls"] --> routingMix
-    routingMix -->|"normalized slot offsets"| op1["Operator 1"]
-    routingMix -->|"normalized slot offsets"| op2["Operator 2"]
+    routingMix -->|"slot offsets in destination units"| op1["Operator 1"]
+    routingMix -->|"slot offsets in destination units"| op2["Operator 2"]
     inputSplit --> op1
     inputSplit --> op2
 
@@ -113,8 +115,8 @@ flowchart TB
     envelopes["Envelope source outputs"]
     carrierAssignments["Carrier assignment amounts"]
     modAssignments["Modulator assignment amounts"]
-    tuneAssignments["Shared Tune/X assignment amounts"]
-    octaveAssignments["Shared Octave/Y assignment amounts"]
+    tuneAssignments["Mode's first-slot assignment amounts (Tune or X)"]
+    octaveAssignments["Mode's second-slot assignment amounts (Octave or Y)"]
     coordinateMode["Tune/Octave or X/Y mode"]
     coordinateSlots["Tune/Octave or X/Y base slots"]
     modAmplitude["Modulator control"]
@@ -125,7 +127,7 @@ flowchart TB
     tuneRouteSum(("Σᵢ"))
     octaveRoute(("×"))
     octaveRouteSum(("Σᵢ"))
-    coordinateResolve["Scale slots and resolve reference-relative pitch"]
+    coordinateResolve["Add slot modulation and resolve reference-relative pitch"]
     conversionPitch["min with 123"]
     hz["pitch to Hz"]
     limit["clamp to 0..0.245 * sample rate"]
@@ -140,18 +142,18 @@ flowchart TB
     modWeight(("×"))
     modSum(("Σₑ + knob"))
     tuneWeight(("×"))
-    firstSlotSum(("Σ normalized"))
+    firstSlotSum(("Σ"))
     octaveWeight(("×"))
-    secondSlotSum(("Σ normalized"))
+    secondSlotSum(("Σ"))
     modulator(("×"))
     carrier(("×"))
 
     coordinateResolve --> basePitch
     basePitch -->|"base_pitch_j"| resultPitch
     tuneRoute --> tuneRouteSum
-    tuneRouteSum -->|"normalized route modulation"| firstSlotSum
+    tuneRouteSum -->|"route modulation (destination units)"| firstSlotSum
     octaveRoute --> octaveRouteSum
-    octaveRouteSum -->|"normalized route modulation"| secondSlotSum
+    octaveRouteSum -->|"route modulation (destination units)"| secondSlotSum
     resultPitch -->|"result_pitch_j"| conversionPitch
     conversionPitch -->|"frequency_pitch_j"| hz
     hz -->|"frequency_hz_j"| limit
@@ -183,8 +185,8 @@ flowchart TB
     firstSlotSum -->|"first-slot modulation"| coordinateResolve
     previousModulators -->|"previous_modulator_signal_i"| tuneRoute
     previousModulators --> octaveRoute
-    routing -->|"normalized first-slot amount"| tuneRoute
-    routing -->|"normalized second-slot amount"| octaveRoute
+    routing -->|"first-slot amount (semitones)"| tuneRoute
+    routing -->|"second-slot amount (blend or Y)"| octaveRoute
     sampleRateSplit --> limit
     sampleRateSplit --> oscillator
     envelopes --> octaveWeight
@@ -202,9 +204,9 @@ stages remain in the overview. The pitch reference can be the MIDI note,
 constant pitch 60, Spiral center (-64), or another operator's `base_pitch`.
 Tune/Octave and X/Y base controls are separate host-controlled knob values.
 Switching modes recalls that mode's values without transferring normalized
-positions or overwriting automation. Tune/X and Octave/Y share their envelope
-and operator modulation assignments; the selected mode applies those same
-assignments using its active knob spans. Consequently, switching modes can
+positions or overwriting automation. Tune/Octave and X/Y keep separate
+envelope and operator modulation amounts and assignment flags; the destination
+operator's mode selects which pair applies, in its own destination units. Consequently, switching modes can
 change the assignment effects, resolved pitch, and sound. In X/Y mode, the
 selected reference is mapped to its spiral point at blend 0, X and Y are added
 in spiral space, and the inverse mapping supplies the base pitch and the
@@ -373,11 +375,12 @@ envelope amplitude assignments.
 **Acceptance criteria**
 
 - Any operator can route to any operator, including itself; route amounts for
-  the selected coordinate slots are finite floats in -1..=1.
+  the selected coordinate slots are finite floats in destination units
+  (Tune -128..=128 semitones, Octave -1..=1, X/Y -532..=532 semitones).
 - `modulator_signal = raw_signal * modulator_level`; each destination's
   coordinate-slot offsets are separate sums of incoming previous-sample
-  modulator signals multiplied by normalized route amounts and the active
-  destination's full knob span.
+  modulator signals multiplied by route amounts in destination units, applied
+  directly (no further scaling).
 - All routes use exactly one sample of delay, permitting arbitrary cycles and
   self-feedback with deterministic results.
 - Modulator amplitude is a host-controlled value in -1..=1,
@@ -393,8 +396,8 @@ envelope amplitude assignments.
 - Each operator's `modulator_amplitude` is a linear host control in
   -1..=1, default 0. A non-finite or out-of-range update is
   rejected, and the last valid value remains active.
-- Each routing matrix is indexed `[source][destination]`. Coordinate-slot
-  amounts are in -1..=1 and default to 0. The sign controls route polarity;
+- Each routing matrix is indexed `[source][destination]`. Tune, Octave, X and Y
+  amounts are in destination units and default to 0. The sign controls route polarity;
   the source `modulator_signal` is already signed.
 - Route and modulator-amplitude changes, including host automation, take
   effect at the next audio block boundary for all active voices. They do not
@@ -446,7 +449,8 @@ Representative acceptance examples:
 #### Increment 3.3 plugin integration evidence
 
 - [x] Exposed 16 Tune routes, 16 Octave routes and four normalized modulator
-  amplitudes as zero-default host parameters.
+  amplitudes as zero-default host parameters (X/Y routes were added in
+  section 11).
 - [x] Plugin processing reads and validates the complete matrix and
   modulator-amplitude array at each block boundary. Tests compare route-off,
   positive, negative, and summed-route audio; change controls on active voices;
@@ -600,8 +604,8 @@ and voice and master mixing.
 Shared forward/inverse spiral geometry is used by both the visualization and
 the DSP-independent coordinate resolver. Host controls provide separate
 Tune/Octave and X/Y knob values per operator; switching modes recalls the
-selected pair. The shared Tune/X and Octave/Y assignment amounts are
-interpreted using the active control's full range. Effective references are
+selected pair. Modulation amounts are in destination units and separate per
+mode (see section 11). Effective references are
 tracked at block boundaries in the engine, published through the bounded
 editor snapshot, and never written back to host parameters.
 
@@ -609,9 +613,9 @@ editor snapshot, and never written back to host parameters.
 
 - [X] Add a per-operator Tune/Octave versus X/Y selector. Each mode retains its
   own host-controlled knob values; switching recalls the active mode without
-  transferring normalized positions or overwriting host automation. Tune/X
-  and Octave/Y share envelope/operator assignments, including assigned-zero
-  flags.
+  transferring normalized positions or overwriting host automation. (Section
+  11 later separated the Tune/Octave and X/Y envelope/operator assignments and
+  their assigned-zero flags.)
 - [X] Use shared semitone geometry with X right, Y up, and each axis spanning
   -266..=266. Resolve X/Y relative to MIDI, operator, or Spiral center by
   mapping the reference to its blend-0 spiral point, adding X/Y there, and
@@ -629,9 +633,8 @@ editor snapshot, and never written back to host parameters.
   snapshot. Host parameter state reloads the selector, both value pairs,
   assignments, and reference; assignment sound/automation and normalized
   pitch-reference automation from older builds are not migrated.
-- [X] Normalize shared Tune/X and Octave/Y assignment amounts to -1..=1.
-  Full-span scaling occurs before destination-specific processing; Mod and
-  carrier/modulator assignment scaling are unchanged.
+- [X] Superseded by section 11: shared normalized Tune/X and Octave/Y
+  assignment amounts became separate amounts in destination units.
 - [X] Apply envelope and previous-sample operator contributions per voice to
   the selected slots, then resolve X/Y through the validated reference graph.
   Block-boundary updates preserve one-sample history, phase continuity, finite
@@ -670,6 +673,37 @@ instead of being converted to a pitch offset on a virtual spiral.
   center reference, seam, and unmappable-reference tests.
 - Not changed: seam (blend 0) and center behavior. Remaining limitation:
   an X/Y operator cannot reference an operator that sits below -64 st.
+
+### 11. Destination-unit modulation amounts
+
+**Status: Implemented.**
+
+Route and envelope assignment amounts are applied directly in the destination's
+units instead of being normalized to -1..=1 and scaled by a knob span:
+
+```text
+base_pitch = reference_pitch + tune_pitch
+           + Σ(previous_modulator_signal × route_amount)
+           + Σ(envelope_output × assignment_amount)
+```
+
+- [X] Tune route and envelope assignment amounts span -128..=128 semitones with
+  0.01-semitone editor steps (host automation stays continuous). Octave amounts
+  keep -1..=1; X and Y amounts keep the existing full spans of -532..=532
+  (editor steps of 0.1).
+- [X] Tune/Octave and X/Y modes have separate host parameters (32 route and 32
+  envelope-assignment parameters each for X and Y) and separate persisted
+  assignment flags. Each mode keeps its own amounts when switching, and the
+  destination operator's mode selects which pair modulates it.
+- [X] Host-visible ranges and units match the editor: Tune, X and Y amounts are
+  in semitones. Matrix and assignment mini-knobs use the active mode's range
+  and steps.
+- [X] One-sample operator feedback, per-voice modulation, Cartesian X/Y
+  behavior, audio-thread safety, and carrier/modulator assignments are
+  unchanged. Compatibility with earlier unreleased parameter values and saved
+  states is not provided.
+- [X] Tests cover host ranges and units, editor steps, modulation scaling,
+  mode switching, separate assignments, and state round-tripping.
 
 ## Iteration and completion rules
 

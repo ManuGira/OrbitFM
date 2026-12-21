@@ -73,6 +73,26 @@ const MATRIX_VALUES: [f64; 201] = {
     }
     values
 };
+/// Tune amounts span -128..=128 semitones in 0.01-semitone editor steps.
+static TUNE_AMOUNT_VALUES: [f64; 25601] = {
+    let mut values = [0.0; 25601];
+    let mut index = 0;
+    while index < values.len() {
+        values[index] = (index as f64 - 12800.0) / 100.0;
+        index += 1;
+    }
+    values
+};
+/// X and Y amounts span -532..=532 in 0.1 editor steps.
+static XY_AMOUNT_VALUES: [f64; 10641] = {
+    let mut values = [0.0; 10641];
+    let mut index = 0;
+    while index < values.len() {
+        values[index] = (index as f64 - 5320.0) / 10.0;
+        index += 1;
+    }
+    values
+};
 const MODULATION_ROWS: [(&str, [Option<P>; 16]); 8] = [
     (
         "Op 0",
@@ -244,6 +264,87 @@ const MODULATION_ROWS: [(&str, [Option<P>; 16]); 8] = [
     ),
 ];
 
+/// X and Y amount parameters used instead of the Tune and Octave columns for an
+/// operator in X/Y mode, indexed by source row then destination operator.
+const XY_MODULATION_ROWS: [[(P, P); 4]; 8] = [
+    [
+        (P::Route0To0X, P::Route0To0Y),
+        (P::Route0To1X, P::Route0To1Y),
+        (P::Route0To2X, P::Route0To2Y),
+        (P::Route0To3X, P::Route0To3Y),
+    ],
+    [
+        (P::Route1To0X, P::Route1To0Y),
+        (P::Route1To1X, P::Route1To1Y),
+        (P::Route1To2X, P::Route1To2Y),
+        (P::Route1To3X, P::Route1To3Y),
+    ],
+    [
+        (P::Route2To0X, P::Route2To0Y),
+        (P::Route2To1X, P::Route2To1Y),
+        (P::Route2To2X, P::Route2To2Y),
+        (P::Route2To3X, P::Route2To3Y),
+    ],
+    [
+        (P::Route3To0X, P::Route3To0Y),
+        (P::Route3To1X, P::Route3To1Y),
+        (P::Route3To2X, P::Route3To2Y),
+        (P::Route3To3X, P::Route3To3Y),
+    ],
+    [
+        (P::Env0Op0X, P::Env0Op0Y),
+        (P::Env0Op1X, P::Env0Op1Y),
+        (P::Env0Op2X, P::Env0Op2Y),
+        (P::Env0Op3X, P::Env0Op3Y),
+    ],
+    [
+        (P::Env1Op0X, P::Env1Op0Y),
+        (P::Env1Op1X, P::Env1Op1Y),
+        (P::Env1Op2X, P::Env1Op2Y),
+        (P::Env1Op3X, P::Env1Op3Y),
+    ],
+    [
+        (P::Env2Op0X, P::Env2Op0Y),
+        (P::Env2Op1X, P::Env2Op1Y),
+        (P::Env2Op2X, P::Env2Op2Y),
+        (P::Env2Op3X, P::Env2Op3Y),
+    ],
+    [
+        (P::Env3Op0X, P::Env3Op0Y),
+        (P::Env3Op1X, P::Env3Op1Y),
+        (P::Env3Op2X, P::Env3Op2Y),
+        (P::Env3Op3X, P::Env3Op3Y),
+    ],
+];
+
+/// The parameter for a source row and destination operator column, where `slot`
+/// is carrier, modulator, first coordinate (Tune or X) or second (Octave or Y).
+fn modulation_param(
+    row: usize,
+    operator: usize,
+    slot: usize,
+    mode: crate::operator_coordinates::CoordinateMode,
+) -> Option<P> {
+    match (mode, slot) {
+        (crate::operator_coordinates::CoordinateMode::Xy, 2) => {
+            Some(XY_MODULATION_ROWS[row][operator].0)
+        }
+        (crate::operator_coordinates::CoordinateMode::Xy, 3) => {
+            Some(XY_MODULATION_ROWS[row][operator].1)
+        }
+        _ => MODULATION_ROWS[row].1[operator * 4 + slot],
+    }
+}
+
+/// Discrete values of a modulation amount knob, matching its host range.
+fn amount_values(mode: crate::operator_coordinates::CoordinateMode, slot: usize) -> &'static [f64] {
+    match (mode, slot) {
+        (crate::operator_coordinates::CoordinateMode::TuneOctave, 2) => &TUNE_AMOUNT_VALUES,
+        (crate::operator_coordinates::CoordinateMode::Xy, 2 | 3) => &XY_AMOUNT_VALUES,
+        _ => &MATRIX_VALUES,
+    }
+}
+
 #[derive(Clone, Copy)]
 enum MainKnobRange {
     Unit,
@@ -363,8 +464,6 @@ fn envelope_group(ui: &mut egui::Ui, state: &Ctx, envelope: usize, ids: [P; 4]) 
 }
 
 fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
-    let mut style = knob_style(ui, 100, -450.0, 270.0);
-    style.active_arc_color = theme::MATRIX_KNOB_ACTIVE;
     ui.group(|ui| {
         ui.vertical(|ui| {
             ui.label(egui::RichText::new("Modulation Matrix").heading());
@@ -381,13 +480,19 @@ fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
                         ui.label(format!("Op {operator}\n{second}"));
                     }
                     ui.end_row();
-                    for (label, ids) in MODULATION_ROWS {
-                        ui.label(label);
-                        for id in ids {
-                            if let Some(id) = id {
-                                widgets::knob(ui, state, id, &MATRIX_VALUES, &style);
-                            } else {
-                                ui.label("");
+                    for (row, (label, _)) in MODULATION_ROWS.iter().enumerate() {
+                        ui.label(*label);
+                        for operator in 0..4 {
+                            let mode = coordinate_mode(state, operator);
+                            for slot in 0..4 {
+                                if let Some(id) = modulation_param(row, operator, slot, mode) {
+                                    let values = amount_values(mode, slot);
+                                    let mut style = knob_style(ui, values.len() / 2, -450.0, 270.0);
+                                    style.active_arc_color = theme::MATRIX_KNOB_ACTIVE;
+                                    widgets::knob(ui, state, id, values, &style);
+                                } else {
+                                    ui.label("");
+                                }
                             }
                         }
                         ui.end_row();
@@ -1240,6 +1345,102 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn matrix_amount_knobs_use_destination_unit_steps_for_the_active_mode() {
+        use crate::plugin::OperatorCoordinateMode;
+
+        assert_eq!(
+            (TUNE_AMOUNT_VALUES[0], TUNE_AMOUNT_VALUES[12800]),
+            (-128.0, 0.0)
+        );
+        assert_eq!(TUNE_AMOUNT_VALUES[25600], 128.0);
+        assert!(
+            TUNE_AMOUNT_VALUES
+                .windows(2)
+                .all(|pair| (pair[1] - pair[0] - 0.01).abs() < 1e-9)
+        );
+        assert_eq!(
+            (XY_AMOUNT_VALUES[0], XY_AMOUNT_VALUES[10640]),
+            (-532.0, 532.0)
+        );
+
+        let context = egui::Context::default();
+        let state = knob_tests::tests::layout_test_context();
+        let press_arrow_up_on = |point: egui::Pos2| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos: point,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            };
+            render_matrix(
+                &context,
+                &state,
+                vec![egui::Event::PointerMoved(point), button(true)],
+            );
+            render_matrix(&context, &state, vec![button(false)]);
+            render_matrix(
+                &context,
+                &state,
+                vec![egui::Event::Key {
+                    key: egui::Key::ArrowUp,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::default(),
+                }],
+            );
+        };
+        let knob_centers = |output: &egui::FullOutput| -> Vec<egui::Pos2> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Circle(circle) if circle.radius == 14.0 => Some(circle.center),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        render_matrix(&context, &state, Vec::new());
+        // The first source row's tune cell for destination operator 2.
+        let output = render_matrix(&context, &state, Vec::new());
+        let tune_cell = knob_centers(&output)[12];
+        let has_active_trace = output.shapes.iter().any(|clipped| {
+            matches!(
+                &clipped.shape,
+                egui::Shape::Path(path)
+                    if matches!(
+                        path.stroke.color,
+                        egui::epaint::ColorMode::Solid(color)
+                            if color == theme::MATRIX_KNOB_ACTIVE
+                    )
+                    && path
+                        .points
+                        .iter()
+                        .all(|point| point.distance(tune_cell) < 16.0)
+            )
+        });
+        assert!(
+            !has_active_trace,
+            "a zero Tune assignment must not paint a colored trace"
+        );
+        press_arrow_up_on(tune_cell);
+        // Host values are normalized f32 values, so plain readbacks are approximate.
+        assert!((state.params().route_1_to_2_tune.read() - 0.01).abs() < 1e-4);
+        assert_eq!(state.params().route_1_to_2_x.read(), 0.0);
+
+        state
+            .params()
+            .coordinate_mode_2
+            .set_value(OperatorCoordinateMode::Xy);
+        render_matrix(&context, &state, Vec::new());
+        let x_cell = knob_centers(&render_matrix(&context, &state, Vec::new()))[12];
+        press_arrow_up_on(x_cell);
+        assert!((state.params().route_1_to_2_x.read() - 0.1).abs() < 1e-3);
+        assert!((state.params().route_1_to_2_tune.read() - 0.01).abs() < 1e-4);
     }
 
     #[test]

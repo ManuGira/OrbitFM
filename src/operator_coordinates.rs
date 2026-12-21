@@ -30,9 +30,10 @@ pub enum CoordinateError {
 }
 
 impl CoordinateMode {
-    /// Converts the two normalized slot positions and their summed normalized
-    /// modulation to physical coordinates. Modulation is not clipped to the
-    /// base knob range; one unit changes a coordinate by its full span.
+    /// Converts the two normalized slot positions to physical coordinates and
+    /// adds the summed modulation, which is already in destination units
+    /// (semitones for Tune and X/Y, blend units for Octave). Modulation is not
+    /// clipped to the base knob range.
     pub fn slot_values(
         self,
         positions: [f32; 2],
@@ -46,7 +47,7 @@ impl CoordinateMode {
             if !modulation[index].is_finite() {
                 return Err(CoordinateError::NonFiniteModulation { slot: index });
             }
-            let position = f64::from(positions[index]) + f64::from(modulation[index]);
+            let position = f64::from(positions[index]);
             let (minimum, span) = match (self, index) {
                 (Self::TuneOctave, 0) => (-64.0, 128.0),
                 (Self::TuneOctave, _) => (0.0, 1.0),
@@ -55,7 +56,7 @@ impl CoordinateMode {
                     2.0 * f64::from(SPIRAL_MAX_RADIUS),
                 ),
             };
-            values[index] = (minimum + position * span) as f32;
+            values[index] = (minimum + position * span + f64::from(modulation[index])) as f32;
             if !values[index].is_finite() {
                 return Err(CoordinateError::NonFiniteResult);
             }
@@ -132,7 +133,7 @@ mod tests {
     }
 
     #[test]
-    fn normalized_slots_are_interpreted_in_active_mode_and_use_full_spans() {
+    fn slots_use_full_spans_and_modulation_is_added_in_destination_units() {
         let slots = [0.75, 0.25];
         assert_eq!(
             CoordinateMode::TuneOctave.slot_values(slots, [0.0; 2]),
@@ -144,11 +145,14 @@ mod tests {
         );
         assert_eq!(
             CoordinateMode::TuneOctave.slot_values(slots, [1.0, -1.0]),
-            Ok([160.0, -0.75])
+            Ok([33.0, -0.75])
         );
         assert_eq!(
-            CoordinateMode::Xy.slot_values(slots, [1.0, -1.0]),
-            Ok([SPIRAL_MAX_RADIUS * 2.5, -SPIRAL_MAX_RADIUS * 2.5])
+            CoordinateMode::Xy.slot_values(slots, [10.0, -20.0]),
+            Ok([
+                SPIRAL_MAX_RADIUS / 2.0 + 10.0,
+                -SPIRAL_MAX_RADIUS / 2.0 - 20.0
+            ])
         );
 
         let normalized_x = (100.0 + 123.0) / 246.0;
@@ -193,16 +197,15 @@ mod tests {
     }
 
     #[test]
-    fn modulation_adds_in_spiral_space_with_unchanged_full_span_scaling() {
-        let span = 2.0 * SPIRAL_MAX_RADIUS;
+    fn modulation_adds_in_spiral_space_in_destination_units() {
         let modulated = CoordinateMode::Xy
-            .resolve([0.5, 0.5], [10.0 / span, -20.0 / span], 69.0)
+            .resolve([0.5, 0.5], [10.0, -20.0], 69.0)
             .unwrap();
         let point = pitch_to_point(modulated.pitch, modulated.octave_up).unwrap();
         assert_point(point, -123.0, -20.0);
 
         let base_plus_modulation = CoordinateMode::Xy
-            .resolve([slot(4.0), 0.5], [6.0 / span, 0.0], 69.0)
+            .resolve([slot(4.0), 0.5], [6.0, 0.0], 69.0)
             .unwrap();
         let direct = CoordinateMode::Xy
             .resolve([slot(10.0), 0.5], [0.0; 2], 69.0)
@@ -242,7 +245,11 @@ mod tests {
         assert!((0.0..=1.0).contains(&corner.octave_up));
 
         let outside_square = CoordinateMode::Xy
-            .resolve([0.5, 0.5], [1.0, 0.0], SPIRAL_CENTER_PITCH)
+            .resolve(
+                [0.5, 0.5],
+                [2.0 * SPIRAL_MAX_RADIUS, 0.0],
+                SPIRAL_CENTER_PITCH,
+            )
             .unwrap();
         let (expected, _) = point_to_pitch(SpiralPoint {
             x: 2.0 * SPIRAL_MAX_RADIUS,
@@ -332,7 +339,7 @@ mod tests {
             Err(CoordinateError::NonFiniteReference)
         );
         assert_eq!(
-            CoordinateMode::Xy.resolve([0.5; 2], [f32::MAX, 0.0], 60.0),
+            CoordinateMode::Xy.resolve([0.5; 2], [f32::MAX, f32::MAX], 60.0),
             Err(CoordinateError::NonFiniteResult)
         );
         assert_eq!(

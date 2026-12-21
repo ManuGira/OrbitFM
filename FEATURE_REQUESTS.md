@@ -13,13 +13,17 @@
 ## feature requirements
 ### Operator modulating matrix
 Each operator can modulate any operator, including itself for self-feedback.
-Each source-to-operator pair has normalized first- and second-coordinate
-assignment amounts in -1..=1. They are shared between the Tune/X and
-Octave/Y controls: the selected coordinate mode determines how those same
-assignments are interpreted. An amount of +1 moves the destination by its
-active knob's full span before destination-specific processing. All routes use
+Each source-to-operator pair has separate route amounts for each coordinate
+mode, expressed in the destination's own units: Tune amounts in -128..=128
+semitones, Octave amounts in -1..=1 blend units, and X and Y amounts in
+-532..=532 spiral-space semitones. The destination operator's selected
+coordinate mode determines which pair modulates it; the other pair keeps its
+values and has no effect. An amount is applied directly to the destination
+value before destination-specific processing: `route_amount` multiplied by
+the source's previous-sample `modulator_signal` is added as that many
+semitones (or blend units). All routes use
 the source operator's previous-sample `modulator_signal`, allowing arbitrary
-routing cycles with a one-sample delay. Both matrices are indexed
+routing cycles with a one-sample delay. All matrices are indexed
 `[source][destination]` and default to zero.
 
 #### Control and numerical contract
@@ -46,9 +50,9 @@ routing cycles with a one-sample delay. Both matrices are indexed
   that frequency and remains at or below 0.49 times the sample rate. Very low
   finite pitches may underflow to 0 Hz.
 - Modulator levels remain the unclamped sum of the knob and envelope
-  assignments. Shared Tune/X and Octave/Y assignment amounts are scaled by the
-  active control's full range, so no fixed semitone modulation bound applies
-  across both coordinate modes. These are modulation bounds, not a global
+  assignments. Tune, Octave, X and Y amounts are applied in their own
+  destination units, so no fixed semitone modulation bound applies
+  across coordinate modes. These are modulation bounds, not a global
   `result_pitch` bound.
 - Previous-sample history starts at zero independently for each voice and is
   cleared on note-on/retrigger, voice stealing, retirement, reset, and
@@ -65,10 +69,12 @@ In the core of the vst, Operator frequencies are defined in Hz. But for the user
   `freq = 440 * 2^((frequency_pitch - 69) / 12)`. The oscillator additionally
   limits the shared lower frequency to 0..=0.245 times the sample rate; the
   upper output is exactly twice that lower frequency. In Tune/Octave mode,
-  `base_pitch` is the reference pitch plus the Tune slot and its scaled
-  modulation. In X/Y mode, map the selected reference pitch to a spiral point
-  with octave blend 0, add the modulated X/Y values to that point, and
-  inverse-map the sum to the operator's `base_pitch` and octave blend.
+  `base_pitch = reference_pitch + tune_pitch + Σ(previous_modulator_signal ×
+  route_amount) + Σ(envelope_output × assignment_amount)`, with Tune route and
+  envelope assignment amounts in semitones (-128..=128). In X/Y mode, map the selected reference pitch to a spiral point
+  with octave blend 0, add the X/Y values and their modulation (in X/Y units)
+  to that point, and inverse-map the sum to the operator's `base_pitch` and
+  octave blend.
   The engine accepts any finite resulting pitch.
 
 #### Operator references
@@ -84,10 +90,10 @@ be rejected.
 Each operator selects either Tune/Octave or X/Y coordinates. Tune and Octave
 and X and Y have separate host-controlled knob values. Switching modes recalls
 the selected mode's values; it does not transfer normalized positions or
-overwrite host automation. Tune/X and Octave/Y share their envelope and
-operator modulation assignments. The same assignments are interpreted using
-the active control's full range, so switching modes can change their effect,
-the resulting spiral position, and the sound. X/Y spans -266..=266 semitones
+overwrite host automation. Tune/Octave and X/Y modulation assignments are
+separate: each mode has its own envelope and operator amounts and assignment
+flags, and switching modes recalls that mode's amounts without transferring or
+erasing the other's. Only the active mode's amounts affect the sound. X/Y spans -266..=266 semitones
 on each axis with X right and Y up. X and Y are Cartesian offsets in spiral
 space from the selected reference: for every voice, the reference pitch (the
 MIDI note, Spiral center, or another operator's `base_pitch`) is mapped to its
@@ -118,12 +124,14 @@ The transition is derived from host-controlled mode and reference values and
 does not write back to host parameters. Spiral center can also be explicitly
 selected in Tune/Octave, including for finite pitches below -64.
 
-Tune/X and Octave/Y assignment amounts are normalized to -1..=1. Existing
-Tune and Octave assignment parameter identifiers are preserved, but their
-former semitone interpretation is intentionally changed: an amount of +1
-spans the full selected destination knob range. This changes legacy project
-sound and automation interpretation; states remain loadable, but are not
-migrated to preserve their former sound. Spiral center is appended to the
+Modulation amounts are expressed in destination units and exposed that way as
+host parameters, with matching ranges and units in the editor: Tune amounts in
+-128..=128 semitones (editor steps of 0.01 semitone; host automation is
+continuous), Octave amounts in -1..=1, and X and Y amounts in -532..=532
+semitones. These span the full ranges of the destination controls. Each mode
+has its own parameters and assignment flags. Compatibility with earlier
+unreleased parameter values and saved states is not provided. Spiral center is
+appended to the
 existing pitch-reference enum to preserve saved enum indices; adding the
 choice can still change normalized host automation mapping.
 
@@ -143,10 +151,12 @@ to any of the four operators.
 - Each operator has independent carrier and modulator amounts for each
   envelope, both in -1..=1. Each envelope advances once per voice per sample,
   regardless of the number of assignments.
-- Each envelope also has shared Tune/X and Octave/Y assignment amounts in
-  -1..=1 for every operator. Both default to zero. Apply the weighted
+- Each envelope also has separate Tune, Octave, X and Y assignment amounts for
+  every operator, in the destination units above, all defaulting to zero. The
+  destination operator's coordinate mode selects the Tune/Octave or X/Y pair.
+  Apply the weighted
   contributions to the selected coordinate slots
-  using each destination's full knob span before resolving pitch. In
+  directly before resolving pitch. In
   Tune/Octave mode, clamp the final octave blend to 0..=1; in X/Y mode, derive
   the blend from the resolved spiral point. Dependent operator references
   follow the resulting per-voice pitch. Host parameter values are never
@@ -183,9 +193,10 @@ signal, and the carrier and modulator levels can exceed their individual
 control ranges.
 
 Each destination separately sums incoming `previous_sample(modulator_signal) *
-routing_amount` contributions for its selected coordinate slots. Tune/X and
-Octave/Y route amounts are shared across coordinate modes, normalized to
--1..=1, and scale by the active control's full span. Negative values invert a
+routing_amount` contributions for its selected coordinate slots. Tune,
+Octave, X and Y route amounts are separate parameters in destination units
+(-128..=128 semitones, -1..=1, and -532..=532 semitones respectively); the
+destination's coordinate mode selects the pair. Negative values invert a
 route's polarity. For frequency conversion, use `min(result_pitch, 123)` as the pitch input,
 then apply the specified pitch-to-frequency formula. Limit the shared lower
 frequency to 0..=0.245 times the sample rate; the upper output is exactly twice
@@ -249,8 +260,8 @@ rate. This lower limit intentionally changes high-pitch behavior even when
   both envelope and operator mini-knobs; operator assignment flags are
   persisted separately from envelope flags and route amounts.
 - [X] Provide Tune/Octave and X/Y coordinate modes for each operator, with
-  separate host-controlled knob values, shared Tune/X and Octave/Y modulation
-  assignments, reference-relative spiral mapping, and deterministic Constant
+  separate host-controlled knob values, separate Tune/Octave and X/Y modulation
+  assignments in destination units, reference-relative spiral mapping, and deterministic Constant
   60/Spiral center transitions.
   
 

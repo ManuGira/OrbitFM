@@ -202,8 +202,7 @@ impl OperatorPitchConfig {
 
             let (base_pitch, octave_up) = match setting.coordinate_mode {
                 CoordinateMode::TuneOctave => {
-                    let pitch =
-                        reference_pitch + setting.tune_pitch + first_modulation[operator] * 128.0;
+                    let pitch = reference_pitch + setting.tune_pitch + first_modulation[operator];
                     if !pitch.is_finite() {
                         return Err(PitchConfigError::NonFiniteBasePitch { operator });
                     }
@@ -383,22 +382,36 @@ mod tests {
     }
 
     #[test]
-    fn xy_resolves_reference_relative_pitch_and_normalized_full_span_modulation() {
+    fn xy_resolves_reference_relative_pitch_and_destination_unit_modulation() {
         let mut config = OperatorPitchConfig::default();
         config.operators[0].coordinate_mode = CoordinateMode::Xy;
         config.operators[0].reference = PitchReference::Center;
         config.operators[0].xy_positions = [0.5; 2];
         let base = config.resolve(69.0).unwrap();
         let modulated = config
-            .resolve_modulated(69.0, [1.0, 0.0, 0.0, 0.0], [0.0; 4])
+            .resolve_modulated(69.0, [532.0, 0.0, 0.0, 0.0], [0.0; 4])
             .unwrap();
         assert_eq!(base[0].base_pitch, SPIRAL_CENTER_PITCH);
         let expected = crate::operator_coordinates::CoordinateMode::Xy
-            .resolve([0.5; 2], [1.0, 0.0], SPIRAL_CENTER_PITCH)
+            .resolve([0.5; 2], [532.0, 0.0], SPIRAL_CENTER_PITCH)
             .unwrap()
             .pitch;
         assert_eq!(modulated[0].base_pitch, expected);
         assert!(modulated[0].base_pitch > SPIRAL_MAX_RADIUS);
+    }
+
+    #[test]
+    fn tune_modulation_adds_semitones_to_reference_and_tuning() {
+        let mut config = OperatorPitchConfig::default();
+        config.operators[0].tune_pitch = 2.5;
+        let modulated = config
+            .resolve_modulated(60.0, [12.0, 0.0, 0.0, 0.0], [0.0; 4])
+            .unwrap();
+        assert_eq!(modulated[0].base_pitch, 74.5);
+        let extreme = config
+            .resolve_modulated(60.0, [-128.0, 0.0, 0.0, 0.0], [0.0; 4])
+            .unwrap();
+        assert_eq!(extreme[0].base_pitch, -65.5);
     }
 
     fn xy_setting(reference: PitchReference, x: f32, y: f32) -> OperatorPitchSetting {
@@ -441,11 +454,7 @@ mod tests {
         let mut config = OperatorPitchConfig::default();
         config.operators[0] = xy_setting(PitchReference::MidiNote, 0.0, 0.0);
         let modulated = config
-            .resolve_modulated(
-                69.0,
-                [10.0 / 532.0, 0.0, 0.0, 0.0],
-                [5.0 / 532.0, 0.0, 0.0, 0.0],
-            )
+            .resolve_modulated(69.0, [10.0, 0.0, 0.0, 0.0], [5.0, 0.0, 0.0, 0.0])
             .unwrap();
         let point = spiral_point(&modulated[0]);
         assert!((point.x + 123.0).abs() < 1e-3 && (point.y - 5.0).abs() < 1e-3);
