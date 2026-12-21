@@ -43,6 +43,32 @@ Truce stages plugin bundles under `target/bundles/` (or
 `$env:CARGO_TARGET_DIR\bundles` when the environment variable above is set).
 The project enables CLAP, VST3, and standalone in its default Cargo features.
 
+## Operator extensibility
+
+Today each voice owns four sine oscillators in `src/engine/mod.rs`. Modulation
+destinations are explicitly represented in `src/dsp/operator_routing.rs` and
+`src/dsp/envelope_config.rs`; host parameter declarations and block-boundary
+bindings live in `src/plugin/`, and matrix and assignment bindings in
+`src/gui/`. The current two-coordinate processing and fixed GUI columns are
+specific to the sine operator, not a generic operator interface.
+
+When developing the planned extensibility refactor, follow the acceptance
+criteria in [ROADMAP.md](./ROADMAP.md) and the capabilities in
+[FEATURE_REQUESTS.md](./FEATURE_REQUESTS.md). Preserve destination-unit host
+parameters and their editor ranges, independent assignments and assigned-zero
+flags, per-voice modulation, one-sample feedback, and allocation-free audio
+processing. Keep the existing sine behavior and automation intact in the
+refactor; do not implement a new generator as part of it.
+
+Prefer bounded typed destination identities and shared metadata over
+duplicating destination-specific routing and UI mappings. A bounded internal
+slot can be an implementation detail, but must not cause unrelated
+destinations to share a host parameter whose range, units, or meaning change
+with the active kind. Inspect the project's installed Truce APIs before
+choosing how to declare or generate static host parameters; macros are an
+option, not a required design. Decide semantics for an unpitched operator only
+when that kind is specified.
+
 ## Continuous integration
 
 The **Windows CI** workflow runs on pull requests targeting `develop` and on

@@ -11,6 +11,39 @@
  - Document the purpose and usage of each component, including operators, envelopes, and modulation matrix entries, to facilitate understanding and collaboration.
 
 ## feature requirements
+### Extensible operator kinds and modulation destinations
+
+The instrument must be able to support additional operator kinds with their
+own generators and modulatable controls. Wavetable and noise generators are
+examples to inform the design, not committed features or defined signal
+contracts. A future kind may have controls other than Tune, Octave, X and Y,
+and may not have a meaningful pitch or spiral position.
+
+- Keep generation, modulation routing, and carrier/modulator output paths
+  separate. Define an explicit operator contract for the capabilities a kind
+  actually supports; do not assume every kind has a pitch.
+- Give each modulatable destination a stable identity and describe its units,
+  base and assignment ranges, editor steps, supported sources, and
+  destination-specific processing. Sources contribute in the destination's
+  units; host-visible ranges and units match the editor. Keep host-controlled
+  base values, modulation results, and final DSP values separate.
+- Allow each kind's applicable destinations to participate in the existing
+  matrix and assignment UI without treating two coordinate slots as a
+  universal limit. Independent destinations retain their own amounts and
+  assigned-zero state when inactive. Host parameters for different
+  destinations must not silently reuse the same identity with different units
+  or meaning.
+- Bound and preallocate voice, source, route, and assignment state. Preserve
+  one-sample operator feedback and keep allocation, blocking locks, and I/O
+  out of audio processing.
+- Before introducing an unpitched kind, define its source signal and
+  carrier/modulator behavior, which destinations and references it supports,
+  and how it appears in the pitch spiral. Do not invent a pitch or silently
+  reinterpret unsupported connections.
+
+These are extensibility requirements; the current instrument remains the
+four-operator sine instrument described below.
+
 ### Operator modulating matrix
 Each operator can modulate any operator, including itself for self-feedback.
 Each source-to-operator pair has separate route amounts for each coordinate

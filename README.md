@@ -8,6 +8,12 @@ control, and provides an egui editor.
 The Truce scaffold enables CLAP, VST3, and standalone development by default.
 The plugin has a polyphonic engine with FM operators, envelopes, and modulation.
 
+The current operator is a sine generator; Tune / Octave and X / Y are
+coordinate modes, not different operator kinds. Supporting additional kinds
+with their own modulatable controls is a future goal, not an implemented
+feature. The next planned architecture increment prepares for that extension
+without changing the current sound; see [ROADMAP.md](./ROADMAP.md).
+
 ## Technologies
 
 - Rust and Cargo

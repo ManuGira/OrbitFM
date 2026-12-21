@@ -59,6 +59,13 @@ The host Tune control uses the agreed -64..=64 semitone range; X and Y each
 span -266..=266 semitones. The engine's pitch configuration continues to accept
 any finite Tune value or reference-relative X/Y result.
 
+## Next priority
+
+Increment 12 is the next planned development increment: prepare operator
+generation and modulation destinations for additional kinds while preserving
+the current sine instrument. Additional kinds themselves remain out of scope
+until their behavior is specified.
+
 ## Signal-flow model
 
 The overview colors distinguish pitch, frequency, modulator history, and
@@ -704,6 +711,65 @@ base_pitch = reference_pitch + tune_pitch
   states is not provided.
 - [X] Tests cover host ranges and units, editor steps, modulation scaling,
   mode switching, separate assignments, and state round-tripping.
+
+### 12. Extensible operators and modulation destinations
+
+**Status: Planned; next priority.**
+
+The current voice owns concrete sine oscillators, and the routing, envelope,
+host-parameter, assignment-flag, and editor mappings name the existing
+destinations directly. The two coordinate slots describe the current sine
+operator's modes; they are not a general limit on future kinds. Refactor the
+existing sine path into focused, bounded operator and destination contracts
+before adding a new kind. No wavetable, noise, new operator selection, or
+other new sound is included in this increment.
+
+**Acceptance criteria**
+
+- [ ] Preserve the current sine operator's audio and control behavior:
+  Tune/Octave and X/Y modes, references and validation, coordinate mapping,
+  carrier/modulator paths, per-voice envelopes, one-sample feedback, reset,
+  voice stealing, and block-boundary updates. Do not change host-controlled
+  base values or overwrite them with modulation results.
+- [ ] Introduce a testable operator-generation boundary suitable for multiple
+  implementations. Prefer a bounded enum or static dispatch where appropriate;
+  keep voice state preallocated. Do not assume every future kind has a pitch,
+  but do not implement or define an unpitched kind in this increment.
+- [ ] Represent modulatable destinations with stable typed identities and
+  shared metadata for their units, base and amount ranges, editor steps,
+  supported sources, and final destination-specific processing. Use those
+  identities consistently across routing and editor bindings; do not rely on
+  two generic coordinates as the only possible destinations.
+- [ ] Use a bounded routing and assignment representation that can accommodate
+  additional destination identities without duplicating a separate
+  destination-specific summation path. Preserve independent amounts and
+  assigned-zero flags for Tune, Octave, X and Y, including inactive modes.
+  Remove the current single-`u64` operator-flag capacity restriction.
+- [ ] Keep destination-specific, host-visible parameter identities, units and
+  ranges aligned with the editor. A generic internal slot must not reuse one
+  host parameter for unrelated controls with different units or meaning.
+  Preserve existing host parameter IDs, values, automation, and state
+  round-tripping in this behavior-preserving refactor. Static declarations,
+  generated declarations, and any Truce constraints must be evaluated against
+  the installed framework; a macro is optional.
+- [ ] Use the shared destination definitions in the matrix and assignment
+  popup, retaining current drag/drop, mini-knobs, mode selection and host
+  gestures. Maintain explicit GUI-to-parameter and audio-to-GUI boundaries.
+- [ ] Add focused tests for destination identity and metadata, independent
+  routing from operator and envelope sources, mode changes, assigned-zero
+  persistence, and host state/automation. Exercise the new boundary with
+  existing sine controls and a small test-only distinct destination or
+  generator, without introducing a user-facing new kind.
+- [ ] Run formatting, relevant DSP and host integration tests, and the
+  real-time allocation guard under polyphonic load. Confirm existing sine
+  renders and one-sample feedback remain unchanged; investigate regressions
+  rather than silently accepting changed sound.
+
+When a second operator kind is later proposed, first agree on its signal and
+control contracts, pitch-reference and spiral behavior if unpitched, source
+compatibility, state switching, and host parameters. Implement it as a
+separate demonstrable increment rather than treating an example kind as
+already approved.
 
 ## Iteration and completion rules
 
