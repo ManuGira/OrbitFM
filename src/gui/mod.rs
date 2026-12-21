@@ -486,7 +486,7 @@ fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
                             for slot in 0..4 {
                                 if let Some(id) = modulation_param(row, operator, slot, mode) {
                                     let values = amount_values(mode, slot);
-                                    let mut style = knob_style(ui, values.len() / 2, -360.0, 360.0);
+                                    let mut style = knob_style(ui, values.len() / 2, -150.0, 150.0);
                                     style.active_arc_color = if row < 4 {
                                         assignment::operator_color(row)
                                     } else {

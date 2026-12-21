@@ -128,8 +128,8 @@ pub(super) mod tests {
                 needle_color: egui::Color32::WHITE,
                 track_color: egui::Color32::GRAY,
                 text_color: egui::Color32::WHITE,
-                angle_min: -360.0,
-                angle_max: 360.0,
+                angle_min: -150.0,
+                angle_max: 150.0,
                 center_index: values.len() / 2,
             };
             rect = Some(knob(ui, state, id, values, &style).rect);
@@ -291,8 +291,8 @@ pub(super) mod tests {
                             needle_color: egui::Color32::WHITE,
                             track_color: egui::Color32::GRAY,
                             text_color: egui::Color32::WHITE,
-                            angle_min: -360.0,
-                            angle_max: 360.0,
+                            angle_min: -150.0,
+                            angle_max: 150.0,
                             center_index: 100,
                         };
                         for id in [P::Route0To1Octave, P::Route0To2Octave] {
@@ -585,7 +585,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn matrix_720_degree_arc_starts_at_zero_and_follows_both_directions() {
+    fn matrix_300_degree_arc_starts_at_zero_and_follows_both_directions() {
         let (params, state, _) = test_context();
         let context = egui::Context::default();
         let style = KnobStyle {
@@ -593,16 +593,16 @@ pub(super) mod tests {
             needle_color: egui::Color32::GREEN,
             track_color: egui::Color32::YELLOW,
             text_color: egui::Color32::WHITE,
-            angle_min: -360.0,
-            angle_max: 360.0,
+            angle_min: -150.0,
+            angle_max: 150.0,
             center_index: 100,
         };
         for (value, direction) in [
             (-0.25, -1.0),
             (0.25, 1.0),
-            (-1.0, 0.0),
+            (-1.0, -1.0),
             (0.0, 0.0),
-            (1.0, 0.0),
+            (1.0, 1.0),
         ] {
             params.route_0_to_1_octave.set_value(value);
             let output = context.run_ui(Default::default(), |ui| {
@@ -621,11 +621,11 @@ pub(super) mod tests {
                 })
                 .expect("needle should be painted");
             let center = needle[0];
-            if direction == 0.0 {
-                assert!((needle[1].x - center.x).abs() < 1e-4);
-                assert!(needle[1].y < center.y);
-            } else {
-                assert!((needle[1].x - center.x) * direction > 9.0);
+            let radians = (value as f32 * 150.0 - 90.0).to_radians();
+            assert!((needle[1].x - center.x - radians.cos() * 9.8).abs() < 1e-4);
+            assert!((needle[1].y - center.y - radians.sin() * 9.8).abs() < 1e-4);
+            if value != 0.0 {
+                assert!((needle[1].x - center.x) * direction > 4.0);
             }
             let active = output.shapes.iter().find_map(|shape| match &shape.shape {
                 egui::Shape::Path(path) if matches!(path.stroke.color, egui::epaint::ColorMode::Solid(c) if c == style.active_arc_color) => Some(path),
