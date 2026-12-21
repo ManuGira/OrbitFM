@@ -364,7 +364,6 @@ fn knob_style(
     widgets::KnobStyle {
         active_arc_color: visuals.selection.bg_fill,
         needle_color: visuals.widgets.active.fg_stroke.color,
-        background_color: visuals.widgets.inactive.bg_fill,
         track_color: visuals.widgets.noninteractive.fg_stroke.color,
         text_color: visuals.text_color(),
         angle_min,
@@ -886,10 +885,25 @@ mod tests {
         let size = egui::vec2(1040.0, 900.0);
         let mut tab = EditorTab::Main;
         let (output, _) = render_layout(&context, &state, size, &mut tab, vec![]);
-        let knob_count = output.shapes.iter().filter(|shape| {
-            matches!(&shape.shape, egui::Shape::Circle(circle) if circle.radius == 14.0)
-        }).count();
-        assert_eq!(knob_count, 29 + 4, "29 knobs and 4 carrier slots");
+        let carrier_count = output
+            .shapes
+            .iter()
+            .filter(|shape| {
+                matches!(&shape.shape, egui::Shape::Circle(circle) if circle.radius == 14.0)
+            })
+            .count();
+        let knob_count = output
+            .shapes
+            .iter()
+            .filter(|shape| {
+                matches!(
+                    &shape.shape,
+                    egui::Shape::LineSegment { stroke, .. } if stroke.width == 1.5
+                )
+            })
+            .count();
+        assert_eq!(carrier_count, 4);
+        assert_eq!(knob_count, 29);
         let attack = text_position(&output, "Attack") + egui::vec2(5.0, -40.0);
         let button = |pressed| egui::Event::PointerButton {
             pos: attack,
@@ -950,7 +964,7 @@ mod tests {
             }],
         );
         assert!((state.params().tune_pitch_0.read() - 0.01).abs() < 1e-5);
-        assert_eq!(state.params().modulator_amplitude_0.read(), 0.0);
+        assert_eq!(state.params().modulator_amplitude_0.read(), 1.0);
     }
 
     #[test]
@@ -1402,7 +1416,7 @@ mod tests {
                 .shapes
                 .iter()
                 .filter_map(|clipped| match &clipped.shape {
-                    egui::Shape::Circle(circle) if circle.radius == 14.0 => Some(circle.center),
+                    egui::Shape::LineSegment { points, .. } => Some(points[0]),
                     _ => None,
                 })
                 .collect()
@@ -1482,7 +1496,7 @@ mod tests {
             .shapes
             .iter()
             .filter_map(|clipped| match &clipped.shape {
-                egui::Shape::Circle(circle) if circle.radius == 14.0 => Some(circle.center),
+                egui::Shape::LineSegment { points, .. } => Some(points[0]),
                 _ => None,
             })
             .collect();

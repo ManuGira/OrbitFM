@@ -87,7 +87,6 @@ impl PluginLogic for Playground {
                     );
                     color_control(ui, "Active arc", &mut appearance.style.active_arc_color);
                     color_control(ui, "Needle", &mut appearance.style.needle_color);
-                    color_control(ui, "Background", &mut appearance.style.background_color);
                     color_control(ui, "Track", &mut appearance.style.track_color);
                     color_control(ui, "Text", &mut appearance.style.text_color);
                     if ui.button("Reset appearance").clicked() {
@@ -125,7 +124,6 @@ impl Appearance {
             style: KnobStyle {
                 active_arc_color: visuals.selection.bg_fill,
                 needle_color: visuals.widgets.active.fg_stroke.color,
-                background_color: visuals.widgets.inactive.bg_fill,
                 track_color: visuals.widgets.noninteractive.fg_stroke.color,
                 text_color: visuals.text_color(),
                 angle_min: -135.0,

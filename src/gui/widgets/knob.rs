@@ -11,7 +11,6 @@ const KNOB_SIZE: egui::Vec2 = egui::vec2(38.0, 56.0);
 pub struct KnobStyle {
     pub active_arc_color: egui::Color32,
     pub needle_color: egui::Color32,
-    pub background_color: egui::Color32,
     pub track_color: egui::Color32,
     pub text_color: egui::Color32,
     pub angle_min: f32,
@@ -351,7 +350,6 @@ pub fn knob_with_geometry<P: Params + ?Sized>(
             rect.top() + (geometry.radius + padding) * scale,
         );
         let radius = geometry.radius * scale;
-        painter.circle_filled(center, radius, style.background_color);
         let min_angle = angle_from_top(style.angle_min);
         let max_angle = angle_from_top(style.angle_max);
         let angle = min_angle + (max_angle - min_angle) * knob_position(normalized, steps);

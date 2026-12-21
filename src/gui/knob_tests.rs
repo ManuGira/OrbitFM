@@ -126,7 +126,6 @@ pub(super) mod tests {
             let style = KnobStyle {
                 active_arc_color: egui::Color32::RED,
                 needle_color: egui::Color32::WHITE,
-                background_color: egui::Color32::BLACK,
                 track_color: egui::Color32::GRAY,
                 text_color: egui::Color32::WHITE,
                 angle_min: -360.0,
@@ -290,7 +289,6 @@ pub(super) mod tests {
                         let style = KnobStyle {
                             active_arc_color: egui::Color32::RED,
                             needle_color: egui::Color32::WHITE,
-                            background_color: egui::Color32::BLACK,
                             track_color: egui::Color32::GRAY,
                             text_color: egui::Color32::WHITE,
                             angle_min: -360.0,
@@ -455,7 +453,6 @@ pub(super) mod tests {
         let style = KnobStyle {
             active_arc_color: egui::Color32::RED,
             needle_color: egui::Color32::GREEN,
-            background_color: egui::Color32::BLUE,
             track_color: egui::Color32::YELLOW,
             text_color: egui::Color32::WHITE,
             angle_min: -90.0,
@@ -467,11 +464,11 @@ pub(super) mod tests {
             knob(ui, &state, P::Route0To1Octave, &values, &style);
         });
         let shapes: Vec<_> = output.shapes.iter().map(|shape| &shape.shape).collect();
-        assert!(shapes.iter().any(|shape| matches!(
-            shape,
-            egui::Shape::Circle(circle)
-                if circle.fill == style.background_color && circle.stroke == egui::Stroke::NONE
-        )));
+        assert!(
+            !shapes
+                .iter()
+                .any(|shape| matches!(shape, egui::Shape::Circle(_)))
+        );
         assert!(shapes.iter().any(|shape| matches!(shape, egui::Shape::Text(text) if text.galley.job.sections[0].format.color == style.text_color)));
         let path = |color| {
             shapes.iter().find_map(|shape| match shape {
@@ -511,7 +508,6 @@ pub(super) mod tests {
         let style = KnobStyle {
             active_arc_color: egui::Color32::RED,
             needle_color: egui::Color32::GREEN,
-            background_color: egui::Color32::BLUE,
             track_color: egui::Color32::YELLOW,
             text_color: egui::Color32::WHITE,
             angle_min: -90.0,
@@ -536,19 +532,35 @@ pub(super) mod tests {
             )
             .rect;
         });
-        let circle = output
+        let center = output
             .shapes
             .iter()
             .find_map(|shape| match &shape.shape {
-                egui::Shape::Circle(circle) if circle.fill == style.background_color => {
-                    Some(circle)
+                egui::Shape::LineSegment { points, stroke }
+                    if stroke.color == style.needle_color =>
+                {
+                    Some(points[0])
                 }
                 _ => None,
             })
-            .expect("knob background");
-        assert_eq!(circle.radius, 25.0);
-        assert!(circle.center.x - circle.radius - geometry.arc_width / 2.0 >= rect.left());
-        assert!(circle.center.y - circle.radius - geometry.arc_width / 2.0 >= rect.top());
+            .expect("knob needle");
+        assert!(center.x - geometry.radius - geometry.arc_width / 2.0 >= rect.left());
+        assert!(center.y - geometry.radius - geometry.arc_width / 2.0 >= rect.top());
+        let track = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Path(path)
+                if path.stroke.width == 8.0
+                    && matches!(path.stroke.color, egui::epaint::ColorMode::Solid(color) if color == style.track_color) =>
+            {
+                Some(path)
+            }
+            _ => None,
+        }).expect("knob track");
+        assert!(
+            track
+                .points
+                .iter()
+                .all(|point| (point.distance(center) - geometry.radius).abs() < 1e-3)
+        );
         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
             egui::Shape::Path(path) if path.stroke.width == 8.0
                 && matches!(path.stroke.color, egui::epaint::ColorMode::Solid(color) if color == style.track_color))));
@@ -579,7 +591,6 @@ pub(super) mod tests {
         let style = KnobStyle {
             active_arc_color: egui::Color32::RED,
             needle_color: egui::Color32::GREEN,
-            background_color: egui::Color32::BLACK,
             track_color: egui::Color32::YELLOW,
             text_color: egui::Color32::WHITE,
             angle_min: -360.0,
