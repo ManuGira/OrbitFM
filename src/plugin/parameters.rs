@@ -397,7 +397,7 @@ pub struct OrbitFmParams {
         name = "Operator 0 Modulator Amplitude",
         short_name = "Op0 Mod",
         range = "linear(-1, 1)",
-        default = 0.0
+        default = 1.0
     )]
     pub modulator_amplitude_0: FloatParam,
 
@@ -405,7 +405,7 @@ pub struct OrbitFmParams {
         name = "Operator 1 Modulator Amplitude",
         short_name = "Op1 Mod",
         range = "linear(-1, 1)",
-        default = 0.0
+        default = 1.0
     )]
     pub modulator_amplitude_1: FloatParam,
 
@@ -413,7 +413,7 @@ pub struct OrbitFmParams {
         name = "Operator 2 Modulator Amplitude",
         short_name = "Op2 Mod",
         range = "linear(-1, 1)",
-        default = 0.0
+        default = 1.0
     )]
     pub modulator_amplitude_2: FloatParam,
 
@@ -421,7 +421,7 @@ pub struct OrbitFmParams {
         name = "Operator 3 Modulator Amplitude",
         short_name = "Op3 Mod",
         range = "linear(-1, 1)",
-        default = 0.0
+        default = 1.0
     )]
     pub modulator_amplitude_3: FloatParam,
 

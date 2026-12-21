@@ -129,8 +129,8 @@ pub(super) mod tests {
                 background_color: egui::Color32::BLACK,
                 track_color: egui::Color32::GRAY,
                 text_color: egui::Color32::WHITE,
-                angle_min: -450.0,
-                angle_max: 270.0,
+                angle_min: -360.0,
+                angle_max: 360.0,
                 center_index: values.len() / 2,
             };
             rect = Some(knob(ui, state, id, values, &style).rect);
@@ -293,8 +293,8 @@ pub(super) mod tests {
                             background_color: egui::Color32::BLACK,
                             track_color: egui::Color32::GRAY,
                             text_color: egui::Color32::WHITE,
-                            angle_min: -450.0,
-                            angle_max: 270.0,
+                            angle_min: -360.0,
+                            angle_max: 360.0,
                             center_index: 100,
                         };
                         for id in [P::Route0To1Octave, P::Route0To2Octave] {
@@ -458,8 +458,8 @@ pub(super) mod tests {
             background_color: egui::Color32::BLUE,
             track_color: egui::Color32::YELLOW,
             text_color: egui::Color32::WHITE,
-            angle_min: -180.0,
-            angle_max: 0.0,
+            angle_min: -90.0,
+            angle_max: 90.0,
             center_index: 1,
         };
         params.route_0_to_1_octave.set_value(-0.4);
@@ -467,7 +467,11 @@ pub(super) mod tests {
             knob(ui, &state, P::Route0To1Octave, &values, &style);
         });
         let shapes: Vec<_> = output.shapes.iter().map(|shape| &shape.shape).collect();
-        assert!(shapes.iter().any(|shape| matches!(shape, egui::Shape::Circle(circle) if circle.fill == style.background_color)));
+        assert!(shapes.iter().any(|shape| matches!(
+            shape,
+            egui::Shape::Circle(circle)
+                if circle.fill == style.background_color && circle.stroke == egui::Stroke::NONE
+        )));
         assert!(shapes.iter().any(|shape| matches!(shape, egui::Shape::Text(text) if text.galley.job.sections[0].format.color == style.text_color)));
         let path = |color| {
             shapes.iter().find_map(|shape| match shape {
@@ -510,8 +514,8 @@ pub(super) mod tests {
             background_color: egui::Color32::BLUE,
             track_color: egui::Color32::YELLOW,
             text_color: egui::Color32::WHITE,
-            angle_min: -180.0,
-            angle_max: 0.0,
+            angle_min: -90.0,
+            angle_max: 90.0,
             center_index: 0,
         };
         let geometry = KnobGeometry {
@@ -578,8 +582,8 @@ pub(super) mod tests {
             background_color: egui::Color32::BLACK,
             track_color: egui::Color32::YELLOW,
             text_color: egui::Color32::WHITE,
-            angle_min: -450.0,
-            angle_max: 270.0,
+            angle_min: -360.0,
+            angle_max: 360.0,
             center_index: 100,
         };
         for (value, direction) in [

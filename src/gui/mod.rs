@@ -416,7 +416,7 @@ fn main_knob_with_color(
         MainKnobRange::Pitch => (&PITCH_VALUES, 6400),
         MainKnobRange::Coordinate => (&COORDINATE_VALUES, 26600),
     };
-    let mut style = knob_style(ui, center_index, -225.0, 45.0);
+    let mut style = knob_style(ui, center_index, -135.0, 135.0);
     if let Some(color) = active_arc_color {
         style.active_arc_color = color;
     }
@@ -487,7 +487,7 @@ fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
                             for slot in 0..4 {
                                 if let Some(id) = modulation_param(row, operator, slot, mode) {
                                     let values = amount_values(mode, slot);
-                                    let mut style = knob_style(ui, values.len() / 2, -450.0, 270.0);
+                                    let mut style = knob_style(ui, values.len() / 2, -360.0, 360.0);
                                     style.active_arc_color = if row < 4 {
                                         assignment::operator_color(row)
                                     } else {

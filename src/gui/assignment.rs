@@ -414,7 +414,7 @@ fn mini_knob(
 ) {
     let mode = coordinate_mode(state, target.operator);
     let values = amount_values(mode, target.destination);
-    let mut style = knob_style(ui, values.len() / 2, -450.0, 270.0);
+    let mut style = knob_style(ui, values.len() / 2, -360.0, 360.0);
     style.active_arc_color = source_color(source);
     ui.vertical(|ui| {
         let response = widgets::knob_scaled(

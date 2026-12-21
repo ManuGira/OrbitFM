@@ -175,7 +175,7 @@ mod tests {
     }
 
     #[test]
-    fn routing_parameters_default_to_zero_and_keep_their_full_ranges() {
+    fn routing_parameters_and_modulator_defaults_keep_their_full_ranges() {
         let params = OrbitFmParams::default();
         let routes = [
             &params.route_0_to_0_tune,
@@ -232,7 +232,7 @@ mod tests {
         assert!(
             modulator_amplitudes
                 .iter()
-                .all(|amplitude| amplitude.read() == 0.0)
+                .all(|amplitude| amplitude.read() == 1.0)
         );
         assert!(modulator_amplitudes.iter().all(
             |amplitude| amplitude.info.range.min() == -1.0 && amplitude.info.range.max() == 1.0

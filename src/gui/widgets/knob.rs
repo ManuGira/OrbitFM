@@ -6,7 +6,7 @@ use truce::prelude::PluginContext;
 
 const KNOB_SIZE: egui::Vec2 = egui::vec2(38.0, 56.0);
 
-/// Colors and clockwise angles in degrees, with zero degrees pointing right.
+/// Colors and clockwise angles in degrees, with zero degrees pointing up.
 /// `center_index` selects the value where the active arc begins.
 pub struct KnobStyle {
     pub active_arc_color: egui::Color32,
@@ -351,18 +351,9 @@ pub fn knob_with_geometry<P: Params + ?Sized>(
             rect.top() + (geometry.radius + padding) * scale,
         );
         let radius = geometry.radius * scale;
-        painter.circle(
-            center,
-            radius,
-            style.background_color,
-            if response.has_focus() {
-                ui.visuals().widgets.active.fg_stroke
-            } else {
-                ui.visuals().widgets.inactive.fg_stroke
-            },
-        );
-        let min_angle = style.angle_min.to_radians();
-        let max_angle = style.angle_max.to_radians();
+        painter.circle_filled(center, radius, style.background_color);
+        let min_angle = angle_from_top(style.angle_min);
+        let max_angle = angle_from_top(style.angle_max);
         let angle = min_angle + (max_angle - min_angle) * knob_position(normalized, steps);
         let center_angle = min_angle
             + (max_angle - min_angle) * (style.center_index as f32 / (steps.len() - 1) as f32);
@@ -416,6 +407,10 @@ fn knob_position(value: f32, steps: &[f32]) -> f32 {
 
 fn knob_value(position: f32, steps: &[f32]) -> f32 {
     steps[(position * (steps.len() - 1) as f32).round() as usize]
+}
+
+fn angle_from_top(degrees: f32) -> f32 {
+    degrees.to_radians() - std::f32::consts::FRAC_PI_2
 }
 
 fn paint_arc(
