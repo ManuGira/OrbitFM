@@ -86,7 +86,16 @@ impl PluginLogic for Playground {
                             .text("Arc origin"),
                     );
                     color_control(ui, "Active arc", &mut appearance.style.active_arc_color);
-                    color_control(ui, "Needle", &mut appearance.style.needle_color);
+                    color_control(
+                        ui,
+                        "Secondary arc",
+                        &mut appearance.style.secondary_arc_color,
+                    );
+                    color_control(
+                        ui,
+                        "Secondary needle",
+                        &mut appearance.style.secondary_needle_color,
+                    );
                     color_control(ui, "Track", &mut appearance.style.track_color);
                     color_control(ui, "Text", &mut appearance.style.text_color);
                     if ui.button("Reset appearance").clicked() {
@@ -123,12 +132,14 @@ impl Appearance {
         Self {
             style: KnobStyle {
                 active_arc_color: visuals.selection.bg_fill,
-                needle_color: visuals.widgets.active.fg_stroke.color,
+                secondary_arc_color: egui::Color32::WHITE,
+                secondary_needle_color: egui::Color32::WHITE,
                 track_color: visuals.widgets.noninteractive.fg_stroke.color,
                 text_color: visuals.text_color(),
                 angle_min: -135.0,
                 angle_max: 135.0,
                 center_index: 0,
+                secondary_position: Some(0.75),
             },
             geometry: KnobGeometry::default(),
             scale: 1.0,

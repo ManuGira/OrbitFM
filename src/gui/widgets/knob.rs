@@ -8,14 +8,17 @@ const KNOB_SIZE: egui::Vec2 = egui::vec2(38.0, 56.0);
 
 /// Colors and clockwise angles in degrees, with zero degrees pointing up.
 /// `center_index` selects the value where the active arc begins.
+/// `secondary_position` is an optional absolute normalized host position.
 pub struct KnobStyle {
     pub active_arc_color: egui::Color32,
-    pub needle_color: egui::Color32,
+    pub secondary_arc_color: egui::Color32,
+    pub secondary_needle_color: egui::Color32,
     pub track_color: egui::Color32,
     pub text_color: egui::Color32,
     pub angle_min: f32,
     pub angle_max: f32,
     pub center_index: usize,
+    pub secondary_position: Option<f32>,
 }
 
 /// Radius before scaling and stroke widths in egui points.
@@ -236,6 +239,12 @@ pub fn knob_with_geometry<P: Params + ?Sized>(
             && style.angle_max > style.angle_min,
         "knob angles must be finite and increasing"
     );
+    assert!(
+        style
+            .secondary_position
+            .is_none_or(|position| position.is_finite()),
+        "secondary knob position must be finite"
+    );
     let cached = cached_values(
         ui.ctx(),
         response.id.with("knob:values"),
@@ -376,8 +385,27 @@ pub fn knob_with_geometry<P: Params + ?Sized>(
         let pointer = center + egui::vec2(angle.cos(), angle.sin()) * radius * 0.7;
         painter.line_segment(
             [center, pointer],
-            egui::Stroke::new(geometry.needle_width, style.needle_color),
+            egui::Stroke::new(geometry.needle_width, style.active_arc_color),
         );
+        if let Some(position) = style.secondary_position {
+            let secondary_angle =
+                min_angle + (max_angle - min_angle) * knob_position(position, steps);
+            paint_arc(
+                &painter,
+                center,
+                radius,
+                angle,
+                secondary_angle,
+                style.secondary_arc_color,
+                geometry.arc_width * 0.5,
+            );
+            let secondary_pointer =
+                center + egui::vec2(secondary_angle.cos(), secondary_angle.sin()) * radius * 0.7;
+            painter.line_segment(
+                [center, secondary_pointer],
+                egui::Stroke::new(geometry.needle_width * 0.6, style.secondary_needle_color),
+            );
+        }
         painter.text(
             egui::pos2(rect.center().x, center.y + radius + scale),
             egui::Align2::CENTER_TOP,

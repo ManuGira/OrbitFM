@@ -125,12 +125,14 @@ pub(super) mod tests {
             let values = values.unwrap_or(&MATRIX_VALUES);
             let style = KnobStyle {
                 active_arc_color: egui::Color32::RED,
-                needle_color: egui::Color32::WHITE,
+                secondary_arc_color: egui::Color32::WHITE,
+                secondary_needle_color: egui::Color32::WHITE,
                 track_color: egui::Color32::GRAY,
                 text_color: egui::Color32::WHITE,
                 angle_min: -150.0,
                 angle_max: 150.0,
                 center_index: values.len() / 2,
+                secondary_position: None,
             };
             rect = Some(knob(ui, state, id, values, &style).rect);
         });
@@ -288,12 +290,14 @@ pub(super) mod tests {
                     ui.vertical(|ui| {
                         let style = KnobStyle {
                             active_arc_color: egui::Color32::RED,
-                            needle_color: egui::Color32::WHITE,
+                            secondary_arc_color: egui::Color32::WHITE,
+                            secondary_needle_color: egui::Color32::WHITE,
                             track_color: egui::Color32::GRAY,
                             text_color: egui::Color32::WHITE,
                             angle_min: -150.0,
                             angle_max: 150.0,
                             center_index: 100,
+                            secondary_position: None,
                         };
                         for id in [P::Route0To1Octave, P::Route0To2Octave] {
                             rects.push(knob(ui, &state, id, &MATRIX_VALUES, &style).rect);
@@ -452,12 +456,14 @@ pub(super) mod tests {
         let values = [-1.0, -0.8, 0.0, 1.0];
         let style = KnobStyle {
             active_arc_color: egui::Color32::RED,
-            needle_color: egui::Color32::GREEN,
+            secondary_arc_color: egui::Color32::WHITE,
+            secondary_needle_color: egui::Color32::GREEN,
             track_color: egui::Color32::YELLOW,
             text_color: egui::Color32::WHITE,
             angle_min: -90.0,
             angle_max: 90.0,
             center_index: 1,
+            secondary_position: None,
         };
         params.route_0_to_1_octave.set_value(-0.4);
         let output = context.run_ui(Default::default(), |ui| {
@@ -482,7 +488,7 @@ pub(super) mod tests {
             .iter()
             .find_map(|shape| match shape {
                 egui::Shape::LineSegment { points, stroke }
-                    if stroke.color == style.needle_color =>
+                    if stroke.color == style.active_arc_color =>
                 {
                     Some(points)
                 }
@@ -498,6 +504,113 @@ pub(super) mod tests {
         assert!(needle[1].y < center.y);
     }
 
+    #[test]
+    fn secondary_arc_and_needle_follow_the_frame_position_above_primary_geometry() {
+        let (params, state, _) = test_context();
+        let context = egui::Context::default();
+        params.route_0_to_1_octave.set_value(0.0);
+        let mut style = KnobStyle {
+            active_arc_color: egui::Color32::RED,
+            secondary_arc_color: egui::Color32::BLUE,
+            secondary_needle_color: egui::Color32::WHITE,
+            track_color: egui::Color32::YELLOW,
+            text_color: egui::Color32::WHITE,
+            angle_min: -90.0,
+            angle_max: 90.0,
+            center_index: 1,
+            secondary_position: Some(0.75),
+        };
+        let output = context.run_ui(Default::default(), |ui| {
+            knob(ui, &state, P::Route0To1Octave, &[-1.0, 0.0, 1.0], &style);
+        });
+
+        let primary = output
+            .shapes
+            .iter()
+            .position(|shape| {
+                matches!(
+                    &shape.shape,
+                    egui::Shape::LineSegment { stroke, .. }
+                        if stroke.color == style.active_arc_color
+                )
+            })
+            .expect("primary needle");
+        let secondary = output
+            .shapes
+            .iter()
+            .position(|shape| {
+                matches!(
+                    &shape.shape,
+                    egui::Shape::LineSegment { stroke, .. }
+                        if stroke.color == style.secondary_needle_color
+                )
+            })
+            .expect("secondary needle");
+        let primary_pointer = match &output.shapes[primary].shape {
+            egui::Shape::LineSegment { points, .. } => points[1],
+            _ => unreachable!(),
+        };
+        let center = match &output.shapes[primary].shape {
+            egui::Shape::LineSegment { points, .. } => points[0],
+            _ => unreachable!(),
+        };
+        let secondary_pointer = match &output.shapes[secondary].shape {
+            egui::Shape::LineSegment { points, .. } => points[1],
+            _ => unreachable!(),
+        };
+        let secondary_arc_start = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Path(path)
+                    if matches!(
+                        path.stroke.color,
+                        egui::epaint::ColorMode::Solid(color)
+                            if color == style.secondary_arc_color
+                    ) =>
+                {
+                    Some(path.points[0])
+                }
+                _ => None,
+            })
+            .expect("secondary arc");
+        assert!(secondary_arc_start.distance(center + (primary_pointer - center) / 0.7) < 1e-4);
+        assert!(secondary > primary);
+        assert!(output.shapes.iter().any(|shape| matches!(
+            &shape.shape,
+            egui::Shape::LineSegment { stroke, .. }
+                if stroke.color == style.secondary_needle_color && stroke.width < 1.5
+        )));
+        assert!(output.shapes.iter().any(|shape| matches!(
+            &shape.shape,
+            egui::Shape::Path(path)
+                if matches!(
+                    path.stroke.color,
+                    egui::epaint::ColorMode::Solid(color)
+                        if color == style.secondary_arc_color
+                ) && path.stroke.width < 2.0
+        )));
+
+        style.secondary_position = Some(0.25);
+        let updated = context.run_ui(Default::default(), |ui| {
+            knob(ui, &state, P::Route0To1Octave, &[-1.0, 0.0, 1.0], &style);
+        });
+        let updated_secondary_pointer = updated
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::LineSegment { points, stroke }
+                    if stroke.color == style.secondary_needle_color =>
+                {
+                    Some(points[1])
+                }
+                _ => None,
+            })
+            .expect("updated secondary needle");
+        assert!(secondary_pointer.x > primary_pointer.x);
+        assert!(updated_secondary_pointer.x < primary_pointer.x);
+    }
+
     #[cfg(feature = "standalone")]
     #[test]
     fn custom_geometry_changes_the_real_knob_without_clipping_its_arc() {
@@ -507,12 +620,14 @@ pub(super) mod tests {
         let context = egui::Context::default();
         let style = KnobStyle {
             active_arc_color: egui::Color32::RED,
-            needle_color: egui::Color32::GREEN,
+            secondary_arc_color: egui::Color32::WHITE,
+            secondary_needle_color: egui::Color32::GREEN,
             track_color: egui::Color32::YELLOW,
             text_color: egui::Color32::WHITE,
             angle_min: -90.0,
             angle_max: 90.0,
             center_index: 0,
+            secondary_position: None,
         };
         let geometry = KnobGeometry {
             radius: 25.0,
@@ -537,7 +652,7 @@ pub(super) mod tests {
             .iter()
             .find_map(|shape| match &shape.shape {
                 egui::Shape::LineSegment { points, stroke }
-                    if stroke.color == style.needle_color =>
+                    if stroke.color == style.active_arc_color =>
                 {
                     Some(points[0])
                 }
@@ -565,7 +680,7 @@ pub(super) mod tests {
             egui::Shape::Path(path) if path.stroke.width == 8.0
                 && matches!(path.stroke.color, egui::epaint::ColorMode::Solid(color) if color == style.track_color))));
         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
-            egui::Shape::LineSegment { stroke, .. } if stroke.color == style.needle_color && stroke.width == 4.0)));
+            egui::Shape::LineSegment { stroke, .. } if stroke.color == style.active_arc_color && stroke.width == 4.0)));
     }
 
     #[test]
@@ -590,12 +705,14 @@ pub(super) mod tests {
         let context = egui::Context::default();
         let style = KnobStyle {
             active_arc_color: egui::Color32::RED,
-            needle_color: egui::Color32::GREEN,
+            secondary_arc_color: egui::Color32::WHITE,
+            secondary_needle_color: egui::Color32::GREEN,
             track_color: egui::Color32::YELLOW,
             text_color: egui::Color32::WHITE,
             angle_min: -150.0,
             angle_max: 150.0,
             center_index: 100,
+            secondary_position: None,
         };
         for (value, direction) in [
             (-0.25, -1.0),
@@ -613,7 +730,7 @@ pub(super) mod tests {
                 .iter()
                 .find_map(|shape| match &shape.shape {
                     egui::Shape::LineSegment { points, stroke }
-                        if stroke.color == style.needle_color =>
+                        if stroke.color == style.active_arc_color =>
                     {
                         Some(points)
                     }

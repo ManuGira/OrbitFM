@@ -363,12 +363,14 @@ fn knob_style(
     let visuals = ui.visuals();
     widgets::KnobStyle {
         active_arc_color: visuals.selection.bg_fill,
-        needle_color: visuals.widgets.active.fg_stroke.color,
+        secondary_arc_color: egui::Color32::WHITE,
+        secondary_needle_color: egui::Color32::WHITE,
         track_color: visuals.widgets.noninteractive.fg_stroke.color,
         text_color: visuals.text_color(),
         angle_min,
         angle_max,
         center_index,
+        secondary_position: None,
     }
 }
 
