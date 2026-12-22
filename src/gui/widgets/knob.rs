@@ -7,7 +7,6 @@ use truce::prelude::PluginContext;
 const KNOB_SIZE: egui::Vec2 = egui::vec2(38.0, 56.0);
 
 /// Colors and clockwise angles in degrees, with zero degrees pointing up.
-/// `center_index` selects the value where the active arc begins.
 /// `secondary_position` is an optional absolute normalized host position.
 pub struct KnobStyle {
     pub active_arc_color: egui::Color32,
@@ -15,11 +14,49 @@ pub struct KnobStyle {
     pub secondary_needle_color: egui::Color32,
     pub track_color: egui::Color32,
     pub text_color: egui::Color32,
-    pub angle_min: f32,
-    pub angle_max: f32,
-    pub center_index: usize,
+    pub text_decimals: Option<usize>,
     pub secondary_position: Option<f32>,
 }
+
+/// A concentric display arc. `map_position` receives the normal visual
+/// position and the current plain parameter value, and returns a 0..=1 position.
+#[derive(Clone, Copy)]
+pub struct KnobArc {
+    pub angle_min: f32,
+    pub angle_max: f32,
+    pub origin: f32,
+    pub map_position: fn(f32, f64) -> f32,
+    pub radius_offset: f32,
+    pub width_scale: f32,
+}
+
+impl KnobArc {
+    pub const fn new(
+        angle_min: f32,
+        angle_max: f32,
+        origin: f32,
+        map_position: fn(f32, f64) -> f32,
+    ) -> Self {
+        Self {
+            angle_min,
+            angle_max,
+            origin,
+            map_position,
+            radius_offset: 0.0,
+            width_scale: 1.0,
+        }
+    }
+
+    pub const fn with_geometry(mut self, radius_offset: f32, width_scale: f32) -> Self {
+        self.radius_offset = radius_offset;
+        self.width_scale = width_scale;
+        self
+    }
+}
+
+pub const NORMAL_ARC_POSITION: fn(f32, f64) -> f32 = |position, _plain| position;
+pub const FRACTIONAL_ARC_POSITION: fn(f32, f64) -> f32 =
+    |_position, plain| ((plain + 0.5).rem_euclid(1.0) - 0.5 + 0.5) as f32;
 
 /// Radius before scaling and stroke widths in egui points.
 #[derive(Clone, Copy)]
@@ -174,9 +211,10 @@ pub fn knob<P: Params + ?Sized>(
     state: &PluginContext<P>,
     id: impl Into<u32>,
     values: &[f64],
+    arcs: &[KnobArc],
     style: &KnobStyle,
 ) -> egui::Response {
-    knob_scaled(ui, state, id, values, style, 1.0)
+    knob_scaled(ui, state, id, values, arcs, style, 1.0)
 }
 
 /// Same as [`knob`], drawn at `scale` times the default size.
@@ -185,10 +223,20 @@ pub fn knob_scaled<P: Params + ?Sized>(
     state: &PluginContext<P>,
     id: impl Into<u32>,
     values: &[f64],
+    arcs: &[KnobArc],
     style: &KnobStyle,
     scale: f32,
 ) -> egui::Response {
-    knob_with_geometry(ui, state, id, values, style, scale, KnobGeometry::default())
+    knob_with_geometry(
+        ui,
+        state,
+        id,
+        values,
+        arcs,
+        style,
+        scale,
+        KnobGeometry::default(),
+    )
 }
 
 /// Draw the same knob with adjustable geometry.
@@ -197,6 +245,7 @@ pub fn knob_with_geometry<P: Params + ?Sized>(
     state: &PluginContext<P>,
     id: impl Into<u32>,
     values: &[f64],
+    arcs: &[KnobArc],
     style: &KnobStyle,
     scale: f32,
     geometry: KnobGeometry,
@@ -213,7 +262,26 @@ pub fn knob_with_geometry<P: Params + ?Sized>(
             && geometry.needle_width > 0.0,
         "knob scale and geometry must be finite and positive"
     );
-    let padding = geometry.arc_width.max(3.0);
+    assert!(!arcs.is_empty(), "knob needs at least one display arc");
+    for arc in arcs {
+        assert!(
+            arc.angle_min.is_finite()
+                && arc.angle_max.is_finite()
+                && (arc.angle_max - arc.angle_min).is_finite()
+                && arc.angle_max > arc.angle_min
+                && arc.origin.is_finite()
+                && (0.0..=1.0).contains(&arc.origin)
+                && arc.radius_offset.is_finite()
+                && arc.width_scale.is_finite()
+                && arc.width_scale > 0.0,
+            "knob arc angles, origin, and geometry must be valid"
+        );
+    }
+    let outer_padding = arcs
+        .iter()
+        .map(|arc| arc.radius_offset + geometry.arc_width * arc.width_scale)
+        .fold(0.0_f32, f32::max);
+    let padding = geometry.arc_width.max(3.0).max(outer_padding);
     let size = KNOB_SIZE
         + egui::vec2(
             2.0 * (geometry.radius - 14.0) + 2.0 * (padding - 3.0),
@@ -228,17 +296,6 @@ pub fn knob_with_geometry<P: Params + ?Sized>(
             .find(|info| info.id == id)
             .expect("knob parameter must exist")
     };
-    assert!(
-        style.center_index < values.len(),
-        "knob center index is out of range"
-    );
-    assert!(
-        style.angle_min.is_finite()
-            && style.angle_max.is_finite()
-            && (style.angle_max - style.angle_min).is_finite()
-            && style.angle_max > style.angle_min,
-        "knob angles must be finite and increasing"
-    );
     assert!(
         style
             .secondary_position
@@ -359,35 +416,54 @@ pub fn knob_with_geometry<P: Params + ?Sized>(
             rect.top() + (geometry.radius + padding) * scale,
         );
         let radius = geometry.radius * scale;
-        let min_angle = angle_from_top(style.angle_min);
-        let max_angle = angle_from_top(style.angle_max);
-        let angle = min_angle + (max_angle - min_angle) * knob_position(normalized, steps);
-        let center_angle = min_angle
-            + (max_angle - min_angle) * (style.center_index as f32 / (steps.len() - 1) as f32);
-        paint_arc(
-            &painter,
-            center,
-            radius,
-            min_angle,
-            max_angle,
-            style.track_color,
-            geometry.arc_width,
-        );
-        paint_arc(
-            &painter,
-            center,
-            radius,
-            center_angle,
-            angle,
-            style.active_arc_color,
-            geometry.arc_width * 2.0,
-        );
+        let normal_position = knob_position(normalized, steps);
+        let plain = cached.range.denormalize(f64::from(normalized));
+        let mut primary_angle = 0.0;
+        for (index, arc) in arcs.iter().enumerate() {
+            let arc_radius = radius + arc.radius_offset * scale;
+            assert!(
+                arc_radius > geometry.arc_width * scale,
+                "too many knob arcs for the configured radius"
+            );
+            let min_angle = angle_from_top(arc.angle_min);
+            let max_angle = angle_from_top(arc.angle_max);
+            let mapped = (arc.map_position)(normal_position, plain);
+            assert!(mapped.is_finite(), "knob arc mapping must be finite");
+            let mapped = mapped.clamp(0.0, 1.0);
+            let angle = min_angle + (max_angle - min_angle) * mapped;
+            let center_angle = min_angle + (max_angle - min_angle) * arc.origin;
+            paint_arc(
+                &painter,
+                center,
+                arc_radius,
+                min_angle,
+                max_angle,
+                style.track_color,
+                geometry.arc_width * arc.width_scale,
+            );
+            paint_arc(
+                &painter,
+                center,
+                arc_radius,
+                center_angle,
+                angle,
+                style.active_arc_color,
+                geometry.arc_width * 2.0 * arc.width_scale,
+            );
+            if index == 0 {
+                primary_angle = angle;
+            }
+        }
+        let angle = primary_angle;
         let pointer = center + egui::vec2(angle.cos(), angle.sin()) * radius * 0.7;
         painter.line_segment(
             [center, pointer],
             egui::Stroke::new(geometry.needle_width, style.active_arc_color),
         );
         if let Some(position) = style.secondary_position {
+            let primary_arc = arcs[0];
+            let min_angle = angle_from_top(primary_arc.angle_min);
+            let max_angle = angle_from_top(primary_arc.angle_max);
             let secondary_angle =
                 min_angle + (max_angle - min_angle) * knob_position(position, steps);
             paint_arc(
@@ -406,10 +482,29 @@ pub fn knob_with_geometry<P: Params + ?Sized>(
                 egui::Stroke::new(geometry.needle_width / 3.0, style.secondary_needle_color),
             );
         }
+        let text = style.text_decimals.map_or_else(
+            || state.format_param(id),
+            |decimals| {
+                let info = param_info();
+                let unit = info.unit.as_str();
+                let separator = if unit.is_empty() { "" } else { " " };
+                format!(
+                    "{:.*}{}{}",
+                    decimals,
+                    state.get_param_plain(id),
+                    separator,
+                    unit
+                )
+            },
+        );
+        let display_radius = arcs
+            .iter()
+            .map(|arc| radius + arc.radius_offset * scale)
+            .fold(radius, f32::max);
         painter.text(
-            egui::pos2(rect.center().x, center.y + radius + scale),
+            egui::pos2(rect.center().x, center.y + display_radius + scale),
             egui::Align2::CENTER_TOP,
-            state.format_param(id),
+            text,
             egui::FontId::proportional(9.0 * scale),
             style.text_color,
         );
@@ -470,13 +565,23 @@ mod tests {
 
     use truce::params::ParamRange;
 
-    use super::{cached_values, knob_position, knob_value};
+    use super::{
+        FRACTIONAL_ARC_POSITION, NORMAL_ARC_POSITION, cached_values, knob_position, knob_value,
+    };
 
     #[test]
     fn discrete_position_interpolates_off_grid_values_and_snaps_edits() {
         let steps = [0.0, 0.1, 0.5, 1.0];
         assert!((knob_position(0.3, &steps) - 0.5).abs() < 1e-6);
         assert_eq!(knob_value(0.36, &steps), 0.1);
+    }
+
+    #[test]
+    fn arc_position_mappers_support_normal_and_fractional_turns() {
+        assert_eq!(NORMAL_ARC_POSITION(0.25, -63.75), 0.25);
+        assert_eq!(FRACTIONAL_ARC_POSITION(0.25, 0.25), 0.75);
+        assert_eq!(FRACTIONAL_ARC_POSITION(0.25, -0.25), 0.25);
+        assert_eq!(FRACTIONAL_ARC_POSITION(0.25, 0.0), 0.5);
     }
 
     #[test]

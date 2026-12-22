@@ -8,7 +8,7 @@ pub(super) mod tests {
 
     use super::super::{
         Ctx, MATRIX_VALUES, MainKnobRange, assignment, operator_knob,
-        widgets::{KnobStyle, knob},
+        widgets::{FRACTIONAL_ARC_POSITION, KnobArc, KnobStyle, NORMAL_ARC_POSITION, knob},
     };
     use crate::plugin::{OrbitFmParams, OrbitFmParamsParamId as P};
 
@@ -129,12 +129,11 @@ pub(super) mod tests {
                 secondary_needle_color: egui::Color32::WHITE,
                 track_color: egui::Color32::GRAY,
                 text_color: egui::Color32::WHITE,
-                angle_min: -150.0,
-                angle_max: 150.0,
-                center_index: values.len() / 2,
+                text_decimals: None,
                 secondary_position: None,
             };
-            rect = Some(knob(ui, state, id, values, &style).rect);
+            let arcs = [KnobArc::new(-150.0, 150.0, 0.5, NORMAL_ARC_POSITION)];
+            rect = Some(knob(ui, state, id, values, &arcs, &style).rect);
         });
         rect.expect("knob should be rendered")
     }
@@ -294,13 +293,12 @@ pub(super) mod tests {
                             secondary_needle_color: egui::Color32::WHITE,
                             track_color: egui::Color32::GRAY,
                             text_color: egui::Color32::WHITE,
-                            angle_min: -150.0,
-                            angle_max: 150.0,
-                            center_index: 100,
+                            text_decimals: None,
                             secondary_position: None,
                         };
+                        let arcs = [KnobArc::new(-150.0, 150.0, 0.5, NORMAL_ARC_POSITION)];
                         for id in [P::Route0To1Octave, P::Route0To2Octave] {
-                            rects.push(knob(ui, &state, id, &MATRIX_VALUES, &style).rect);
+                            rects.push(knob(ui, &state, id, &MATRIX_VALUES, &arcs, &style).rect);
                         }
                         rects.push(ui.button("Other control").rect);
                     });
@@ -450,7 +448,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn knob_uses_configured_colors_angles_and_center_index() {
+    fn knob_uses_configured_colors_angles_and_origin() {
         let (params, state, _) = test_context();
         let context = egui::Context::default();
         let values = [-1.0, -0.8, 0.0, 1.0];
@@ -460,14 +458,13 @@ pub(super) mod tests {
             secondary_needle_color: egui::Color32::GREEN,
             track_color: egui::Color32::YELLOW,
             text_color: egui::Color32::WHITE,
-            angle_min: -90.0,
-            angle_max: 90.0,
-            center_index: 1,
+            text_decimals: None,
             secondary_position: None,
         };
+        let arcs = [KnobArc::new(-90.0, 90.0, 1.0 / 3.0, NORMAL_ARC_POSITION)];
         params.route_0_to_1_octave.set_value(-0.4);
         let output = context.run_ui(Default::default(), |ui| {
-            knob(ui, &state, P::Route0To1Octave, &values, &style);
+            knob(ui, &state, P::Route0To1Octave, &values, &arcs, &style);
         });
         let shapes: Vec<_> = output.shapes.iter().map(|shape| &shape.shape).collect();
         assert!(
@@ -505,6 +502,58 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn tune_knob_renders_normal_and_fractional_arcs() {
+        let (params, state, _) = test_context();
+        params.route_0_to_1_tune.set_value(12.25);
+        let style = KnobStyle {
+            active_arc_color: egui::Color32::RED,
+            secondary_arc_color: egui::Color32::WHITE,
+            secondary_needle_color: egui::Color32::WHITE,
+            track_color: egui::Color32::GRAY,
+            text_color: egui::Color32::WHITE,
+            text_decimals: Some(2),
+            secondary_position: None,
+        };
+        let arcs = [
+            KnobArc::new(-150.0, 150.0, 0.5, NORMAL_ARC_POSITION),
+            KnobArc::new(-150.0, 150.0, 0.5, FRACTIONAL_ARC_POSITION).with_geometry(2.0, 0.5),
+        ];
+        let output = egui::Context::default().run_ui(Default::default(), |ui| {
+            knob(
+                ui,
+                &state,
+                P::Route0To1Tune,
+                &super::super::TUNE_AMOUNT_VALUES,
+                &arcs,
+                &style,
+            );
+        });
+        let active_arcs = output
+            .shapes
+            .iter()
+            .filter(|shape| {
+                matches!(
+                    &shape.shape,
+                    egui::Shape::Path(path)
+                        if matches!(
+                            path.stroke.color,
+                            egui::epaint::ColorMode::Solid(color)
+                                if color == style.active_arc_color
+                        )
+                )
+            })
+            .count();
+
+        assert_eq!(active_arcs, 2);
+        assert!(output.shapes.iter().any(|shape| {
+            matches!(
+                &shape.shape,
+                egui::Shape::Text(text) if text.galley.job.text == "12.25 st"
+            )
+        }));
+    }
+
+    #[test]
     fn secondary_arc_and_needle_follow_the_frame_position_above_primary_geometry() {
         let (params, state, _) = test_context();
         let context = egui::Context::default();
@@ -515,13 +564,19 @@ pub(super) mod tests {
             secondary_needle_color: egui::Color32::WHITE,
             track_color: egui::Color32::YELLOW,
             text_color: egui::Color32::WHITE,
-            angle_min: -90.0,
-            angle_max: 90.0,
-            center_index: 1,
+            text_decimals: None,
             secondary_position: Some(0.75),
         };
+        let arcs = [KnobArc::new(-90.0, 90.0, 0.5, NORMAL_ARC_POSITION)];
         let output = context.run_ui(Default::default(), |ui| {
-            knob(ui, &state, P::Route0To1Octave, &[-1.0, 0.0, 1.0], &style);
+            knob(
+                ui,
+                &state,
+                P::Route0To1Octave,
+                &[-1.0, 0.0, 1.0],
+                &arcs,
+                &style,
+            );
         });
 
         let primary = output
@@ -594,7 +649,14 @@ pub(super) mod tests {
 
         style.secondary_position = Some(0.25);
         let updated = context.run_ui(Default::default(), |ui| {
-            knob(ui, &state, P::Route0To1Octave, &[-1.0, 0.0, 1.0], &style);
+            knob(
+                ui,
+                &state,
+                P::Route0To1Octave,
+                &[-1.0, 0.0, 1.0],
+                &arcs,
+                &style,
+            );
         });
         let updated_secondary_pointer = updated
             .shapes
@@ -625,11 +687,10 @@ pub(super) mod tests {
             secondary_needle_color: egui::Color32::GREEN,
             track_color: egui::Color32::YELLOW,
             text_color: egui::Color32::WHITE,
-            angle_min: -90.0,
-            angle_max: 90.0,
-            center_index: 0,
+            text_decimals: None,
             secondary_position: None,
         };
+        let arcs = [KnobArc::new(-90.0, 90.0, 0.0, NORMAL_ARC_POSITION)];
         let geometry = KnobGeometry {
             radius: 25.0,
             arc_width: 8.0,
@@ -642,6 +703,7 @@ pub(super) mod tests {
                 &state,
                 P::Route0To1Octave,
                 &MATRIX_VALUES,
+                &arcs,
                 &style,
                 1.0,
                 geometry,
@@ -718,11 +780,10 @@ pub(super) mod tests {
             secondary_needle_color: egui::Color32::GREEN,
             track_color: egui::Color32::YELLOW,
             text_color: egui::Color32::WHITE,
-            angle_min: -150.0,
-            angle_max: 150.0,
-            center_index: 100,
+            text_decimals: None,
             secondary_position: None,
         };
+        let arcs = [KnobArc::new(-150.0, 150.0, 0.5, NORMAL_ARC_POSITION)];
         for (value, direction) in [
             (-0.25, -1.0),
             (0.25, 1.0),
@@ -732,7 +793,14 @@ pub(super) mod tests {
         ] {
             params.route_0_to_1_octave.set_value(value);
             let output = context.run_ui(Default::default(), |ui| {
-                knob(ui, &state, P::Route0To1Octave, &MATRIX_VALUES, &style);
+                knob(
+                    ui,
+                    &state,
+                    P::Route0To1Octave,
+                    &MATRIX_VALUES,
+                    &arcs,
+                    &style,
+                );
             });
             let needle = output
                 .shapes

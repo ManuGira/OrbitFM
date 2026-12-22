@@ -418,14 +418,28 @@ fn mini_knob(
 ) {
     let mode = coordinate_mode(state, target.operator);
     let values = amount_values(mode, target.destination);
-    let mut style = knob_style(ui, values.len() / 2, -150.0, 150.0);
+    let mut style = knob_style(ui);
+    let arcs = [
+        widgets::KnobArc::new(-150.0, 150.0, 0.5, widgets::NORMAL_ARC_POSITION),
+        widgets::KnobArc::new(-150.0, 150.0, 0.5, widgets::FRACTIONAL_ARC_POSITION)
+            .with_geometry(2.0, 0.5),
+    ];
+    let arcs = if mode == CoordinateMode::TuneOctave && target.destination == TUNE {
+        &arcs[..]
+    } else {
+        &arcs[..1]
+    };
     style.active_arc_color = source_color(source);
+    if mode == CoordinateMode::TuneOctave && target.destination == TUNE {
+        style.text_decimals = Some(2);
+    }
     ui.vertical(|ui| {
         let response = widgets::knob_scaled(
             ui,
             state,
             assignment_param(state, source, target),
             values,
+            arcs,
             &style,
             MINI_KNOB_SCALE,
         );

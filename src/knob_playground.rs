@@ -3,7 +3,9 @@ use std::sync::Arc;
 use truce::prelude::*;
 use truce_egui::EguiEditor;
 
-use crate::gui::widgets::{KnobGeometry, KnobStyle, knob_with_geometry};
+use crate::gui::widgets::{
+    KnobArc, KnobGeometry, KnobStyle, NORMAL_ARC_POSITION, knob_with_geometry,
+};
 
 #[derive(Params)]
 pub struct PlaygroundParams {
@@ -49,6 +51,7 @@ impl PluginLogic for Playground {
                         state,
                         PlaygroundParamsParamId::Value,
                         &VALUES,
+                        &appearance.arcs,
                         &appearance.style,
                         appearance.scale,
                         appearance.geometry,
@@ -69,20 +72,20 @@ impl PluginLogic for Playground {
                     );
                     ui.add(
                         egui::Slider::new(
-                            &mut appearance.style.angle_min,
-                            -720.0..=appearance.style.angle_max - 1.0,
+                            &mut appearance.arcs[0].angle_min,
+                            -720.0..=appearance.arcs[0].angle_max - 1.0,
                         )
                         .text("Start angle"),
                     );
                     ui.add(
                         egui::Slider::new(
-                            &mut appearance.style.angle_max,
-                            appearance.style.angle_min + 1.0..=720.0,
+                            &mut appearance.arcs[0].angle_max,
+                            appearance.arcs[0].angle_min + 1.0..=720.0,
                         )
                         .text("End angle"),
                     );
                     ui.add(
-                        egui::Slider::new(&mut appearance.style.center_index, 0..=100)
+                        egui::Slider::new(&mut appearance.arcs[0].origin, 0.0..=1.0)
                             .text("Arc origin"),
                     );
                     color_control(ui, "Active arc", &mut appearance.style.active_arc_color);
@@ -123,6 +126,7 @@ const VALUES: [f64; 101] = {
 
 struct Appearance {
     style: KnobStyle,
+    arcs: [KnobArc; 1],
     geometry: KnobGeometry,
     scale: f32,
 }
@@ -136,11 +140,10 @@ impl Appearance {
                 secondary_needle_color: egui::Color32::WHITE,
                 track_color: visuals.widgets.noninteractive.fg_stroke.color,
                 text_color: visuals.text_color(),
-                angle_min: -135.0,
-                angle_max: 135.0,
-                center_index: 0,
+                text_decimals: None,
                 secondary_position: Some(0.75),
             },
+            arcs: [KnobArc::new(-135.0, 135.0, 0.0, NORMAL_ARC_POSITION)],
             geometry: KnobGeometry::default(),
             scale: 1.0,
         }

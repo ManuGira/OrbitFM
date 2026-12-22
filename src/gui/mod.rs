@@ -345,7 +345,7 @@ fn amount_values(mode: crate::operator_coordinates::CoordinateMode, slot: usize)
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum MainKnobRange {
     Unit,
     Bipolar,
@@ -354,12 +354,7 @@ enum MainKnobRange {
     Coordinate,
 }
 
-fn knob_style(
-    ui: &egui::Ui,
-    center_index: usize,
-    angle_min: f32,
-    angle_max: f32,
-) -> widgets::KnobStyle {
+fn knob_style(ui: &egui::Ui) -> widgets::KnobStyle {
     let visuals = ui.visuals();
     widgets::KnobStyle {
         active_arc_color: visuals.selection.bg_fill,
@@ -367,9 +362,7 @@ fn knob_style(
         secondary_needle_color: egui::Color32::WHITE,
         track_color: visuals.widgets.noninteractive.fg_stroke.color,
         text_color: visuals.text_color(),
-        angle_min,
-        angle_max,
-        center_index,
+        text_decimals: None,
         secondary_position: None,
     }
 }
@@ -420,7 +413,21 @@ fn main_knob_with_color(
         MainKnobRange::Pitch => (&PITCH_VALUES, 6400),
         MainKnobRange::Coordinate => (&COORDINATE_VALUES, 26600),
     };
-    let mut style = knob_style(ui, center_index, -135.0, 135.0);
+    let mut style = knob_style(ui);
+    let origin = center_index as f32 / (values.len() - 1) as f32;
+    let arcs = [
+        widgets::KnobArc::new(-135.0, 135.0, origin, widgets::NORMAL_ARC_POSITION),
+        widgets::KnobArc::new(-135.0, 135.0, 0.5, widgets::FRACTIONAL_ARC_POSITION)
+            .with_geometry(2.0, 0.5),
+    ];
+    let arcs = if range == MainKnobRange::Pitch {
+        &arcs[..]
+    } else {
+        &arcs[..1]
+    };
+    if range == MainKnobRange::Pitch {
+        style.text_decimals = Some(2);
+    }
     if let Some(color) = active_arc_color {
         style.active_arc_color = color;
     }
@@ -438,7 +445,7 @@ fn main_knob_with_color(
         );
     }
     ui.vertical(|ui| {
-        let response = widgets::knob(ui, state, id, values, &style);
+        let response = widgets::knob(ui, state, id, values, arcs, &style);
         ui.label(egui::RichText::new(label).small());
         response
     })
@@ -512,13 +519,42 @@ fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
                             for slot in 0..4 {
                                 if let Some(id) = modulation_param(row, operator, slot, mode) {
                                     let values = amount_values(mode, slot);
-                                    let mut style = knob_style(ui, values.len() / 2, -150.0, 150.0);
+                                    let mut style = knob_style(ui);
+                                    let arcs = [
+                                        widgets::KnobArc::new(
+                                            -150.0,
+                                            150.0,
+                                            0.5,
+                                            widgets::NORMAL_ARC_POSITION,
+                                        ),
+                                        widgets::KnobArc::new(
+                                            -150.0,
+                                            150.0,
+                                            0.5,
+                                            widgets::FRACTIONAL_ARC_POSITION,
+                                        )
+                                        .with_geometry(2.0, 0.5),
+                                    ];
+                                    let arcs = if mode
+                                        == crate::operator_coordinates::CoordinateMode::TuneOctave
+                                        && slot == assignment::TUNE
+                                    {
+                                        &arcs[..]
+                                    } else {
+                                        &arcs[..1]
+                                    };
                                     style.active_arc_color = if row < 4 {
                                         assignment::operator_color(row)
                                     } else {
                                         assignment::envelope_color(row - 4)
                                     };
-                                    widgets::knob(ui, state, id, values, &style);
+                                    if mode
+                                        == crate::operator_coordinates::CoordinateMode::TuneOctave
+                                        && slot == assignment::TUNE
+                                    {
+                                        style.text_decimals = Some(2);
+                                    }
+                                    widgets::knob(ui, state, id, values, arcs, &style);
                                 } else {
                                     ui.label("");
                                 }
