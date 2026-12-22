@@ -34,6 +34,7 @@ struct Note {
 struct Voice {
     oscillators: [SineOscillator; OPERATOR_COUNT],
     operator_pitches: [OperatorPitchState; OPERATOR_COUNT],
+    base_operator_pitches: [OperatorPitchState; OPERATOR_COUNT],
     effective_octave_ups: [f32; OPERATOR_COUNT],
     coordinate_modulations: [(f32, f32); OPERATOR_COUNT],
     modulator_modulations: [f32; OPERATOR_COUNT],
@@ -95,6 +96,7 @@ impl Voice {
             pitch.frequency_hz = oscillator.frequency_hz();
         }
         self.operator_pitches = operator_pitches;
+        self.base_operator_pitches = operator_pitches;
     }
 
     fn release(&mut self, config: &EnvelopeConfig) {
@@ -300,6 +302,19 @@ impl SynthEngine {
         }
         if let Some(index) = self.last_started_voice {
             frame.octave_ups = self.voices[index].effective_octave_ups;
+            frame.base_pitches = self.voices[index]
+                .base_operator_pitches
+                .map(|pitch| pitch.result_pitch);
+            frame.base_octave_ups = std::array::from_fn(|operator| {
+                match self.pitch_config.operators[operator].coordinate_mode {
+                    crate::operator_coordinates::CoordinateMode::TuneOctave => {
+                        self.octave_ups[operator]
+                    }
+                    crate::operator_coordinates::CoordinateMode::Xy => {
+                        self.voices[index].base_operator_pitches[operator].octave_up
+                    }
+                }
+            });
             frame.first_coordinate_modulations = self.voices[index]
                 .coordinate_modulations
                 .map(|(first, _)| first);
@@ -915,6 +930,10 @@ mod tests {
         assert_eq!(
             frame.first_coordinate_modulations[0],
             engine.voices[1].coordinate_modulations[0].0
+        );
+        assert_eq!(
+            frame.base_pitches[0],
+            engine.voices[1].base_operator_pitches[0].result_pitch
         );
         assert_eq!(frame.modulator_modulations[0], 0.5);
         assert_eq!(

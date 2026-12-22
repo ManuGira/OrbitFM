@@ -15,6 +15,8 @@ pub struct PitchSnapshotFrame {
     pub result_pitches: [[f32; OPERATOR_COUNT]; VOICE_CAPACITY],
     /// Effective blends of the displayed voice, retained after it ends.
     pub octave_ups: [f32; OPERATOR_COUNT],
+    pub base_pitches: [f32; OPERATOR_COUNT],
+    pub base_octave_ups: [f32; OPERATOR_COUNT],
     pub first_coordinate_modulations: [f32; OPERATOR_COUNT],
     pub second_coordinate_modulations: [f32; OPERATOR_COUNT],
     pub modulator_modulations: [f32; OPERATOR_COUNT],
@@ -32,6 +34,8 @@ impl Default for PitchSnapshotFrame {
             active_voices: [false; VOICE_CAPACITY],
             result_pitches: [[0.0; OPERATOR_COUNT]; VOICE_CAPACITY],
             octave_ups: [0.0; OPERATOR_COUNT],
+            base_pitches: [0.0; OPERATOR_COUNT],
+            base_octave_ups: [0.0; OPERATOR_COUNT],
             first_coordinate_modulations: [0.0; OPERATOR_COUNT],
             second_coordinate_modulations: [0.0; OPERATOR_COUNT],
             modulator_modulations: [0.0; OPERATOR_COUNT],
@@ -55,6 +59,8 @@ pub struct PitchSnapshot {
     active_voices: AtomicU32,
     result_pitches: [[AtomicU32; OPERATOR_COUNT]; VOICE_CAPACITY],
     octave_ups: [AtomicU32; OPERATOR_COUNT],
+    base_pitches: [AtomicU32; OPERATOR_COUNT],
+    base_octave_ups: [AtomicU32; OPERATOR_COUNT],
     first_coordinate_modulations: [AtomicU32; OPERATOR_COUNT],
     second_coordinate_modulations: [AtomicU32; OPERATOR_COUNT],
     modulator_modulations: [AtomicU32; OPERATOR_COUNT],
@@ -75,6 +81,8 @@ impl Default for PitchSnapshot {
                 std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits()))
             }),
             octave_ups: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
+            base_pitches: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
+            base_octave_ups: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
             first_coordinate_modulations: std::array::from_fn(|_| {
                 AtomicU32::new(0.0_f32.to_bits())
             }),
@@ -111,6 +119,12 @@ impl PitchSnapshot {
         }
         for (slot, octave_up) in self.octave_ups.iter().zip(frame.octave_ups) {
             slot.store(octave_up.to_bits(), Ordering::SeqCst);
+        }
+        for (slot, value) in self.base_pitches.iter().zip(frame.base_pitches) {
+            slot.store(value.to_bits(), Ordering::SeqCst);
+        }
+        for (slot, value) in self.base_octave_ups.iter().zip(frame.base_octave_ups) {
+            slot.store(value.to_bits(), Ordering::SeqCst);
         }
         for (slot, value) in self
             .first_coordinate_modulations
@@ -187,6 +201,12 @@ impl PitchSnapshot {
             }
             for (octave_up, slot) in frame.octave_ups.iter_mut().zip(&self.octave_ups) {
                 *octave_up = f32::from_bits(slot.load(Ordering::SeqCst));
+            }
+            for (value, slot) in frame.base_pitches.iter_mut().zip(&self.base_pitches) {
+                *value = f32::from_bits(slot.load(Ordering::SeqCst));
+            }
+            for (value, slot) in frame.base_octave_ups.iter_mut().zip(&self.base_octave_ups) {
+                *value = f32::from_bits(slot.load(Ordering::SeqCst));
             }
             for (value, slot) in frame
                 .first_coordinate_modulations
@@ -454,6 +474,8 @@ mod tests {
         frame.result_pitches[0] = [60.0, 72.5, -64.0, 190.0];
         frame.result_pitches[VOICE_CAPACITY - 1] = [127.0; OPERATOR_COUNT];
         frame.octave_ups = [0.0, 0.25, 0.5, 1.0];
+        frame.base_pitches = [60.0, 72.0, 84.0, 96.0];
+        frame.base_octave_ups = [0.0, 0.1, 0.2, 0.3];
         frame.first_coordinate_modulations = [1.0, -2.0, 3.0, -4.0];
         frame.second_coordinate_modulations = [0.1, 0.2, 0.3, 0.4];
         frame.modulator_modulations = [-0.1, -0.2, -0.3, -0.4];
