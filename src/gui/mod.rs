@@ -14,6 +14,8 @@ mod operator_panel;
 mod pitch_spiral;
 mod refresh;
 mod scope;
+#[cfg(test)]
+mod test_support;
 mod theme;
 pub(crate) mod widgets;
 
@@ -943,7 +945,7 @@ mod tests {
     #[test]
     fn main_tab_envelope_knob_uses_the_non_linear_value_list() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let size = egui::vec2(1040.0, 900.0);
         let mut tab = EditorTab::Main;
         let (output, _) = render_layout(&context, &state, size, &mut tab, vec![]);
@@ -1021,7 +1023,7 @@ mod tests {
     #[test]
     fn tabs_show_their_controls_and_switch_back() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let size = egui::vec2(1040.0, 900.0);
         let mut tab = EditorTab::Main;
         let (output, _) = render_layout(&context, &state, size, &mut tab, Vec::new());
@@ -1070,7 +1072,7 @@ mod tests {
         use std::sync::atomic::Ordering;
 
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let size = egui::vec2(1040.0, 900.0);
         let mut tab = EditorTab::Main;
         let (output, _) = render_layout(&context, &state, size, &mut tab, Vec::new());
@@ -1104,7 +1106,7 @@ mod tests {
     #[test]
     fn release_editor_has_no_debug_tab() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let mut tab = EditorTab::Main;
         let (output, _) = render_layout(
             &context,
@@ -1119,7 +1121,7 @@ mod tests {
     #[test]
     fn envelope_knobs_use_their_envelope_colors() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let mut tab = EditorTab::Main;
         let (output, _) = render_layout(
             &context,
@@ -1146,7 +1148,7 @@ mod tests {
     #[test]
     fn operator_and_carrier_knobs_are_ordered_and_edit_their_own_parameters() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let size = egui::vec2(1040.0, 900.0);
         let mut tab = EditorTab::Main;
         render_layout(&context, &state, size, &mut tab, Vec::new());
@@ -1256,7 +1258,7 @@ mod tests {
         use crate::visualization::PitchSnapshotFrame;
 
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         state.params().tune_pitch_0.set_value(64.0);
         state
             .params()
@@ -1298,7 +1300,7 @@ mod tests {
     #[test]
     fn narrow_editor_can_scroll_to_spiral_and_bottom_controls() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let size = egui::vec2(340.0, 240.0);
         let mut tab = EditorTab::Main;
         let (_, scroll_id) = render_layout(&context, &state, size, &mut tab, Vec::new());
@@ -1507,7 +1509,7 @@ mod tests {
         );
 
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let press_arrow_up_on = |point: egui::Pos2| {
             let button = |pressed| egui::Event::PointerButton {
                 pos: point,
@@ -1586,7 +1588,7 @@ mod tests {
     #[test]
     fn matrix_assignment_traces_use_the_source_colors() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         state.params().route_0_to_1_tune.set_value(0.5);
         state.params().env2_op3_octave.set_value(0.5);
 
@@ -1611,7 +1613,7 @@ mod tests {
     #[test]
     fn matrix_renders_96_knobs_and_edits_only_supported_cells() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         render_matrix(&context, &state, Vec::new());
         let output = render_matrix(&context, &state, Vec::new());
         let points: Vec<_> = output
