@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "projectActions": [
+    {
+      "id": "e2e98e63-3fd1-4fcd-b99e-1abcfcebd7a5",
+      "name": "RUN standalone sequencer",
+      "command": "cargo truce run --debug --features debug-sequencer",
+      "icon": "play"
+    }
+  ]
+}

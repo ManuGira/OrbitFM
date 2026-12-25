@@ -345,7 +345,7 @@ fn amount_values(mode: crate::operator_coordinates::CoordinateMode, slot: usize)
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum MainKnobRange {
     Unit,
     Bipolar,
@@ -354,22 +354,16 @@ enum MainKnobRange {
     Coordinate,
 }
 
-fn knob_style(
-    ui: &egui::Ui,
-    center_index: usize,
-    angle_min: f32,
-    angle_max: f32,
-) -> widgets::KnobStyle {
+fn knob_style(ui: &egui::Ui) -> widgets::KnobStyle {
     let visuals = ui.visuals();
     widgets::KnobStyle {
         active_arc_color: visuals.selection.bg_fill,
-        needle_color: visuals.widgets.active.fg_stroke.color,
-        background_color: visuals.widgets.inactive.bg_fill,
+        secondary_arc_color: egui::Color32::WHITE,
+        secondary_needle_color: egui::Color32::WHITE,
         track_color: visuals.widgets.noninteractive.fg_stroke.color,
         text_color: visuals.text_color(),
-        angle_min,
-        angle_max,
-        center_index,
+        text_decimals: None,
+        secondary_position: None,
     }
 }
 
@@ -380,7 +374,7 @@ fn main_knob(
     label: &str,
     range: MainKnobRange,
 ) -> egui::Response {
-    main_knob_with_color(ui, state, id, label, range, None)
+    main_knob_with_color(ui, state, id, label, range, None, None)
 }
 
 fn operator_knob(
@@ -390,6 +384,7 @@ fn operator_knob(
     label: &str,
     range: MainKnobRange,
     operator: usize,
+    modulation: Option<f32>,
 ) -> egui::Response {
     main_knob_with_color(
         ui,
@@ -398,6 +393,7 @@ fn operator_knob(
         label,
         range,
         Some(assignment::operator_color(operator)),
+        modulation,
     )
 }
 
@@ -408,6 +404,7 @@ fn main_knob_with_color(
     label: &str,
     range: MainKnobRange,
     active_arc_color: Option<egui::Color32>,
+    modulation: Option<f32>,
 ) -> egui::Response {
     let (values, center_index): (&[f64], usize) = match range {
         MainKnobRange::Unit => (&UNIT_VALUES, 0),
@@ -416,12 +413,39 @@ fn main_knob_with_color(
         MainKnobRange::Pitch => (&PITCH_VALUES, 6400),
         MainKnobRange::Coordinate => (&COORDINATE_VALUES, 26600),
     };
-    let mut style = knob_style(ui, center_index, -225.0, 45.0);
+    let mut style = knob_style(ui);
+    let origin = center_index as f32 / (values.len() - 1) as f32;
+    let arcs = [
+        widgets::KnobArc::new(-135.0, 135.0, origin, widgets::NORMAL_ARC_POSITION),
+        widgets::KnobArc::new(-135.0, 135.0, 0.5, widgets::FRACTIONAL_ARC_POSITION)
+            .with_geometry(-4.0, 0.5),
+    ];
+    let arcs = if range == MainKnobRange::Pitch {
+        &arcs[..]
+    } else {
+        &arcs[..1]
+    };
+    if range == MainKnobRange::Pitch {
+        style.text_decimals = Some(2);
+    }
     if let Some(color) = active_arc_color {
         style.active_arc_color = color;
     }
+    if let Some(modulation) = modulation {
+        let id: u32 = id.into();
+        let info = state
+            .params()
+            .param_infos()
+            .into_iter()
+            .find(|info| info.id == id)
+            .expect("knob parameter must exist");
+        style.secondary_position = Some(
+            info.range
+                .normalize(f64::from(state.get_param_plain(id) + modulation)) as f32,
+        );
+    }
     ui.vertical(|ui| {
-        let response = widgets::knob(ui, state, id, values, &style);
+        let response = widgets::knob(ui, state, id, values, arcs, &style);
         ui.label(egui::RichText::new(label).small());
         response
     })
@@ -456,7 +480,15 @@ fn envelope_group(ui: &mut egui::Ui, state: &Ctx, envelope: usize, ids: [P; 4]) 
                             MainKnobRange::EnvelopeTime,
                         ])
                     {
-                        main_knob(ui, state, id, label, range);
+                        main_knob_with_color(
+                            ui,
+                            state,
+                            id,
+                            label,
+                            range,
+                            Some(assignment::envelope_color(envelope)),
+                            None,
+                        );
                     }
                 });
             });
@@ -487,9 +519,42 @@ fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
                             for slot in 0..4 {
                                 if let Some(id) = modulation_param(row, operator, slot, mode) {
                                     let values = amount_values(mode, slot);
-                                    let mut style = knob_style(ui, values.len() / 2, -450.0, 270.0);
-                                    style.active_arc_color = theme::MATRIX_KNOB_ACTIVE;
-                                    widgets::knob(ui, state, id, values, &style);
+                                    let mut style = knob_style(ui);
+                                    let arcs = [
+                                        widgets::KnobArc::new(
+                                            -150.0,
+                                            150.0,
+                                            0.5,
+                                            widgets::NORMAL_ARC_POSITION,
+                                        ),
+                                        widgets::KnobArc::new(
+                                            -150.0,
+                                            150.0,
+                                            0.5,
+                                            widgets::FRACTIONAL_ARC_POSITION,
+                                        )
+                                        .with_geometry(-4.0, 0.5),
+                                    ];
+                                    let arcs = if mode
+                                        == crate::operator_coordinates::CoordinateMode::TuneOctave
+                                        && slot == assignment::TUNE
+                                    {
+                                        &arcs[..]
+                                    } else {
+                                        &arcs[..1]
+                                    };
+                                    style.active_arc_color = if row < 4 {
+                                        assignment::operator_color(row)
+                                    } else {
+                                        assignment::envelope_color(row - 4)
+                                    };
+                                    if mode
+                                        == crate::operator_coordinates::CoordinateMode::TuneOctave
+                                        && slot == assignment::TUNE
+                                    {
+                                        style.text_decimals = Some(2);
+                                    }
+                                    widgets::knob(ui, state, id, values, arcs, &style);
                                 } else {
                                     ui.label("");
                                 }
@@ -624,6 +689,7 @@ fn editor_contents(
                 return;
             }
             assignment::begin(ui.ctx());
+            let frame = pitch_spiral::cached_frame(ui, pitch_snapshot);
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.heading("Operator Controls");
@@ -668,7 +734,7 @@ fn editor_contents(
                 .into_iter()
                 .enumerate()
                 {
-                    operator_panel::operator_panel(ui, state, operator, ids);
+                    operator_panel::operator_panel(ui, state, operator, ids, &frame);
                 }
                     if let Err(error) = operator_pitch_config(state.params().as_ref()).validate() {
                         ui.colored_label(
@@ -708,7 +774,6 @@ fn editor_contents(
                 });
                 ui.vertical(|ui| {
                     ui.set_max_width(380.0);
-                    let frame = pitch_spiral::cached_frame(ui, pitch_snapshot);
                     pitch_spiral::show(ui, &frame);
                     refresh_state.rendered(ui.ctx(), &frame);
                     scope::show(ui, &state.params().scope);
@@ -882,10 +947,14 @@ mod tests {
         let size = egui::vec2(1040.0, 900.0);
         let mut tab = EditorTab::Main;
         let (output, _) = render_layout(&context, &state, size, &mut tab, vec![]);
-        let knob_count = output.shapes.iter().filter(|shape| {
-            matches!(&shape.shape, egui::Shape::Circle(circle) if circle.radius == 14.0)
-        }).count();
-        assert_eq!(knob_count, 29 + 4, "29 knobs and 4 carrier slots");
+        let carrier_count = output
+            .shapes
+            .iter()
+            .filter(|shape| {
+                matches!(&shape.shape, egui::Shape::Circle(circle) if circle.radius == 14.0)
+            })
+            .count();
+        assert_eq!(carrier_count, 4);
         let attack = text_position(&output, "Attack") + egui::vec2(5.0, -40.0);
         let button = |pressed| egui::Event::PointerButton {
             pos: attack,
@@ -946,7 +1015,7 @@ mod tests {
             }],
         );
         assert!((state.params().tune_pitch_0.read() - 0.01).abs() < 1e-5);
-        assert_eq!(state.params().modulator_amplitude_0.read(), 0.0);
+        assert_eq!(state.params().modulator_amplitude_0.read(), 1.0);
     }
 
     #[test]
@@ -1045,6 +1114,33 @@ mod tests {
             Vec::new(),
         );
         assert!(!has_text(&output, "Debug"));
+    }
+
+    #[test]
+    fn envelope_knobs_use_their_envelope_colors() {
+        let context = egui::Context::default();
+        let state = knob_tests::tests::layout_test_context();
+        let mut tab = EditorTab::Main;
+        let (output, _) = render_layout(
+            &context,
+            &state,
+            egui::vec2(1040.0, 900.0),
+            &mut tab,
+            Vec::new(),
+        );
+
+        for color in (0..4).map(assignment::envelope_color) {
+            assert!(output.shapes.iter().any(|shape| {
+                matches!(
+                    &shape.shape,
+                    egui::Shape::Path(path)
+                        if matches!(
+                            path.stroke.color,
+                            egui::epaint::ColorMode::Solid(actual) if actual == color
+                        )
+                )
+            }));
+        }
     }
 
     #[test]
@@ -1153,6 +1249,50 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn assigned_main_knob_shows_clamped_live_modulation() {
+        use crate::visualization::PitchSnapshotFrame;
+
+        let context = egui::Context::default();
+        let state = knob_tests::tests::layout_test_context();
+        state.params().tune_pitch_0.set_value(64.0);
+        state
+            .params()
+            .set_assignment_flag(0, 0, assignment::TUNE, true);
+        state.params().pitch_snapshot.publish(&PitchSnapshotFrame {
+            displayed_voice: Some(0),
+            active_voices: [
+                true, false, false, false, false, false, false, false, false, false, false, false,
+                false, false, false, false,
+            ],
+            first_coordinate_modulations: [128.0, 0.0, 0.0, 0.0],
+            ..PitchSnapshotFrame::default()
+        });
+        let mut tab = EditorTab::Main;
+        let (output, _) = render_layout(
+            &context,
+            &state,
+            egui::vec2(1040.0, 900.0),
+            &mut tab,
+            Vec::new(),
+        );
+
+        let secondary = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::LineSegment { points, stroke }
+                    if stroke.color == egui::Color32::WHITE =>
+                {
+                    Some(points)
+                }
+                _ => None,
+            })
+            .expect("assigned knob secondary needle");
+        assert!(secondary[1].x > secondary[0].x);
+        assert!(secondary[1].y > secondary[0].y);
     }
 
     #[test]
@@ -1398,7 +1538,7 @@ mod tests {
                 .shapes
                 .iter()
                 .filter_map(|clipped| match &clipped.shape {
-                    egui::Shape::Circle(circle) if circle.radius == 14.0 => Some(circle.center),
+                    egui::Shape::LineSegment { points, .. } => Some(points[0]),
                     _ => None,
                 })
                 .collect()
@@ -1415,7 +1555,7 @@ mod tests {
                     if matches!(
                         path.stroke.color,
                         egui::epaint::ColorMode::Solid(color)
-                            if color == theme::MATRIX_KNOB_ACTIVE
+                            if color == assignment::operator_color(1)
                     )
                     && path
                         .points
@@ -1444,6 +1584,31 @@ mod tests {
     }
 
     #[test]
+    fn matrix_assignment_traces_use_the_source_colors() {
+        let context = egui::Context::default();
+        let state = knob_tests::tests::layout_test_context();
+        state.params().route_0_to_1_tune.set_value(0.5);
+        state.params().env2_op3_octave.set_value(0.5);
+
+        let output = render_matrix(&context, &state, Vec::new());
+        let has_trace = |color| {
+            output.shapes.iter().any(|clipped| {
+                matches!(
+                    &clipped.shape,
+                    egui::Shape::Path(path)
+                        if matches!(
+                            path.stroke.color,
+                            egui::epaint::ColorMode::Solid(actual) if actual == color
+                        )
+                )
+            })
+        };
+
+        assert!(has_trace(assignment::operator_color(0)));
+        assert!(has_trace(assignment::envelope_color(2)));
+    }
+
+    #[test]
     fn matrix_renders_96_knobs_and_edits_only_supported_cells() {
         let context = egui::Context::default();
         let state = knob_tests::tests::layout_test_context();
@@ -1453,7 +1618,7 @@ mod tests {
             .shapes
             .iter()
             .filter_map(|clipped| match &clipped.shape {
-                egui::Shape::Circle(circle) if circle.radius == 14.0 => Some(circle.center),
+                egui::Shape::LineSegment { points, .. } => Some(points[0]),
                 _ => None,
             })
             .collect();

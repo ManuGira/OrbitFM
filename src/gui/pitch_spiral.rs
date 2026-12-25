@@ -9,6 +9,21 @@ use crate::visualization::{
 
 static SPIRAL_COORDINATES: OnceLock<Vec<SpiralPoint>> = OnceLock::new();
 
+#[derive(Clone, Copy)]
+struct OperatorVisibility {
+    visible: [bool; 4],
+}
+
+impl Default for OperatorVisibility {
+    fn default() -> Self {
+        Self { visible: [true; 4] }
+    }
+}
+
+fn visibility_id() -> egui::Id {
+    egui::Id::new("orbitfm.pitch-spiral.operator-visibility")
+}
+
 fn spiral_points(center: egui::Pos2, scale: f32) -> Vec<egui::Pos2> {
     SPIRAL_COORDINATES
         .get_or_init(|| {
@@ -50,6 +65,20 @@ pub(super) fn show(ui: &mut egui::Ui, frame: &PitchSnapshotFrame) {
     ui.group(|ui| {
         ui.label(egui::RichText::new("Live Operator Pitch Spiral").heading());
         ui.label("Only the most recent note is shown; its pitch remains after release.");
+        let mut visibility = ui
+            .ctx()
+            .data_mut(|data| data.get_temp::<OperatorVisibility>(visibility_id()))
+            .unwrap_or_default();
+        ui.horizontal_wrapped(|ui| {
+            for (operator, color) in theme::OPERATOR_COLORS.iter().copied().enumerate() {
+                ui.checkbox(
+                    &mut visibility.visible[operator],
+                    egui::RichText::new(format!("Op {operator}")).color(color),
+                );
+            }
+        });
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(visibility_id(), visibility));
 
         let side = ui.available_width().clamp(220.0, 360.0);
         let (rect, _) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
@@ -80,9 +109,21 @@ pub(super) fn show(ui: &mut egui::Ui, frame: &PitchSnapshotFrame) {
 
         let mut off_scale = Vec::new();
         if let Some(voice) = frame.displayed_voice {
-            for (operator, color) in theme::OPERATOR_COLORS.iter().copied().enumerate() {
+            for operator in (0..theme::OPERATOR_COLORS.len()).rev() {
+                let color = theme::OPERATOR_COLORS[operator];
+                if !visibility.visible[operator] {
+                    continue;
+                }
                 let pitch = frame.result_pitches[voice][operator];
                 let octave_up = frame.octave_ups[operator];
+                if let Some(point) = screen_point(
+                    center,
+                    scale,
+                    frame.base_pitches[operator],
+                    frame.base_octave_ups[operator],
+                ) {
+                    painter.circle_stroke(point, 5.2, egui::Stroke::new(1.2_f32, color));
+                }
                 match classify_pitch(pitch) {
                     PitchDisplayRange::InRange => {
                         if let Some(point) = screen_point(center, scale, pitch, octave_up) {
@@ -126,11 +167,6 @@ pub(super) fn show(ui: &mut egui::Ui, frame: &PitchSnapshotFrame) {
             }
         }
 
-        ui.horizontal_wrapped(|ui| {
-            for (operator, color) in theme::OPERATOR_COLORS.into_iter().enumerate() {
-                ui.colored_label(color, format!("Op {operator}"));
-            }
-        });
         ui.label(format!(
             "Displayed range: {DISPLAY_PITCH_MIN:.0}..={DISPLAY_PITCH_MAX:.0} st"
         ));
@@ -169,7 +205,9 @@ pub(super) fn show(ui: &mut egui::Ui, frame: &PitchSnapshotFrame) {
 #[cfg(test)]
 mod tests {
     use super::theme;
-    use super::{cached_frame, screen_point, show, spiral_points};
+    use super::{
+        OperatorVisibility, cached_frame, screen_point, show, spiral_points, visibility_id,
+    };
     use crate::visualization::{PitchSnapshot, PitchSnapshotFrame};
 
     fn render(context: &egui::Context, snapshot: &PitchSnapshot, time: f64) -> egui::FullOutput {
@@ -196,6 +234,38 @@ mod tests {
                 _ => None,
             })
             .expect("first operator point should be rendered")
+    }
+
+    fn operator_base_point(output: &egui::FullOutput) -> egui::Pos2 {
+        output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Circle(circle)
+                    if circle.fill == egui::Color32::TRANSPARENT
+                        && circle.stroke.color == theme::OPERATOR_COLORS[0] =>
+                {
+                    Some(circle.center)
+                }
+                _ => None,
+            })
+            .expect("first operator base point should be rendered")
+    }
+
+    fn operator_markers(output: &egui::FullOutput, color: egui::Color32) -> usize {
+        output
+            .shapes
+            .iter()
+            .filter(|clipped| {
+                matches!(
+                    &clipped.shape,
+                    egui::Shape::Circle(circle)
+                        if circle.fill == color
+                            || (circle.fill == egui::Color32::TRANSPARENT
+                                && circle.stroke.color == color)
+                )
+            })
+            .count()
     }
 
     #[test]
@@ -235,5 +305,99 @@ mod tests {
         snapshot.publish(&frame);
         let second = render(&context, &snapshot, 0.5);
         assert_ne!(operator_point(&first), operator_point(&second));
+    }
+
+    #[test]
+    fn renders_a_static_operator_outline_and_moving_filled_point() {
+        let context = egui::Context::default();
+        let snapshot = PitchSnapshot::default();
+        let mut frame = PitchSnapshotFrame {
+            displayed_voice: Some(0),
+            base_pitches: [60.0; 4],
+            ..PitchSnapshotFrame::default()
+        };
+        frame.active_voices[0] = true;
+        frame.result_pitches[0] = [60.0; 4];
+        snapshot.publish(&frame);
+        let first = render(&context, &snapshot, 0.0);
+
+        frame.result_pitches[0][0] = 72.0;
+        snapshot.publish(&frame);
+        let second = render(&context, &snapshot, 0.1);
+
+        assert_eq!(operator_base_point(&first), operator_base_point(&second));
+        assert_ne!(operator_point(&first), operator_point(&second));
+        assert_eq!(operator_base_point(&first), operator_point(&first));
+    }
+
+    #[test]
+    fn operator_checkboxes_control_both_spiral_markers() {
+        let context = egui::Context::default();
+        let snapshot = PitchSnapshot::default();
+        let mut frame = PitchSnapshotFrame {
+            displayed_voice: Some(0),
+            base_pitches: [60.0; 4],
+            ..PitchSnapshotFrame::default()
+        };
+        frame.active_voices[0] = true;
+        frame.result_pitches[0] = [72.0; 4];
+        snapshot.publish(&frame);
+        context.data_mut(|data| {
+            data.insert_temp(
+                visibility_id(),
+                OperatorVisibility {
+                    visible: [false, true, true, true],
+                },
+            );
+        });
+
+        let output = render(&context, &snapshot, 0.0);
+
+        assert_eq!(operator_markers(&output, theme::OPERATOR_COLORS[0]), 0);
+        assert!(operator_markers(&output, theme::OPERATOR_COLORS[1]) >= 2);
+        for operator in 0..4 {
+            assert!(output.shapes.iter().any(|clipped| {
+                matches!(
+                    &clipped.shape,
+                    egui::Shape::Text(text)
+                        if text.galley.job.text == format!("Op {operator}")
+                )
+            }));
+        }
+    }
+
+    #[test]
+    fn operators_render_with_red_above_yellow_green_and_cyan() {
+        let context = egui::Context::default();
+        let snapshot = PitchSnapshot::default();
+        let mut frame = PitchSnapshotFrame {
+            displayed_voice: Some(0),
+            base_pitches: [60.0; 4],
+            ..PitchSnapshotFrame::default()
+        };
+        frame.active_voices[0] = true;
+        frame.result_pitches[0] = [60.0; 4];
+        snapshot.publish(&frame);
+
+        let output = render(&context, &snapshot, 0.0);
+        let positions: Vec<_> = theme::OPERATOR_COLORS
+            .iter()
+            .map(|color| {
+                output
+                    .shapes
+                    .iter()
+                    .position(|clipped| {
+                        matches!(
+                            &clipped.shape,
+                            egui::Shape::Circle(circle) if circle.fill == *color
+                        )
+                    })
+                    .expect("operator live marker")
+            })
+            .collect();
+
+        assert!(positions[0] > positions[1]);
+        assert!(positions[1] > positions[2]);
+        assert!(positions[2] > positions[3]);
     }
 }
