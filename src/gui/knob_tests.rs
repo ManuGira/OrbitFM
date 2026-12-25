@@ -592,9 +592,8 @@ pub(super) mod tests {
         assert!(updated_secondary_pointer.x < primary_pointer.x);
     }
 
-    #[cfg(feature = "standalone")]
     #[test]
-    fn custom_geometry_changes_the_real_knob_without_clipping_its_arc() {
+    fn custom_geometry_scales_real_knob_without_clipping_its_arcs() {
         use super::super::widgets::{KnobGeometry, knob_with_geometry};
 
         let (_, state, _) = test_context();
@@ -614,54 +613,62 @@ pub(super) mod tests {
             arc_width: 8.0,
             needle_width: 4.0,
         };
-        let mut rect = egui::Rect::NOTHING;
-        let output = context.run_ui(Default::default(), |ui| {
-            rect = knob_with_geometry(
-                ui,
-                &state,
-                P::Route0To1Octave,
-                &MATRIX_SCALE,
-                &arcs,
-                &style,
-                1.0,
-                geometry,
-            )
-            .rect;
-        });
-        let center = output
-            .shapes
-            .iter()
-            .find_map(|shape| match &shape.shape {
-                egui::Shape::LineSegment { points, stroke }
-                    if stroke.color == style.active_arc_color =>
-                {
-                    Some(points[0])
-                }
-                _ => None,
-            })
-            .expect("knob needle");
-        assert!(center.x - geometry.radius - geometry.arc_width >= rect.left());
-        assert!(center.y - geometry.radius - geometry.arc_width >= rect.top());
-        let track = output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Path(path)
-                if path.stroke.width == 8.0
-                    && matches!(path.stroke.color, egui::epaint::ColorMode::Solid(color) if color == style.track_color) =>
-            {
-                Some(path)
-            }
-            _ => None,
-        }).expect("knob track");
-        assert!(
-            track
-                .points
+
+        for scale in [1.0_f32, 2.0] {
+            let mut rect = egui::Rect::NOTHING;
+            let output = context.run_ui(Default::default(), |ui| {
+                rect = knob_with_geometry(
+                    ui,
+                    &state,
+                    P::Route0To1Octave,
+                    &MATRIX_SCALE,
+                    &arcs,
+                    &style,
+                    scale,
+                    geometry,
+                )
+                .rect;
+            });
+            let needle = output
+                .shapes
                 .iter()
-                .all(|point| (point.distance(center) - geometry.radius).abs() < 1e-3)
-        );
-        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
-            egui::Shape::Path(path) if path.stroke.width == 8.0
-                && matches!(path.stroke.color, egui::epaint::ColorMode::Solid(color) if color == style.track_color))));
-        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
-            egui::Shape::LineSegment { stroke, .. } if stroke.color == style.active_arc_color && stroke.width == 4.0)));
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::LineSegment { points, stroke }
+                        if stroke.color == style.active_arc_color
+                            && (stroke.width - geometry.needle_width * scale).abs() < 1e-4 =>
+                    {
+                        Some(points)
+                    }
+                    _ => None,
+                })
+                .expect("primary needle with scaled width");
+            let center = needle[0];
+            assert!((center.x - rect.center().x).abs() < 1e-4);
+            let track = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Path(path)
+                        if (path.stroke.width - geometry.arc_width * scale).abs() < 1e-4
+                            && matches!(path.stroke.color, egui::epaint::ColorMode::Solid(color) if color == style.track_color) =>
+                    {
+                        Some(path)
+                    }
+                    _ => None,
+                })
+                .expect("knob track with scaled width");
+            assert!(
+                track
+                    .points
+                    .iter()
+                    .all(|point| (point.distance(center) - geometry.radius * scale).abs() < 1e-3)
+            );
+            let outer_edge = (geometry.radius + geometry.arc_width) * scale;
+            assert!(center.x - outer_edge >= rect.left());
+            assert!(center.x + outer_edge <= rect.right());
+            assert!(center.y - outer_edge >= rect.top());
+            assert!(center.y + outer_edge <= rect.bottom());
+        }
     }
 
     #[test]

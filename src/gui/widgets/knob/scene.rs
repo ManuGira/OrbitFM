@@ -2,10 +2,11 @@ use truce::params::ParamUnit;
 
 use super::{KnobArc, KnobGeometry, KnobStyle, StepScale};
 
-const DEFAULT_SIZE: egui::Vec2 = egui::vec2(38.0, 56.0);
-const DEFAULT_RADIUS: f32 = 14.0;
-const DEFAULT_PADDING: f32 = 3.0;
 const BASE_FONT_SIZE: f32 = 9.0;
+const MIN_OUTER_MARGIN: f32 = 3.0;
+const TEXT_GAP: f32 = 2.0;
+/// Space reserved below the text anchor for a 9 pt label and bottom margin.
+const TEXT_HEIGHT_RESERVE: f32 = 19.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ArcStroke {
@@ -58,27 +59,28 @@ pub struct KnobLayout {
 
 impl KnobLayout {
     pub fn new(geometry: KnobGeometry, arcs: &[KnobArc], scale: f32) -> Self {
-        let outer_padding = arcs
+        // Active arcs are twice the track width, so half their stroke reaches
+        // exactly `arc_width * width_scale` from each arc's center line.
+        let base_outer_extent = arcs
             .iter()
-            .map(|arc| arc.radius_offset + geometry.arc_width * arc.width_scale)
-            .fold(0.0_f32, f32::max);
-        let padding = geometry.arc_width.max(3.0).max(outer_padding);
-        let size_delta =
-            2.0 * (geometry.radius - DEFAULT_RADIUS) + 2.0 * (padding - DEFAULT_PADDING);
-        let size = (DEFAULT_SIZE + egui::vec2(size_delta, size_delta)) * scale;
-        let radius = geometry.radius * scale;
-        let arc_radii: Vec<f32> = arcs
-            .iter()
-            .map(|arc| radius + arc.radius_offset * scale)
-            .collect();
-        let display_radius = arc_radii.iter().copied().fold(radius, f32::max);
+            .map(|arc| geometry.radius + arc.radius_offset + geometry.arc_width * arc.width_scale)
+            .fold(geometry.radius + geometry.arc_width * 0.25, f32::max);
+        let base_padding = geometry.arc_width.max(MIN_OUTER_MARGIN);
+        let base_center_y_offset = base_outer_extent + base_padding;
+        let base_size = egui::vec2(
+            2.0 * base_center_y_offset,
+            base_center_y_offset + base_outer_extent + TEXT_GAP + TEXT_HEIGHT_RESERVE,
+        );
         Self {
-            size,
+            size: base_size * scale,
             scale,
-            center_y_offset: (geometry.radius + padding) * scale,
-            radius,
-            arc_radii,
-            text_offset_from_center: display_radius + scale,
+            center_y_offset: base_center_y_offset * scale,
+            radius: geometry.radius * scale,
+            arc_radii: arcs
+                .iter()
+                .map(|arc| (geometry.radius + arc.radius_offset) * scale)
+                .collect(),
+            text_offset_from_center: (base_outer_extent + TEXT_GAP) * scale,
         }
     }
 }
@@ -109,6 +111,7 @@ pub fn build_scene(input: SceneInput<'_>) -> Result<KnobScene, &'static str> {
     } = input;
     let center = egui::pos2(rect.center().x, rect.top() + layout.center_y_offset);
     let radius = layout.radius;
+    let scale = layout.scale;
     let normal_position = step_scale.position_of_normalized(normalized);
 
     let mut arc_scenes = Vec::with_capacity(arcs.len());
@@ -132,7 +135,7 @@ pub fn build_scene(input: SceneInput<'_>) -> Result<KnobScene, &'static str> {
             center_angle,
             angle,
             style.active_arc_color,
-            geometry.arc_width * 2.0 * arc.width_scale,
+            geometry.arc_width * 2.0 * arc.width_scale * scale,
         );
         arc_scenes.push(ArcScene {
             track: ArcStroke {
@@ -141,7 +144,7 @@ pub fn build_scene(input: SceneInput<'_>) -> Result<KnobScene, &'static str> {
                 start_angle: min_angle,
                 end_angle: max_angle,
                 color: style.track_color,
-                width: geometry.arc_width * arc.width_scale,
+                width: geometry.arc_width * arc.width_scale * scale,
             },
             active,
         });
@@ -151,7 +154,7 @@ pub fn build_scene(input: SceneInput<'_>) -> Result<KnobScene, &'static str> {
         center,
         primary_angle,
         radius * 0.7,
-        geometry.needle_width,
+        geometry.needle_width * scale,
         style.active_arc_color,
     );
 
@@ -169,13 +172,13 @@ pub fn build_scene(input: SceneInput<'_>) -> Result<KnobScene, &'static str> {
                     primary_angle,
                     preview_angle,
                     style.secondary_arc_color,
-                    geometry.arc_width * 0.5,
+                    geometry.arc_width * 0.5 * scale,
                 ),
                 Some(needle(
                     center,
                     preview_angle,
                     radius * 0.62,
-                    geometry.needle_width / 3.0,
+                    geometry.needle_width / 3.0 * scale,
                     style.secondary_needle_color,
                 )),
             )
@@ -356,8 +359,132 @@ mod tests {
         let arcs = [KnobArc::new(-135.0, 135.0, 0.5, NORMAL_ARC_POSITION)];
         let layout = KnobLayout::new(geometry, &arcs, 1.0);
         assert_eq!(layout.size, egui::vec2(38.0, 56.0));
-        assert_eq!(layout.center_y_offset, 17.0);
+        assert_eq!(layout.center_y_offset, 19.0);
+        assert_eq!(layout.text_offset_from_center, 18.0);
         assert_eq!(layout.arc_radii, vec![14.0]);
+    }
+
+    fn assert_arc_unclipped(stroke: &ArcStroke, rect: egui::Rect) {
+        let half = stroke.width * 0.5;
+        for step in 0..=64 {
+            let t = step as f32 / 64.0;
+            let angle = stroke.start_angle + (stroke.end_angle - stroke.start_angle) * t;
+            let point = stroke.center + egui::vec2(angle.cos(), angle.sin()) * stroke.radius;
+            assert!(
+                point.x - half >= rect.left() - 1e-3
+                    && point.x + half <= rect.right() + 1e-3
+                    && point.y - half >= rect.top() - 1e-3
+                    && point.y + half <= rect.bottom() + 1e-3,
+                "arc point {point:?} with half width {half} escapes rect {rect:?}"
+            );
+        }
+    }
+
+    fn assert_line_unclipped(line: &LineStroke, rect: egui::Rect) {
+        let half = line.width * 0.5;
+        for point in [line.start, line.end] {
+            assert!(
+                point.x - half >= rect.left() - 1e-3
+                    && point.x + half <= rect.right() + 1e-3
+                    && point.y - half >= rect.top() - 1e-3
+                    && point.y + half <= rect.bottom() + 1e-3,
+                "line point {point:?} with half width {half} escapes rect {rect:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn strokes_and_positions_scale_proportionally() {
+        let arcs = [
+            KnobArc::new(-135.0, 135.0, 0.0, NORMAL_ARC_POSITION),
+            KnobArc::new(-135.0, 135.0, 0.5, FRACTIONAL_ARC_POSITION).with_geometry(-4.0, 0.5),
+        ];
+        let mut styled = style();
+        styled.secondary_position = Some(0.75);
+        let geometry = KnobGeometry {
+            radius: 18.0,
+            arc_width: 3.0,
+            needle_width: 4.0,
+        };
+        let base = build_for(0.3, &styled, &arcs, 1.0, geometry);
+
+        for scale in [0.5_f32, 0.7, 2.0, 3.0] {
+            let scaled = build_for(0.3, &styled, &arcs, scale, geometry);
+            assert!((scaled.font_size - base.font_size * scale).abs() < 1e-4);
+            for (base_arc, scaled_arc) in base.arcs.iter().zip(&scaled.arcs) {
+                assert!((scaled_arc.track.width - base_arc.track.width * scale).abs() < 1e-4);
+                assert!((scaled_arc.track.radius - base_arc.track.radius * scale).abs() < 1e-4);
+                let b_active = base_arc.active.unwrap();
+                let s_active = scaled_arc.active.unwrap();
+                assert!((s_active.width - b_active.width * scale).abs() < 1e-4);
+                assert!((s_active.radius - b_active.radius * scale).abs() < 1e-4);
+            }
+
+            let b_needle = base.primary_needle;
+            let s_needle = scaled.primary_needle;
+            assert!((s_needle.width - b_needle.width * scale).abs() < 1e-4);
+            let b_vec = b_needle.end - b_needle.start;
+            let s_vec = s_needle.end - s_needle.start;
+            assert!((s_vec.x - b_vec.x * scale).abs() < 1e-4);
+            assert!((s_vec.y - b_vec.y * scale).abs() < 1e-4);
+
+            let b_preview_arc = base.preview_arc.unwrap();
+            let s_preview_arc = scaled.preview_arc.unwrap();
+            assert!((s_preview_arc.width - b_preview_arc.width * scale).abs() < 1e-4);
+            assert!((s_preview_arc.radius - b_preview_arc.radius * scale).abs() < 1e-4);
+            let b_preview_needle = base.preview_needle.unwrap();
+            let s_preview_needle = scaled.preview_needle.unwrap();
+            assert!((s_preview_needle.width - b_preview_needle.width * scale).abs() < 1e-4);
+            let b_pv = b_preview_needle.end - b_preview_needle.start;
+            let s_pv = s_preview_needle.end - s_preview_needle.start;
+            assert!((s_pv.x - b_pv.x * scale).abs() < 1e-4);
+            assert!((s_pv.y - b_pv.y * scale).abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn layout_keeps_strokes_unclipped_and_text_below_arcs() {
+        let arcs = [
+            KnobArc::new(-150.0, 150.0, 0.5, NORMAL_ARC_POSITION),
+            KnobArc::new(-150.0, 150.0, 0.5, FRACTIONAL_ARC_POSITION).with_geometry(-4.0, 0.5),
+        ];
+        let mut styled = style();
+        styled.secondary_position = Some(0.8);
+        let geometry = KnobGeometry {
+            radius: 25.0,
+            arc_width: 8.0,
+            needle_width: 4.0,
+        };
+
+        for scale in [0.5_f32, 0.7, 1.0, 3.0] {
+            for value in [-0.6_f64, 0.6] {
+                let scene = build_for(value, &styled, &arcs, scale, geometry);
+                let layout = KnobLayout::new(geometry, &arcs, scale);
+                let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, layout.size);
+                for arc in &scene.arcs {
+                    assert_arc_unclipped(&arc.track, rect);
+                    if let Some(active) = &arc.active {
+                        assert_arc_unclipped(active, rect);
+                    }
+                }
+                assert_line_unclipped(&scene.primary_needle, rect);
+                if let Some(preview_arc) = &scene.preview_arc {
+                    assert_arc_unclipped(preview_arc, rect);
+                }
+                if let Some(preview_needle) = &scene.preview_needle {
+                    assert_line_unclipped(preview_needle, rect);
+                }
+                let mut bottommost_stroke = f32::NEG_INFINITY;
+                for arc in &scene.arcs {
+                    for stroke in std::iter::once(&arc.track).chain(arc.active.iter()) {
+                        bottommost_stroke = bottommost_stroke
+                            .max(stroke.center.y + stroke.radius + stroke.width * 0.5);
+                    }
+                }
+                assert!(scene.text_pos.y > bottommost_stroke);
+                assert!(scene.text_pos.y < rect.bottom());
+            }
+        }
     }
 
     #[test]
