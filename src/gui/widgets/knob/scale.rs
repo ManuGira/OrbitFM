@@ -38,10 +38,6 @@ impl StepScale {
         Ok(Self { normalized_steps })
     }
 
-    pub fn len(&self) -> usize {
-        self.normalized_steps.len()
-    }
-
     /// Returns the uniform step-index position in `0..=1` for a host-normalized value.
     pub fn position_of_normalized(&self, normalized: f64) -> f64 {
         let value = normalized.clamp(0.0, 1.0);

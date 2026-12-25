@@ -91,6 +91,7 @@ pub struct SceneInput<'a> {
     pub geometry: KnobGeometry,
     pub arcs: &'a [KnobArc],
     pub style: &'a KnobStyle,
+    pub preview_position: Option<f64>,
     pub step_scale: &'a StepScale,
     pub normalized: f64,
     pub plain: f64,
@@ -104,6 +105,7 @@ pub fn build_scene(input: SceneInput<'_>) -> Result<KnobScene, &'static str> {
         geometry,
         arcs,
         style,
+        preview_position,
         step_scale,
         normalized,
         plain,
@@ -119,7 +121,7 @@ pub fn build_scene(input: SceneInput<'_>) -> Result<KnobScene, &'static str> {
     for (index, (arc, &arc_radius)) in arcs.iter().zip(&layout.arc_radii).enumerate() {
         let min_angle = angle_from_top(arc.angle_min);
         let max_angle = angle_from_top(arc.angle_max);
-        let mapped = (arc.map_position)(normal_position as f32, plain);
+        let mapped = arc.mapping.map(normal_position as f32, plain);
         if !mapped.is_finite() {
             return Err("knob arc mapping must be finite");
         }
@@ -158,20 +160,20 @@ pub fn build_scene(input: SceneInput<'_>) -> Result<KnobScene, &'static str> {
         style.active_arc_color,
     );
 
-    let (preview_arc, preview_needle) = match style.secondary_position {
+    let (preview_arc, preview_needle) = match preview_position {
         Some(position) => {
             let primary_arc = arcs[0];
             let min_angle = angle_from_top(primary_arc.angle_min);
             let max_angle = angle_from_top(primary_arc.angle_max);
-            let preview_position = step_scale.position_of_normalized(f64::from(position)) as f32;
-            let preview_angle = min_angle + (max_angle - min_angle) * preview_position;
+            let preview_grid_position = step_scale.position_of_normalized(position) as f32;
+            let preview_angle = min_angle + (max_angle - min_angle) * preview_grid_position;
             (
                 non_degenerate_arc(
                     center,
                     radius,
                     primary_angle,
                     preview_angle,
-                    style.secondary_arc_color,
+                    style.preview_arc_color,
                     geometry.arc_width * 0.5 * scale,
                 ),
                 Some(needle(
@@ -179,7 +181,7 @@ pub fn build_scene(input: SceneInput<'_>) -> Result<KnobScene, &'static str> {
                     preview_angle,
                     radius * 0.62,
                     geometry.needle_width / 3.0 * scale,
-                    style.secondary_needle_color,
+                    style.preview_needle_color,
                 )),
             )
         }
@@ -199,9 +201,11 @@ pub fn build_scene(input: SceneInput<'_>) -> Result<KnobScene, &'static str> {
 }
 
 pub fn format_plain_with_decimals(decimals: usize, plain: f64, unit: ParamUnit) -> String {
-    let unit = unit.as_str();
-    let separator = if unit.is_empty() { "" } else { " " };
-    format!("{:.*}{}{}", decimals, plain, separator, unit)
+    match unit {
+        ParamUnit::Percent => format!("{plain:.decimals$}%"),
+        ParamUnit::None | ParamUnit::Pan => format!("{plain:.decimals$}"),
+        _ => format!("{plain:.decimals$} {}", unit.as_str()),
+    }
 }
 
 fn needle(
@@ -300,17 +304,16 @@ mod tests {
     use truce::params::{ParamRange, ParamUnit};
 
     use super::*;
-    use crate::gui::widgets::{FRACTIONAL_ARC_POSITION, NORMAL_ARC_POSITION};
+    use crate::gui::widgets::{ArcMapping, ValueFormat};
 
     fn style() -> KnobStyle {
         KnobStyle {
             active_arc_color: egui::Color32::RED,
-            secondary_arc_color: egui::Color32::BLUE,
-            secondary_needle_color: egui::Color32::GREEN,
+            preview_arc_color: egui::Color32::BLUE,
+            preview_needle_color: egui::Color32::GREEN,
             track_color: egui::Color32::YELLOW,
             text_color: egui::Color32::WHITE,
-            text_decimals: None,
-            secondary_position: None,
+            value_format: ValueFormat::Host,
         }
     }
 
@@ -331,6 +334,7 @@ mod tests {
         arcs: &[KnobArc],
         scale: f32,
         geometry: KnobGeometry,
+        preview_position: Option<f64>,
     ) -> KnobScene {
         let layout = KnobLayout::new(geometry, arcs, scale);
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, layout.size);
@@ -345,6 +349,7 @@ mod tests {
             geometry,
             arcs,
             style,
+            preview_position,
             step_scale: &step_scale,
             normalized: range.normalize(value_plain),
             plain: value_plain,
@@ -356,7 +361,7 @@ mod tests {
     #[test]
     fn default_layout_matches_base_rect_and_center() {
         let geometry = KnobGeometry::default();
-        let arcs = [KnobArc::new(-135.0, 135.0, 0.5, NORMAL_ARC_POSITION)];
+        let arcs = [KnobArc::new(-135.0, 135.0, 0.5, ArcMapping::Normalized)];
         let layout = KnobLayout::new(geometry, &arcs, 1.0);
         assert_eq!(layout.size, egui::vec2(38.0, 56.0));
         assert_eq!(layout.center_y_offset, 19.0);
@@ -396,20 +401,18 @@ mod tests {
     #[test]
     fn strokes_and_positions_scale_proportionally() {
         let arcs = [
-            KnobArc::new(-135.0, 135.0, 0.0, NORMAL_ARC_POSITION),
-            KnobArc::new(-135.0, 135.0, 0.5, FRACTIONAL_ARC_POSITION).with_geometry(-4.0, 0.5),
+            KnobArc::new(-135.0, 135.0, 0.0, ArcMapping::Normalized),
+            KnobArc::new(-135.0, 135.0, 0.5, ArcMapping::FractionalPlain).with_geometry(-4.0, 0.5),
         ];
-        let mut styled = style();
-        styled.secondary_position = Some(0.75);
         let geometry = KnobGeometry {
             radius: 18.0,
             arc_width: 3.0,
             needle_width: 4.0,
         };
-        let base = build_for(0.3, &styled, &arcs, 1.0, geometry);
+        let base = build_for(0.3, &style(), &arcs, 1.0, geometry, Some(0.75));
 
         for scale in [0.5_f32, 0.7, 2.0, 3.0] {
-            let scaled = build_for(0.3, &styled, &arcs, scale, geometry);
+            let scaled = build_for(0.3, &style(), &arcs, scale, geometry, Some(0.75));
             assert!((scaled.font_size - base.font_size * scale).abs() < 1e-4);
             for (base_arc, scaled_arc) in base.arcs.iter().zip(&scaled.arcs) {
                 assert!((scaled_arc.track.width - base_arc.track.width * scale).abs() < 1e-4);
@@ -445,11 +448,9 @@ mod tests {
     #[test]
     fn layout_keeps_strokes_unclipped_and_text_below_arcs() {
         let arcs = [
-            KnobArc::new(-150.0, 150.0, 0.5, NORMAL_ARC_POSITION),
-            KnobArc::new(-150.0, 150.0, 0.5, FRACTIONAL_ARC_POSITION).with_geometry(-4.0, 0.5),
+            KnobArc::new(-150.0, 150.0, 0.5, ArcMapping::Normalized),
+            KnobArc::new(-150.0, 150.0, 0.5, ArcMapping::FractionalPlain).with_geometry(-4.0, 0.5),
         ];
-        let mut styled = style();
-        styled.secondary_position = Some(0.8);
         let geometry = KnobGeometry {
             radius: 25.0,
             arc_width: 8.0,
@@ -458,7 +459,7 @@ mod tests {
 
         for scale in [0.5_f32, 0.7, 1.0, 3.0] {
             for value in [-0.6_f64, 0.6] {
-                let scene = build_for(value, &styled, &arcs, scale, geometry);
+                let scene = build_for(value, &style(), &arcs, scale, geometry, Some(0.8));
                 let layout = KnobLayout::new(geometry, &arcs, scale);
                 let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, layout.size);
                 for arc in &scene.arcs {
@@ -489,21 +490,21 @@ mod tests {
 
     #[test]
     fn arc_sweeps_run_from_origin_in_both_directions_and_vanish_at_origin() {
-        let arcs = [KnobArc::new(-90.0, 90.0, 0.5, NORMAL_ARC_POSITION)];
+        let arcs = [KnobArc::new(-90.0, 90.0, 0.5, ArcMapping::Normalized)];
         let center_angle = angle_from_top(0.0);
 
-        let zero = build_for(0.0, &style(), &arcs, 1.0, KnobGeometry::default());
+        let zero = build_for(0.0, &style(), &arcs, 1.0, KnobGeometry::default(), None);
         assert!(zero.arcs[0].active.is_none());
         assert!((zero.primary_needle.end.x - zero.primary_needle.start.x).abs() < 1e-4);
 
-        let positive = build_for(0.5, &style(), &arcs, 1.0, KnobGeometry::default());
+        let positive = build_for(0.5, &style(), &arcs, 1.0, KnobGeometry::default(), None);
         let active = positive.arcs[0].active.unwrap();
         assert!((active.start_angle - center_angle).abs() < 1e-5);
         assert!(active.end_angle > active.start_angle);
         assert_eq!(active.width, 4.0);
         assert_eq!(positive.arcs[0].track.width, 2.0);
 
-        let negative = build_for(-0.5, &style(), &arcs, 1.0, KnobGeometry::default());
+        let negative = build_for(-0.5, &style(), &arcs, 1.0, KnobGeometry::default(), None);
         let active = negative.arcs[0].active.unwrap();
         assert!((active.start_angle - center_angle).abs() < 1e-5);
         assert!(active.end_angle < active.start_angle);
@@ -512,27 +513,27 @@ mod tests {
     #[test]
     fn secondary_arc_config_uses_its_own_mapping_radius_and_width() {
         let arcs = [
-            KnobArc::new(-150.0, 150.0, 0.5, NORMAL_ARC_POSITION),
-            KnobArc::new(-150.0, 150.0, 0.5, FRACTIONAL_ARC_POSITION).with_geometry(2.0, 0.5),
+            KnobArc::new(-150.0, 150.0, 0.5, ArcMapping::Normalized),
+            KnobArc::new(-150.0, 150.0, 0.5, ArcMapping::FractionalPlain).with_geometry(2.0, 0.5),
         ];
-        // Fractional mapper maps plain 0.25 to 0.75 of the sweep regardless of normalized 0.5.
-        let style = style();
+        let geometry = KnobGeometry::default();
+        let layout = KnobLayout::new(geometry, &arcs, 1.0);
+        let values: Vec<f64> = (-128..=128).map(f64::from).collect();
         let scale = StepScale::new(
-            &(-128..=128).map(|v| f64::from(v)).collect::<Vec<_>>(),
+            &values,
             ParamRange::Linear {
                 min: -128.0,
                 max: 128.0,
             },
         )
         .unwrap();
-        let geometry = KnobGeometry::default();
-        let layout = KnobLayout::new(geometry, &arcs, 1.0);
         let scene = build_scene(SceneInput {
             rect: egui::Rect::from_min_size(egui::Pos2::ZERO, layout.size),
             layout: &layout,
             geometry,
             arcs: &arcs,
-            style: &style,
+            style: &style(),
+            preview_position: None,
             step_scale: &scale,
             normalized: 0.5,
             plain: 0.25,
@@ -550,10 +551,15 @@ mod tests {
 
     #[test]
     fn preview_overlay_draws_between_primary_and_preview_positions() {
-        let arcs = [KnobArc::new(-90.0, 90.0, 0.5, NORMAL_ARC_POSITION)];
-        let mut style = style();
-        style.secondary_position = Some(0.75);
-        let scene = build_for(0.0, &style, &arcs, 1.0, KnobGeometry::default());
+        let arcs = [KnobArc::new(-90.0, 90.0, 0.5, ArcMapping::Normalized)];
+        let scene = build_for(
+            0.0,
+            &style(),
+            &arcs,
+            1.0,
+            KnobGeometry::default(),
+            Some(0.75),
+        );
         let preview_arc = scene.preview_arc.expect("preview arc");
         let preview_needle = scene.preview_needle.expect("preview needle");
         assert!((preview_arc.width - 1.0).abs() < 1e-6);
@@ -562,11 +568,8 @@ mod tests {
     }
 
     #[test]
-    fn scene_rejects_non_finite_mapper_output() {
-        fn nan_mapper(_: f32, _: f64) -> f32 {
-            f32::NAN
-        }
-        let arcs = [KnobArc::new(-90.0, 90.0, 0.5, nan_mapper)];
+    fn scene_rejects_non_finite_fractional_input() {
+        let arcs = [KnobArc::new(-90.0, 90.0, 0.5, ArcMapping::FractionalPlain)];
         let layout = KnobLayout::new(KnobGeometry::default(), &arcs, 1.0);
         let result = build_scene(SceneInput {
             rect: egui::Rect::from_min_size(egui::Pos2::ZERO, layout.size),
@@ -574,19 +577,24 @@ mod tests {
             geometry: KnobGeometry::default(),
             arcs: &arcs,
             style: &style(),
+            preview_position: None,
             step_scale: &bipolar_scale(),
             normalized: 0.5,
-            plain: 0.0,
+            plain: f64::NAN,
             text: String::new(),
         });
         assert!(result.is_err());
     }
 
     #[test]
-    fn custom_decimals_format_with_unit_and_unitless() {
+    fn custom_decimals_format_attaches_percent_without_space() {
         assert_eq!(
             format_plain_with_decimals(2, 12.25, ParamUnit::Semitones),
             "12.25 st"
+        );
+        assert_eq!(
+            format_plain_with_decimals(1, 50.0, ParamUnit::Percent),
+            "50.0%"
         );
         assert_eq!(format_plain_with_decimals(1, 0.5, ParamUnit::None), "0.5");
     }

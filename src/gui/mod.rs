@@ -390,15 +390,80 @@ enum MainKnobRange {
 }
 
 fn knob_style(ui: &egui::Ui) -> widgets::KnobStyle {
-    let visuals = ui.visuals();
-    widgets::KnobStyle {
-        active_arc_color: visuals.selection.bg_fill,
-        secondary_arc_color: egui::Color32::WHITE,
-        secondary_needle_color: egui::Color32::WHITE,
-        track_color: visuals.widgets.noninteractive.fg_stroke.color,
-        text_color: visuals.text_color(),
-        text_decimals: None,
-        secondary_position: None,
+    widgets::KnobStyle::from_visuals(ui.visuals())
+}
+
+/// Ready-to-render knob configuration shared by preset constructors.
+struct KnobSpec {
+    step_scale: &'static widgets::StepScale,
+    style: widgets::KnobStyle,
+    arcs: [widgets::KnobArc; 2],
+    arc_count: usize,
+}
+
+impl KnobSpec {
+    fn arcs(&self) -> &[widgets::KnobArc] {
+        &self.arcs[..self.arc_count]
+    }
+}
+
+fn main_knob_spec(
+    ui: &egui::Ui,
+    range: MainKnobRange,
+    active_arc_color: Option<egui::Color32>,
+) -> KnobSpec {
+    let (step_scale, origin, has_fractional): (&widgets::StepScale, f32, bool) = match range {
+        MainKnobRange::Unit => (&UNIT_SCALE, 0.0, false),
+        MainKnobRange::Bipolar => (&MATRIX_SCALE, 0.5, false),
+        MainKnobRange::EnvelopeTime => (&ENVELOPE_SCALE, 0.0, false),
+        MainKnobRange::Pitch => (&PITCH_SCALE, 0.5, true),
+        MainKnobRange::Coordinate => (&COORDINATE_SCALE, 0.5, false),
+    };
+    let mut style = knob_style(ui);
+    if let Some(color) = active_arc_color {
+        style.active_arc_color = color;
+    }
+    if has_fractional {
+        style.value_format = widgets::ValueFormat::Decimals(2);
+    }
+    KnobSpec {
+        step_scale,
+        style,
+        arcs: [
+            widgets::KnobArc::new(-135.0, 135.0, origin, widgets::ArcMapping::Normalized),
+            widgets::KnobArc::new(-135.0, 135.0, 0.5, widgets::ArcMapping::FractionalPlain)
+                .with_geometry(-4.0, 0.5),
+        ],
+        arc_count: if has_fractional { 2 } else { 1 },
+    }
+}
+
+/// Preset for modulation amount knobs shared by the matrix and mini-knob popups:
+/// 300-degree tracks with a fractional-semitone sub-arc and 2-decimal text on
+/// Tune amounts in Tune/Octave mode.
+fn amount_knob_spec(
+    ui: &egui::Ui,
+    mode: crate::operator_coordinates::CoordinateMode,
+    slot: usize,
+    active_arc_color: egui::Color32,
+) -> KnobSpec {
+    let step_scale = amount_step_scale(mode, slot);
+    let is_tune_amount =
+        mode == crate::operator_coordinates::CoordinateMode::TuneOctave && slot == assignment::TUNE;
+    let mut style = knob_style(ui);
+    style.active_arc_color = active_arc_color;
+    if is_tune_amount {
+        style.value_format = widgets::ValueFormat::Decimals(2);
+    }
+    KnobSpec {
+        step_scale,
+        style,
+        arcs: [
+            widgets::KnobArc::new(-150.0, 150.0, 0.5, widgets::ArcMapping::Normalized),
+            widgets::KnobArc::new(-150.0, 150.0, 0.5, widgets::ArcMapping::FractionalPlain)
+                .with_geometry(-4.0, 0.5),
+        ],
+        arc_count: if is_tune_amount { 2 } else { 1 },
     }
 }
 
@@ -441,42 +506,20 @@ fn main_knob_with_color(
     active_arc_color: Option<egui::Color32>,
     modulation: Option<f32>,
 ) -> egui::Response {
-    let (step_scale, center_index): (&widgets::StepScale, usize) = match range {
-        MainKnobRange::Unit => (&UNIT_SCALE, 0),
-        MainKnobRange::Bipolar => (&MATRIX_SCALE, 100),
-        MainKnobRange::EnvelopeTime => (&ENVELOPE_SCALE, 0),
-        MainKnobRange::Pitch => (&PITCH_SCALE, 6400),
-        MainKnobRange::Coordinate => (&COORDINATE_SCALE, 26600),
-    };
-    let mut style = knob_style(ui);
-    let origin = center_index as f32 / (step_scale.len() - 1) as f32;
-    let arcs = [
-        widgets::KnobArc::new(-135.0, 135.0, origin, widgets::NORMAL_ARC_POSITION),
-        widgets::KnobArc::new(-135.0, 135.0, 0.5, widgets::FRACTIONAL_ARC_POSITION)
-            .with_geometry(-4.0, 0.5),
-    ];
-    let arcs = if range == MainKnobRange::Pitch {
-        &arcs[..]
-    } else {
-        &arcs[..1]
-    };
-    if range == MainKnobRange::Pitch {
-        style.text_decimals = Some(2);
-    }
-    if let Some(color) = active_arc_color {
-        style.active_arc_color = color;
-    }
-    if let Some(modulation) = modulation {
+    let spec = main_knob_spec(ui, range, active_arc_color);
+    let preview_position = modulation.map(|modulation| {
         let id: u32 = id.into();
         let info = widgets::cached_param_info(ui.ctx(), state.params().as_ref(), id)
             .expect("knob parameter must exist");
-        style.secondary_position = Some(
-            info.range
-                .normalize(f64::from(state.get_param_plain(id) + modulation)) as f32,
-        );
-    }
+        info.range
+            .normalize(state.bridge().get_param_plain(id) + f64::from(modulation))
+    });
     ui.vertical(|ui| {
-        let response = widgets::knob(ui, state, id, step_scale, arcs, &style);
+        let response = ui.add(
+            widgets::Knob::new(state, id, spec.step_scale, spec.arcs())
+                .style(spec.style)
+                .preview_position(preview_position),
+        );
         ui.label(egui::RichText::new(label).small());
         response
     })
@@ -549,43 +592,16 @@ fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
                             let mode = coordinate_mode(state, operator);
                             for slot in 0..4 {
                                 if let Some(id) = modulation_param(row, operator, slot, mode) {
-                                    let step_scale = amount_step_scale(mode, slot);
-                                    let mut style = knob_style(ui);
-                                    let arcs = [
-                                        widgets::KnobArc::new(
-                                            -150.0,
-                                            150.0,
-                                            0.5,
-                                            widgets::NORMAL_ARC_POSITION,
-                                        ),
-                                        widgets::KnobArc::new(
-                                            -150.0,
-                                            150.0,
-                                            0.5,
-                                            widgets::FRACTIONAL_ARC_POSITION,
-                                        )
-                                        .with_geometry(-4.0, 0.5),
-                                    ];
-                                    let arcs = if mode
-                                        == crate::operator_coordinates::CoordinateMode::TuneOctave
-                                        && slot == assignment::TUNE
-                                    {
-                                        &arcs[..]
-                                    } else {
-                                        &arcs[..1]
-                                    };
-                                    style.active_arc_color = if row < 4 {
+                                    let active_color = if row < 4 {
                                         assignment::operator_color(row)
                                     } else {
                                         assignment::envelope_color(row - 4)
                                     };
-                                    if mode
-                                        == crate::operator_coordinates::CoordinateMode::TuneOctave
-                                        && slot == assignment::TUNE
-                                    {
-                                        style.text_decimals = Some(2);
-                                    }
-                                    widgets::knob(ui, state, id, step_scale, arcs, &style);
+                                    let spec = amount_knob_spec(ui, mode, slot, active_color);
+                                    ui.add(
+                                        widgets::Knob::new(state, id, spec.step_scale, spec.arcs())
+                                            .style(spec.style),
+                                    );
                                 } else {
                                     ui.label("");
                                 }
@@ -942,6 +958,16 @@ mod tests {
                 .windows(2)
                 .all(|pair| (pair[1] - pair[0] - 0.01).abs() < 1e-12)
         );
+        assert_eq!(MATRIX_VALUES.len(), 201);
+        assert_eq!(
+            (MATRIX_VALUES[0], MATRIX_VALUES[100], MATRIX_VALUES[200]),
+            (-1.0, 0.0, 1.0)
+        );
+        assert!(
+            MATRIX_VALUES
+                .windows(2)
+                .all(|pair| (pair[1] - pair[0] - 0.01).abs() < 1e-12)
+        );
         assert_eq!(
             (PITCH_VALUES[0], PITCH_VALUES[6400], PITCH_VALUES[12800]),
             (-64.0, 0.0, 64.0)
@@ -1280,6 +1306,65 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn operator_knob_active_trace_uses_its_operator_color() {
+        let (params, state, _) = test_support::test_context();
+        params.tune_pitch_2.set_value(1.0);
+        let color = assignment::operator_color(2);
+        let output = egui::Context::default().run_ui(Default::default(), |ui| {
+            operator_knob(
+                ui,
+                &state,
+                P::TunePitch2,
+                "Tune",
+                MainKnobRange::Pitch,
+                2,
+                None,
+            );
+        });
+
+        assert!(output.shapes.iter().any(|shape| matches!(
+            &shape.shape,
+            egui::Shape::Path(path)
+                if matches!(path.stroke.color, egui::epaint::ColorMode::Solid(actual) if actual == color)
+        )));
+    }
+
+    #[test]
+    fn knob_presets_apply_fractional_arc_only_to_pitch_and_tune_amounts() {
+        use crate::operator_coordinates::CoordinateMode;
+
+        let context = egui::Context::default();
+        let _output = context.run_ui(Default::default(), |ui| {
+            let pitch = main_knob_spec(ui, MainKnobRange::Pitch, None);
+            assert_eq!(pitch.arcs().len(), 2);
+            assert_eq!(pitch.style.value_format, widgets::ValueFormat::Decimals(2));
+            let unit = main_knob_spec(ui, MainKnobRange::Unit, None);
+            assert_eq!(unit.arcs().len(), 1);
+            assert_eq!(unit.style.value_format, widgets::ValueFormat::Host);
+
+            let tune_color = egui::Color32::RED;
+            let tune =
+                amount_knob_spec(ui, CoordinateMode::TuneOctave, assignment::TUNE, tune_color);
+            assert_eq!(tune.arcs().len(), 2);
+            assert_eq!(tune.style.value_format, widgets::ValueFormat::Decimals(2));
+            assert_eq!(tune.style.active_arc_color, tune_color);
+
+            let octave = amount_knob_spec(
+                ui,
+                CoordinateMode::TuneOctave,
+                assignment::OCTAVE,
+                tune_color,
+            );
+            assert_eq!(octave.arcs().len(), 1);
+            assert_eq!(octave.style.value_format, widgets::ValueFormat::Host);
+
+            let xy_tune = amount_knob_spec(ui, CoordinateMode::Xy, assignment::TUNE, tune_color);
+            assert_eq!(xy_tune.arcs().len(), 1);
+            assert_eq!(xy_tune.style.value_format, widgets::ValueFormat::Host);
+        });
     }
 
     #[test]

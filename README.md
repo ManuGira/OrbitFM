@@ -33,13 +33,17 @@ vertically when the window is too small to show all controls.
 Knobs can be dragged vertically; hold Shift for finer adjustment.
 Double-click to reset a knob. Click or drag it to focus it, then use the up and
 down arrow keys to move to the next value. Focus remains on the knob during
-arrow adjustments; clicking another control or using Tab moves focus. Main-tab
-knobs use 270-degree tracks; matrix knobs use overlapping 720-degree tracks.
-Unit-range, pitch, and Octave amount controls use 0.01 steps; Tune amounts
-(-128..=128 semitones) also use 0.01-semitone steps, and X / Y amounts
-(-532..=532 semitones) use 0.1 steps. Envelope time controls
-use 361 piecewise-linear values from 1 ms to 10 seconds, with 90 steps per
-decade. Host automation remains continuous.
+up/down adjustments; left/right arrows move focus to neighboring controls, and
+clicking another control or using Tab also moves focus. Main-tab knobs use
+270-degree tracks (-135 to 135 degrees); matrix and assignment mini-knobs use
+300-degree tracks (-150 to 150 degrees). Pitch knobs on the Main tab and Tune
+amount knobs in Tune/Octave mode draw a concentric fractional-semitone sub-arc
+and show two decimal places; operator-panel coordinate knobs can also show a
+preview arc and needle for the live modulated position. Unit-range, pitch, and
+Octave amount controls use 0.01 steps; Tune amounts (-128..=128 semitones) also
+use 0.01-semitone steps, and X / Y amounts (-532..=532 semitones) use 0.1 steps.
+Envelope time controls use 361 piecewise-linear values from 1 ms to 10 seconds,
+with 90 steps per decade. Host automation remains continuous.
 
 The Tune and Octave controls retain their existing ranges (-64..=64 semitones
 and 0..=1). X and Y each range from -266 to 266 semitones. Each mode keeps its

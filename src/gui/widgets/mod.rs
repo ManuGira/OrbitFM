@@ -1,8 +1,7 @@
 mod knob;
 
-pub(crate) use knob::StepScale;
-pub(crate) use knob::{
-    FRACTIONAL_ARC_POSITION, KnobArc, KnobGeometry, KnobStyle, NORMAL_ARC_POSITION,
-    knob_with_geometry,
-};
-pub(super) use knob::{cached_param_info, knob, knob_scaled};
+pub(crate) use knob::{ArcMapping, Knob, KnobArc, KnobStyle, StepScale, ValueFormat};
+// Named by the standalone playground and geometry tests outside this module.
+#[allow(unused_imports)]
+pub(crate) use knob::KnobGeometry;
+pub(super) use knob::cached_param_info;

@@ -4,9 +4,7 @@
 //! [`finish`] then resolves drops, highlights, connection lines and the
 //! mini-knob popup once every rectangle is known.
 
-use super::{
-    Ctx, amount_step_scale, coordinate_mode, knob_style, modulation_param, theme, widgets,
-};
+use super::{Ctx, amount_knob_spec, coordinate_mode, modulation_param, theme, widgets};
 use crate::operator_coordinates::CoordinateMode;
 use crate::plugin::OrbitFmParamsParamId as P;
 use truce::core::editor::PluginContextReadF32;
@@ -419,31 +417,17 @@ fn mini_knob(
     hovered_source: &mut Option<Source>,
 ) {
     let mode = coordinate_mode(state, target.operator);
-    let step_scale = amount_step_scale(mode, target.destination);
-    let mut style = knob_style(ui);
-    let arcs = [
-        widgets::KnobArc::new(-150.0, 150.0, 0.5, widgets::NORMAL_ARC_POSITION),
-        widgets::KnobArc::new(-150.0, 150.0, 0.5, widgets::FRACTIONAL_ARC_POSITION)
-            .with_geometry(-4.0, 0.5),
-    ];
-    let arcs = if mode == CoordinateMode::TuneOctave && target.destination == TUNE {
-        &arcs[..]
-    } else {
-        &arcs[..1]
-    };
-    style.active_arc_color = source_color(source);
-    if mode == CoordinateMode::TuneOctave && target.destination == TUNE {
-        style.text_decimals = Some(2);
-    }
+    let spec = amount_knob_spec(ui, mode, target.destination, source_color(source));
     ui.vertical(|ui| {
-        let response = widgets::knob_scaled(
-            ui,
-            state,
-            assignment_param(state, source, target),
-            step_scale,
-            arcs,
-            &style,
-            MINI_KNOB_SCALE,
+        let response = ui.add(
+            widgets::Knob::new(
+                state,
+                assignment_param(state, source, target),
+                spec.step_scale,
+                spec.arcs(),
+            )
+            .style(spec.style)
+            .scale(MINI_KNOB_SCALE),
         );
         let label = match source {
             Source::Envelope(index) => format!("Env {index}"),
