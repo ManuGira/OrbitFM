@@ -1,7 +1,10 @@
-use std::sync::Arc;
+mod param_info;
+mod scale;
 
-use truce::core::editor::PluginContextReadF32;
-use truce::params::{ParamRange, Params};
+pub use param_info::cached_param_info;
+pub use scale::StepScale;
+
+use truce::params::Params;
 use truce::prelude::PluginContext;
 
 const KNOB_SIZE: egui::Vec2 = egui::vec2(38.0, 56.0);
@@ -76,145 +79,17 @@ impl Default for KnobGeometry {
     }
 }
 
-struct CachedValues {
-    plain: Vec<f64>,
-    range: ParamRange,
-    normalized: Vec<f32>,
-}
-
-impl CachedValues {
-    fn new(values: &[f64], range: ParamRange) -> Self {
-        assert!(values.len() >= 2, "knob needs at least two discrete values");
-        assert!(
-            values.iter().all(|value| value.is_finite())
-                && values.windows(2).all(|pair| pair[0] < pair[1]),
-            "knob values must be finite and strictly increasing"
-        );
-        let normalized: Vec<f32> = values
-            .iter()
-            .map(|&value| range.normalize(value) as f32)
-            .collect();
-        assert!(
-            normalized[0] == 0.0
-                && normalized[normalized.len() - 1] == 1.0
-                && values[0] == range.denormalize(0.0)
-                && values[values.len() - 1] == range.denormalize(1.0)
-                && values.iter().all(|&plain| {
-                    (range.denormalize(range.normalize(plain)) - plain).abs()
-                        <= 1e-9 * plain.abs().max(1.0)
-                })
-                && normalized.windows(2).all(|pair| pair[0] < pair[1]),
-            "knob values must span the parameter range in normalized order"
-        );
-        Self {
-            plain: values.to_vec(),
-            range,
-            normalized,
-        }
-    }
-
-    fn matches(&self, values: &[f64], range: &ParamRange) -> bool {
-        self.plain == values && same_range(&self.range, range)
-    }
-}
-
-fn same_range(left: &ParamRange, right: &ParamRange) -> bool {
-    match (left, right) {
-        (
-            ParamRange::Linear {
-                min: left_min,
-                max: left_max,
-            },
-            ParamRange::Linear {
-                min: right_min,
-                max: right_max,
-            },
-        )
-        | (
-            ParamRange::Logarithmic {
-                min: left_min,
-                max: left_max,
-            },
-            ParamRange::Logarithmic {
-                min: right_min,
-                max: right_max,
-            },
-        ) => left_min == right_min && left_max == right_max,
-        (
-            ParamRange::Skewed {
-                min: left_min,
-                max: left_max,
-                factor: left_factor,
-            },
-            ParamRange::Skewed {
-                min: right_min,
-                max: right_max,
-                factor: right_factor,
-            },
-        ) => left_min == right_min && left_max == right_max && left_factor == right_factor,
-        (
-            ParamRange::SymmetricalSkewed {
-                min: left_min,
-                max: left_max,
-                factor: left_factor,
-                center: left_center,
-            },
-            ParamRange::SymmetricalSkewed {
-                min: right_min,
-                max: right_max,
-                factor: right_factor,
-                center: right_center,
-            },
-        ) => {
-            left_min == right_min
-                && left_max == right_max
-                && left_factor == right_factor
-                && left_center == right_center
-        }
-        (
-            ParamRange::Discrete {
-                min: left_min,
-                max: left_max,
-            },
-            ParamRange::Discrete {
-                min: right_min,
-                max: right_max,
-            },
-        ) => left_min == right_min && left_max == right_max,
-        (ParamRange::Enum { count: left }, ParamRange::Enum { count: right }) => left == right,
-        (ParamRange::Reversed(left), ParamRange::Reversed(right)) => same_range(left, right),
-        _ => false,
-    }
-}
-
-fn cached_values(
-    context: &egui::Context,
-    id: egui::Id,
-    values: &[f64],
-    range: ParamRange,
-) -> Arc<CachedValues> {
-    let cached = context.data(|data| data.get_temp::<Arc<CachedValues>>(id));
-    match cached {
-        Some(cached) if cached.matches(values, &range) => cached,
-        _ => {
-            let cached = Arc::new(CachedValues::new(values, range));
-            context.data_mut(|data| data.insert_temp(id, Arc::clone(&cached)));
-            cached
-        }
-    }
-}
-
-/// `values` contains strictly increasing plain parameter values spanning the
-/// host range. User edits snap to them; host automation need not.
+/// `step_scale` defines the snap grid for user edits; host automation may
+/// remain off-grid.
 pub fn knob<P: Params + ?Sized>(
     ui: &mut egui::Ui,
     state: &PluginContext<P>,
     id: impl Into<u32>,
-    values: &[f64],
+    step_scale: &StepScale,
     arcs: &[KnobArc],
     style: &KnobStyle,
 ) -> egui::Response {
-    knob_scaled(ui, state, id, values, arcs, style, 1.0)
+    knob_scaled(ui, state, id, step_scale, arcs, style, 1.0)
 }
 
 /// Same as [`knob`], drawn at `scale` times the default size.
@@ -222,7 +97,7 @@ pub fn knob_scaled<P: Params + ?Sized>(
     ui: &mut egui::Ui,
     state: &PluginContext<P>,
     id: impl Into<u32>,
-    values: &[f64],
+    step_scale: &StepScale,
     arcs: &[KnobArc],
     style: &KnobStyle,
     scale: f32,
@@ -231,7 +106,7 @@ pub fn knob_scaled<P: Params + ?Sized>(
         ui,
         state,
         id,
-        values,
+        step_scale,
         arcs,
         style,
         scale,
@@ -244,7 +119,7 @@ pub fn knob_with_geometry<P: Params + ?Sized>(
     ui: &mut egui::Ui,
     state: &PluginContext<P>,
     id: impl Into<u32>,
-    values: &[f64],
+    step_scale: &StepScale,
     arcs: &[KnobArc],
     style: &KnobStyle,
     scale: f32,
@@ -289,12 +164,7 @@ pub fn knob_with_geometry<P: Params + ?Sized>(
         );
     let (rect, response) = ui.allocate_exact_size(size * scale, egui::Sense::click_and_drag());
     let param_info = || {
-        state
-            .params()
-            .param_infos()
-            .into_iter()
-            .find(|info| info.id == id)
-            .expect("knob parameter must exist")
+        cached_param_info(ui.ctx(), state.params().as_ref(), id).expect("knob parameter must exist")
     };
     assert!(
         style
@@ -302,16 +172,10 @@ pub fn knob_with_geometry<P: Params + ?Sized>(
             .is_none_or(|position| position.is_finite()),
         "secondary knob position must be finite"
     );
-    let cached = cached_values(
-        ui.ctx(),
-        response.id.with("knob:values"),
-        values,
-        param_info().range,
-    );
-    let steps = &cached.normalized;
+    let range = param_info().range;
     // The editor bridge uses normalized values; Truce maps signed plain ranges.
-    let mut normalized = state.get_param(id);
-    let acc_id = ui.make_persistent_id(("knob:acc", id));
+    let mut normalized = state.bridge().get_param(id);
+    let acc_id = response.id.with("knob:drag");
 
     if !response.has_focus()
         && (response.clicked()
@@ -352,36 +216,37 @@ pub fn knob_with_geometry<P: Params + ?Sized>(
         ui.memory_mut(|memory| {
             memory
                 .data
-                .insert_temp(acc_id, knob_position(normalized, steps))
+                .insert_temp(acc_id, step_scale.position_of_normalized(normalized))
         });
     }
     if response.dragged() {
-        let previous: f32 = ui
+        let previous: f64 = ui
             .memory(|memory| memory.data.get_temp(acc_id))
-            .unwrap_or_else(|| knob_position(normalized, steps));
-        let sensitivity = if ui.input(|input| input.modifiers.shift) {
+            .unwrap_or_else(|| step_scale.position_of_normalized(normalized));
+        let sensitivity: f64 = if ui.input(|input| input.modifiers.shift) {
             0.1
         } else {
             1.0
         };
-        let position = (previous - response.drag_delta().y * sensitivity / 100.0).clamp(0.0, 1.0);
+        let position =
+            (previous - f64::from(response.drag_delta().y) * sensitivity / 100.0).clamp(0.0, 1.0);
         ui.memory_mut(|memory| memory.data.insert_temp(acc_id, position));
-        let next = knob_value(position, steps);
+        let next = step_scale.snap_to_normalized(position);
         if next != normalized {
             normalized = next;
-            state.set_param(id, f64::from(normalized));
+            state.set_param(id, next);
         }
     }
 
     if response.drag_stopped() {
         state.end_edit(id);
-        ui.memory_mut(|memory| memory.data.remove_temp::<f32>(acc_id));
+        ui.memory_mut(|memory| memory.data.remove_temp::<f64>(acc_id));
     }
 
     if response.double_clicked() {
         let info = param_info();
-        normalized = info.range.normalize(info.default_plain) as f32;
-        state.automate(id, f64::from(normalized));
+        normalized = info.range.normalize(info.default_plain);
+        state.automate(id, normalized);
     } else if response.has_focus() && !response.dragged() {
         let (up, down) = ui.input_mut(|input| {
             let modifiers = input.modifiers;
@@ -391,20 +256,10 @@ pub fn knob_with_geometry<P: Params + ?Sized>(
             )
         });
         if (up > 0) != (down > 0) {
-            let index = if up > 0 {
-                steps
-                    .partition_point(|&step| step <= normalized)
-                    .saturating_add(up - 1)
-                    .min(steps.len() - 1)
-            } else {
-                steps
-                    .partition_point(|&step| step < normalized)
-                    .saturating_sub(down)
-            };
-            let next = steps[index];
+            let next = step_scale.step_normalized(normalized, up, down);
             if next != normalized {
                 normalized = next;
-                state.automate(id, f64::from(next));
+                state.automate(id, next);
             }
         }
     }
@@ -416,8 +271,8 @@ pub fn knob_with_geometry<P: Params + ?Sized>(
             rect.top() + (geometry.radius + padding) * scale,
         );
         let radius = geometry.radius * scale;
-        let normal_position = knob_position(normalized, steps);
-        let plain = cached.range.denormalize(f64::from(normalized));
+        let normal_position = step_scale.position_of_normalized(normalized);
+        let plain = range.denormalize(normalized);
         let mut primary_angle = 0.0;
         for (index, arc) in arcs.iter().enumerate() {
             let arc_radius = radius + arc.radius_offset * scale;
@@ -427,7 +282,7 @@ pub fn knob_with_geometry<P: Params + ?Sized>(
             );
             let min_angle = angle_from_top(arc.angle_min);
             let max_angle = angle_from_top(arc.angle_max);
-            let mapped = (arc.map_position)(normal_position, plain);
+            let mapped = (arc.map_position)(normal_position as f32, plain);
             assert!(mapped.is_finite(), "knob arc mapping must be finite");
             let mapped = mapped.clamp(0.0, 1.0);
             let angle = min_angle + (max_angle - min_angle) * mapped;
@@ -464,8 +319,9 @@ pub fn knob_with_geometry<P: Params + ?Sized>(
             let primary_arc = arcs[0];
             let min_angle = angle_from_top(primary_arc.angle_min);
             let max_angle = angle_from_top(primary_arc.angle_max);
-            let secondary_angle =
-                min_angle + (max_angle - min_angle) * knob_position(position, steps);
+            let secondary_angle = min_angle
+                + (max_angle - min_angle)
+                    * step_scale.position_of_normalized(f64::from(position)) as f32;
             paint_arc(
                 &painter,
                 center,
@@ -491,7 +347,7 @@ pub fn knob_with_geometry<P: Params + ?Sized>(
                 format!(
                     "{:.*}{}{}",
                     decimals,
-                    state.get_param_plain(id),
+                    state.bridge().get_param_plain(id),
                     separator,
                     unit
                 )
@@ -511,23 +367,6 @@ pub fn knob_with_geometry<P: Params + ?Sized>(
     }
 
     response
-}
-
-fn knob_position(value: f32, steps: &[f32]) -> f32 {
-    let value = value.clamp(0.0, 1.0);
-    let index = steps.partition_point(|&step| step < value);
-    if index == 0 {
-        return 0.0;
-    }
-    if index == steps.len() {
-        return 1.0;
-    }
-    let fraction = (value - steps[index - 1]) / (steps[index] - steps[index - 1]);
-    (index as f32 - 1.0 + fraction) / (steps.len() - 1) as f32
-}
-
-fn knob_value(position: f32, steps: &[f32]) -> f32 {
-    steps[(position * (steps.len() - 1) as f32).round() as usize]
 }
 
 fn angle_from_top(degrees: f32) -> f32 {
@@ -561,20 +400,7 @@ fn paint_arc(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
-    use truce::params::ParamRange;
-
-    use super::{
-        FRACTIONAL_ARC_POSITION, NORMAL_ARC_POSITION, cached_values, knob_position, knob_value,
-    };
-
-    #[test]
-    fn discrete_position_interpolates_off_grid_values_and_snaps_edits() {
-        let steps = [0.0, 0.1, 0.5, 1.0];
-        assert!((knob_position(0.3, &steps) - 0.5).abs() < 1e-6);
-        assert_eq!(knob_value(0.36, &steps), 0.1);
-    }
+    use super::{FRACTIONAL_ARC_POSITION, NORMAL_ARC_POSITION};
 
     #[test]
     fn arc_position_mappers_support_normal_and_fractional_turns() {
@@ -582,33 +408,5 @@ mod tests {
         assert_eq!(FRACTIONAL_ARC_POSITION(0.25, 0.25), 0.75);
         assert_eq!(FRACTIONAL_ARC_POSITION(0.25, -0.25), 0.25);
         assert_eq!(FRACTIONAL_ARC_POSITION(0.25, 0.0), 0.5);
-    }
-
-    #[test]
-    fn mapping_cache_reuses_unchanged_values_and_refreshes_when_inputs_change() {
-        let context = egui::Context::default();
-        let id = egui::Id::new("knob mapping");
-        let linear = ParamRange::Linear {
-            min: -1.0,
-            max: 1.0,
-        };
-        let first = cached_values(&context, id, &[-1.0, 0.0, 1.0], linear);
-        let reused = cached_values(&context, id, &[-1.0, 0.0, 1.0], linear);
-        assert!(Arc::ptr_eq(&first, &reused));
-        let changed = cached_values(&context, id, &[-1.0, 0.5, 1.0], linear);
-        assert!(!Arc::ptr_eq(&first, &changed));
-        assert_eq!(changed.normalized, [0.0, 0.75, 1.0]);
-        let skewed = cached_values(
-            &context,
-            id,
-            &[-1.0, 0.5, 1.0],
-            ParamRange::Skewed {
-                min: -1.0,
-                max: 1.0,
-                factor: 2.0,
-            },
-        );
-        assert!(!Arc::ptr_eq(&changed, &skewed));
-        assert_eq!(skewed.normalized, [0.0, 0.5625, 1.0]);
     }
 }

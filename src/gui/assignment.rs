@@ -4,7 +4,9 @@
 //! [`finish`] then resolves drops, highlights, connection lines and the
 //! mini-knob popup once every rectangle is known.
 
-use super::{Ctx, amount_values, coordinate_mode, knob_style, modulation_param, theme, widgets};
+use super::{
+    Ctx, amount_step_scale, coordinate_mode, knob_style, modulation_param, theme, widgets,
+};
 use crate::operator_coordinates::CoordinateMode;
 use crate::plugin::OrbitFmParamsParamId as P;
 use truce::core::editor::PluginContextReadF32;
@@ -417,7 +419,7 @@ fn mini_knob(
     hovered_source: &mut Option<Source>,
 ) {
     let mode = coordinate_mode(state, target.operator);
-    let values = amount_values(mode, target.destination);
+    let step_scale = amount_step_scale(mode, target.destination);
     let mut style = knob_style(ui);
     let arcs = [
         widgets::KnobArc::new(-150.0, 150.0, 0.5, widgets::NORMAL_ARC_POSITION),
@@ -438,7 +440,7 @@ fn mini_knob(
             ui,
             state,
             assignment_param(state, source, target),
-            values,
+            step_scale,
             arcs,
             &style,
             MINI_KNOB_SCALE,
@@ -465,7 +467,7 @@ fn mini_knob(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gui::{EditorTab, editor_contents, refresh, test_support};
+    use crate::gui::{EditorTab, amount_values, editor_contents, refresh, test_support};
     use crate::plugin::OrbitFmParams;
 
     const SIZE: egui::Vec2 = egui::vec2(1040.0, 900.0);

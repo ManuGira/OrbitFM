@@ -1,5 +1,6 @@
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
+use truce::params::ParamRange;
 use truce::prelude::*;
 use truce_egui::EguiEditor;
 
@@ -95,6 +96,26 @@ static XY_AMOUNT_VALUES: [f64; 10641] = {
     }
     values
 };
+
+fn linear_step_scale(values: &[f64], min: f64, max: f64) -> widgets::StepScale {
+    widgets::StepScale::new(values, ParamRange::Linear { min, max })
+        .expect("knob value table must match its host range")
+}
+
+static UNIT_SCALE: LazyLock<widgets::StepScale> =
+    LazyLock::new(|| linear_step_scale(&UNIT_VALUES, 0.0, 1.0));
+static PITCH_SCALE: LazyLock<widgets::StepScale> =
+    LazyLock::new(|| linear_step_scale(&PITCH_VALUES, -64.0, 64.0));
+static COORDINATE_SCALE: LazyLock<widgets::StepScale> =
+    LazyLock::new(|| linear_step_scale(&COORDINATE_VALUES, -266.0, 266.0));
+static ENVELOPE_SCALE: LazyLock<widgets::StepScale> =
+    LazyLock::new(|| linear_step_scale(&ENVELOPE_VALUES, 0.001, 10.0));
+static MATRIX_SCALE: LazyLock<widgets::StepScale> =
+    LazyLock::new(|| linear_step_scale(&MATRIX_VALUES, -1.0, 1.0));
+static TUNE_AMOUNT_SCALE: LazyLock<widgets::StepScale> =
+    LazyLock::new(|| linear_step_scale(&TUNE_AMOUNT_VALUES, -128.0, 128.0));
+static XY_AMOUNT_SCALE: LazyLock<widgets::StepScale> =
+    LazyLock::new(|| linear_step_scale(&XY_AMOUNT_VALUES, -532.0, 532.0));
 const MODULATION_ROWS: [(&str, [Option<P>; 16]); 8] = [
     (
         "Op 0",
@@ -339,11 +360,23 @@ fn modulation_param(
 }
 
 /// Discrete values of a modulation amount knob, matching its host range.
+#[cfg(test)]
 fn amount_values(mode: crate::operator_coordinates::CoordinateMode, slot: usize) -> &'static [f64] {
     match (mode, slot) {
         (crate::operator_coordinates::CoordinateMode::TuneOctave, 2) => &TUNE_AMOUNT_VALUES,
         (crate::operator_coordinates::CoordinateMode::Xy, 2 | 3) => &XY_AMOUNT_VALUES,
         _ => &MATRIX_VALUES,
+    }
+}
+
+fn amount_step_scale(
+    mode: crate::operator_coordinates::CoordinateMode,
+    slot: usize,
+) -> &'static widgets::StepScale {
+    match (mode, slot) {
+        (crate::operator_coordinates::CoordinateMode::TuneOctave, 2) => &TUNE_AMOUNT_SCALE,
+        (crate::operator_coordinates::CoordinateMode::Xy, 2 | 3) => &XY_AMOUNT_SCALE,
+        _ => &MATRIX_SCALE,
     }
 }
 
@@ -408,15 +441,15 @@ fn main_knob_with_color(
     active_arc_color: Option<egui::Color32>,
     modulation: Option<f32>,
 ) -> egui::Response {
-    let (values, center_index): (&[f64], usize) = match range {
-        MainKnobRange::Unit => (&UNIT_VALUES, 0),
-        MainKnobRange::Bipolar => (&MATRIX_VALUES, 100),
-        MainKnobRange::EnvelopeTime => (&ENVELOPE_VALUES, 0),
-        MainKnobRange::Pitch => (&PITCH_VALUES, 6400),
-        MainKnobRange::Coordinate => (&COORDINATE_VALUES, 26600),
+    let (step_scale, center_index): (&widgets::StepScale, usize) = match range {
+        MainKnobRange::Unit => (&UNIT_SCALE, 0),
+        MainKnobRange::Bipolar => (&MATRIX_SCALE, 100),
+        MainKnobRange::EnvelopeTime => (&ENVELOPE_SCALE, 0),
+        MainKnobRange::Pitch => (&PITCH_SCALE, 6400),
+        MainKnobRange::Coordinate => (&COORDINATE_SCALE, 26600),
     };
     let mut style = knob_style(ui);
-    let origin = center_index as f32 / (values.len() - 1) as f32;
+    let origin = center_index as f32 / (step_scale.len() - 1) as f32;
     let arcs = [
         widgets::KnobArc::new(-135.0, 135.0, origin, widgets::NORMAL_ARC_POSITION),
         widgets::KnobArc::new(-135.0, 135.0, 0.5, widgets::FRACTIONAL_ARC_POSITION)
@@ -435,11 +468,7 @@ fn main_knob_with_color(
     }
     if let Some(modulation) = modulation {
         let id: u32 = id.into();
-        let info = state
-            .params()
-            .param_infos()
-            .into_iter()
-            .find(|info| info.id == id)
+        let info = widgets::cached_param_info(ui.ctx(), state.params().as_ref(), id)
             .expect("knob parameter must exist");
         style.secondary_position = Some(
             info.range
@@ -447,7 +476,7 @@ fn main_knob_with_color(
         );
     }
     ui.vertical(|ui| {
-        let response = widgets::knob(ui, state, id, values, arcs, &style);
+        let response = widgets::knob(ui, state, id, step_scale, arcs, &style);
         ui.label(egui::RichText::new(label).small());
         response
     })
@@ -520,7 +549,7 @@ fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
                             let mode = coordinate_mode(state, operator);
                             for slot in 0..4 {
                                 if let Some(id) = modulation_param(row, operator, slot, mode) {
-                                    let values = amount_values(mode, slot);
+                                    let step_scale = amount_step_scale(mode, slot);
                                     let mut style = knob_style(ui);
                                     let arcs = [
                                         widgets::KnobArc::new(
@@ -556,7 +585,7 @@ fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
                                     {
                                         style.text_decimals = Some(2);
                                     }
-                                    widgets::knob(ui, state, id, values, arcs, &style);
+                                    widgets::knob(ui, state, id, step_scale, arcs, &style);
                                 } else {
                                     ui.label("");
                                 }

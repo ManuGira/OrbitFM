@@ -2,13 +2,16 @@
 pub(super) mod tests {
     use std::sync::{Arc, Mutex};
 
-    use truce::params::Params;
+    use truce::params::{ParamRange, Params};
     use truce::prelude::*;
 
     use super::super::{
-        Ctx, MATRIX_VALUES, MainKnobRange, assignment, operator_knob,
+        Ctx, MATRIX_SCALE, MATRIX_VALUES, MainKnobRange, TUNE_AMOUNT_SCALE, assignment,
+        operator_knob,
         test_support::{EditCall, TestBridge, test_context},
-        widgets::{FRACTIONAL_ARC_POSITION, KnobArc, KnobStyle, NORMAL_ARC_POSITION, knob},
+        widgets::{
+            FRACTIONAL_ARC_POSITION, KnobArc, KnobStyle, NORMAL_ARC_POSITION, StepScale, knob,
+        },
     };
     use crate::plugin::OrbitFmParamsParamId as P;
 
@@ -34,13 +37,13 @@ pub(super) mod tests {
         context: &egui::Context,
         state: &PluginContext<T>,
         id: impl Into<u32>,
-        values: Option<&[f64]>,
+        step_scale: Option<&StepScale>,
         input: egui::RawInput,
     ) -> egui::Rect {
         let id = id.into();
         let mut rect = None;
         let _output = context.run_ui(input, |ui| {
-            let values = values.unwrap_or(&MATRIX_VALUES);
+            let step_scale = step_scale.unwrap_or(&MATRIX_SCALE);
             let style = KnobStyle {
                 active_arc_color: egui::Color32::RED,
                 secondary_arc_color: egui::Color32::WHITE,
@@ -51,9 +54,20 @@ pub(super) mod tests {
                 secondary_position: None,
             };
             let arcs = [KnobArc::new(-150.0, 150.0, 0.5, NORMAL_ARC_POSITION)];
-            rect = Some(knob(ui, state, id, values, &arcs, &style).rect);
+            rect = Some(knob(ui, state, id, step_scale, &arcs, &style).rect);
         });
         rect.expect("knob should be rendered")
+    }
+
+    fn bipolar_step_scale(values: &[f64]) -> StepScale {
+        StepScale::new(
+            values,
+            ParamRange::Linear {
+                min: -1.0,
+                max: 1.0,
+            },
+        )
+        .unwrap()
     }
 
     fn pointer(pos: egui::Pos2, pressed: bool) -> egui::Event {
@@ -216,7 +230,7 @@ pub(super) mod tests {
                         };
                         let arcs = [KnobArc::new(-150.0, 150.0, 0.5, NORMAL_ARC_POSITION)];
                         for id in [P::Route0To1Octave, P::Route0To2Octave] {
-                            rects.push(knob(ui, &state, id, &MATRIX_VALUES, &arcs, &style).rect);
+                            rects.push(knob(ui, &state, id, &MATRIX_SCALE, &arcs, &style).rect);
                         }
                         rects.push(ui.button("Other control").rect);
                     });
@@ -312,14 +326,14 @@ pub(super) mod tests {
     fn discrete_values_snap_edits_but_preserve_off_grid_host_values() {
         let (params, state, _) = test_context();
         let id = P::Route0To1Octave;
-        let values = [-1.0, -0.8, 0.0, 1.0];
+        let step_scale = bipolar_step_scale(&[-1.0, -0.8, 0.0, 1.0]);
         let context = egui::Context::default();
         let render = |events| {
             render_with_input(
                 &context,
                 &state,
                 id,
-                Some(&values),
+                Some(&step_scale),
                 egui::RawInput {
                     events,
                     ..Default::default()
@@ -369,7 +383,7 @@ pub(super) mod tests {
     fn knob_uses_configured_colors_angles_and_origin() {
         let (params, state, _) = test_context();
         let context = egui::Context::default();
-        let values = [-1.0, -0.8, 0.0, 1.0];
+        let step_scale = bipolar_step_scale(&[-1.0, -0.8, 0.0, 1.0]);
         let style = KnobStyle {
             active_arc_color: egui::Color32::RED,
             secondary_arc_color: egui::Color32::WHITE,
@@ -382,7 +396,7 @@ pub(super) mod tests {
         let arcs = [KnobArc::new(-90.0, 90.0, 1.0 / 3.0, NORMAL_ARC_POSITION)];
         params.route_0_to_1_octave.set_value(-0.4);
         let output = context.run_ui(Default::default(), |ui| {
-            knob(ui, &state, P::Route0To1Octave, &values, &arcs, &style);
+            knob(ui, &state, P::Route0To1Octave, &step_scale, &arcs, &style);
         });
         let shapes: Vec<_> = output.shapes.iter().map(|shape| &shape.shape).collect();
         assert!(
@@ -441,7 +455,7 @@ pub(super) mod tests {
                 ui,
                 &state,
                 P::Route0To1Tune,
-                &super::super::TUNE_AMOUNT_VALUES,
+                &TUNE_AMOUNT_SCALE,
                 &arcs,
                 &style,
             );
@@ -485,16 +499,10 @@ pub(super) mod tests {
             text_decimals: None,
             secondary_position: Some(0.75),
         };
+        let step_scale = bipolar_step_scale(&[-1.0, 0.0, 1.0]);
         let arcs = [KnobArc::new(-90.0, 90.0, 0.5, NORMAL_ARC_POSITION)];
         let output = context.run_ui(Default::default(), |ui| {
-            knob(
-                ui,
-                &state,
-                P::Route0To1Octave,
-                &[-1.0, 0.0, 1.0],
-                &arcs,
-                &style,
-            );
+            knob(ui, &state, P::Route0To1Octave, &step_scale, &arcs, &style);
         });
 
         let primary = output
@@ -567,14 +575,7 @@ pub(super) mod tests {
 
         style.secondary_position = Some(0.25);
         let updated = context.run_ui(Default::default(), |ui| {
-            knob(
-                ui,
-                &state,
-                P::Route0To1Octave,
-                &[-1.0, 0.0, 1.0],
-                &arcs,
-                &style,
-            );
+            knob(ui, &state, P::Route0To1Octave, &step_scale, &arcs, &style);
         });
         let updated_secondary_pointer = updated
             .shapes
@@ -620,7 +621,7 @@ pub(super) mod tests {
                 ui,
                 &state,
                 P::Route0To1Octave,
-                &MATRIX_VALUES,
+                &MATRIX_SCALE,
                 &arcs,
                 &style,
                 1.0,
@@ -711,14 +712,7 @@ pub(super) mod tests {
         ] {
             params.route_0_to_1_octave.set_value(value);
             let output = context.run_ui(Default::default(), |ui| {
-                knob(
-                    ui,
-                    &state,
-                    P::Route0To1Octave,
-                    &MATRIX_VALUES,
-                    &arcs,
-                    &style,
-                );
+                knob(ui, &state, P::Route0To1Octave, &MATRIX_SCALE, &arcs, &style);
             });
             let needle = output
                 .shapes
@@ -759,13 +753,13 @@ pub(super) mod tests {
         let (params, state, _) = test_context();
         let context = egui::Context::default();
         let id = P::Route0To1Octave;
-        let values = [-1.0, 0.0, 0.000002, 1.0];
+        let step_scale = bipolar_step_scale(&[-1.0, 0.0, 0.000002, 1.0]);
         let render = |events| {
             render_with_input(
                 &context,
                 &state,
                 id,
-                Some(&values),
+                Some(&step_scale),
                 egui::RawInput {
                     events,
                     ..Default::default()
@@ -795,13 +789,21 @@ pub(super) mod tests {
         });
         let state = PluginContext::new(bridge.clone(), Arc::clone(&params));
         let id: u32 = OtherParamsParamId::Value.into();
+        let step_scale = StepScale::new(
+            &[0.0, 2.0, 10.0],
+            ParamRange::Linear {
+                min: 0.0,
+                max: 10.0,
+            },
+        )
+        .unwrap();
         let context = egui::Context::default();
         let render = |events| {
             render_with_input(
                 &context,
                 &state,
                 id,
-                Some(&[0.0, 2.0, 10.0]),
+                Some(&step_scale),
                 egui::RawInput {
                     events,
                     ..Default::default()
@@ -819,7 +821,7 @@ pub(super) mod tests {
             &*bridge.calls.lock().unwrap(),
             &[
                 EditCall::Begin(id),
-                EditCall::Set(id, f64::from(0.2_f32)),
+                EditCall::Set(id, 0.2),
                 EditCall::End(id)
             ]
         );

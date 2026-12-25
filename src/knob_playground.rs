@@ -1,10 +1,11 @@
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
+use truce::params::ParamRange;
 use truce::prelude::*;
 use truce_egui::EguiEditor;
 
 use crate::gui::widgets::{
-    KnobArc, KnobGeometry, KnobStyle, NORMAL_ARC_POSITION, knob_with_geometry,
+    KnobArc, KnobGeometry, KnobStyle, NORMAL_ARC_POSITION, StepScale, knob_with_geometry,
 };
 
 #[derive(Params)]
@@ -50,7 +51,7 @@ impl PluginLogic for Playground {
                         &mut columns[0],
                         state,
                         PlaygroundParamsParamId::Value,
-                        &VALUES,
+                        &STEP_SCALE,
                         &appearance.arcs,
                         &appearance.style,
                         appearance.scale,
@@ -123,6 +124,11 @@ const VALUES: [f64; 101] = {
     }
     values
 };
+
+static STEP_SCALE: LazyLock<StepScale> = LazyLock::new(|| {
+    StepScale::new(&VALUES, ParamRange::Linear { min: 0.0, max: 1.0 })
+        .expect("playground values span the unit range")
+});
 
 struct Appearance {
     style: KnobStyle,
