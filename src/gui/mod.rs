@@ -418,7 +418,7 @@ fn main_knob_with_color(
     let arcs = [
         widgets::KnobArc::new(-135.0, 135.0, origin, widgets::NORMAL_ARC_POSITION),
         widgets::KnobArc::new(-135.0, 135.0, 0.5, widgets::FRACTIONAL_ARC_POSITION)
-            .with_geometry(2.0, 0.5),
+            .with_geometry(-4.0, 0.5),
     ];
     let arcs = if range == MainKnobRange::Pitch {
         &arcs[..]
@@ -533,7 +533,7 @@ fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
                                             0.5,
                                             widgets::FRACTIONAL_ARC_POSITION,
                                         )
-                                        .with_geometry(2.0, 0.5),
+                                        .with_geometry(-4.0, 0.5),
                                     ];
                                     let arcs = if mode
                                         == crate::operator_coordinates::CoordinateMode::TuneOctave

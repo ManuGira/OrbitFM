@@ -422,7 +422,7 @@ fn mini_knob(
     let arcs = [
         widgets::KnobArc::new(-150.0, 150.0, 0.5, widgets::NORMAL_ARC_POSITION),
         widgets::KnobArc::new(-150.0, 150.0, 0.5, widgets::FRACTIONAL_ARC_POSITION)
-            .with_geometry(2.0, 0.5),
+            .with_geometry(-4.0, 0.5),
     ];
     let arcs = if mode == CoordinateMode::TuneOctave && target.destination == TUNE {
         &arcs[..]
