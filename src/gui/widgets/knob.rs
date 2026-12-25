@@ -1,16 +1,17 @@
+mod interaction;
 mod param_info;
 mod scale;
+mod scene;
 
 pub use param_info::cached_param_info;
 pub use scale::StepScale;
 
+use interaction::handle_interaction;
+use scene::{KnobLayout, SceneInput, build_scene, format_plain_with_decimals, paint_scene};
 use truce::params::Params;
 use truce::prelude::PluginContext;
 
-const KNOB_SIZE: egui::Vec2 = egui::vec2(38.0, 56.0);
-
-/// Colors and clockwise angles in degrees, with zero degrees pointing up.
-/// `secondary_position` is an optional absolute normalized host position.
+/// Colors for the knob's tracks, active arcs, preview overlay, and value text.
 pub struct KnobStyle {
     pub active_arc_color: egui::Color32,
     pub secondary_arc_color: egui::Color32,
@@ -18,11 +19,16 @@ pub struct KnobStyle {
     pub track_color: egui::Color32,
     pub text_color: egui::Color32,
     pub text_decimals: Option<usize>,
+    /// Optional modulation preview position as a normalized host value in `0..=1`.
     pub secondary_position: Option<f32>,
 }
 
-/// A concentric display arc. `map_position` receives the normal visual
-/// position and the current plain parameter value, and returns a 0..=1 position.
+/// A concentric display arc.
+///
+/// Angles are clockwise degrees with `0` pointing up. `origin` is the fraction
+/// of the angle sweep (`0..=1`) where the active arc begins. `map_position`
+/// receives the uniform step-index position (`0..=1`) and the current plain
+/// parameter value, and returns a position in `0..=1` along the arc.
 #[derive(Clone, Copy)]
 pub struct KnobArc {
     pub angle_min: f32,
@@ -55,6 +61,26 @@ impl KnobArc {
         self.width_scale = width_scale;
         self
     }
+
+    pub fn validate_for_radius(self, base_radius: f32) -> Result<(), &'static str> {
+        if !self.angle_min.is_finite()
+            || !self.angle_max.is_finite()
+            || !(self.angle_max - self.angle_min).is_finite()
+            || self.angle_max <= self.angle_min
+            || !self.origin.is_finite()
+            || !(0.0..=1.0).contains(&self.origin)
+            || !self.radius_offset.is_finite()
+            || !self.width_scale.is_finite()
+            || self.width_scale <= 0.0
+        {
+            return Err("knob arc angles, origin, and geometry must be valid");
+        }
+        let arc_radius = base_radius + self.radius_offset;
+        if !arc_radius.is_finite() || arc_radius <= 0.0 {
+            return Err("knob arc radius must be positive");
+        }
+        Ok(())
+    }
 }
 
 pub const NORMAL_ARC_POSITION: fn(f32, f64) -> f32 = |position, _plain| position;
@@ -75,6 +101,24 @@ impl Default for KnobGeometry {
             radius: 14.0,
             arc_width: 2.0,
             needle_width: 3.0,
+        }
+    }
+}
+
+impl KnobGeometry {
+    pub fn validate(self, scale: f32) -> Result<(), &'static str> {
+        if scale.is_finite()
+            && scale > 0.0
+            && self.radius.is_finite()
+            && self.radius > 0.0
+            && self.arc_width.is_finite()
+            && self.arc_width > 0.0
+            && self.needle_width.is_finite()
+            && self.needle_width > 0.0
+        {
+            Ok(())
+        } else {
+            Err("knob scale and geometry must be finite and positive")
         }
     }
 }
@@ -126,281 +170,57 @@ pub fn knob_with_geometry<P: Params + ?Sized>(
     geometry: KnobGeometry,
 ) -> egui::Response {
     let id: u32 = id.into();
-    assert!(
-        scale.is_finite()
-            && scale > 0.0
-            && geometry.radius.is_finite()
-            && geometry.radius > 0.0
-            && geometry.arc_width.is_finite()
-            && geometry.arc_width > 0.0
-            && geometry.needle_width.is_finite()
-            && geometry.needle_width > 0.0,
-        "knob scale and geometry must be finite and positive"
-    );
+    geometry
+        .validate(scale)
+        .unwrap_or_else(|message| panic!("{message}"));
     assert!(!arcs.is_empty(), "knob needs at least one display arc");
-    for arc in arcs {
-        assert!(
-            arc.angle_min.is_finite()
-                && arc.angle_max.is_finite()
-                && (arc.angle_max - arc.angle_min).is_finite()
-                && arc.angle_max > arc.angle_min
-                && arc.origin.is_finite()
-                && (0.0..=1.0).contains(&arc.origin)
-                && arc.radius_offset.is_finite()
-                && arc.width_scale.is_finite()
-                && arc.width_scale > 0.0,
-            "knob arc angles, origin, and geometry must be valid"
-        );
+    for &arc in arcs {
+        arc.validate_for_radius(geometry.radius)
+            .unwrap_or_else(|message| panic!("{message}"));
     }
-    let outer_padding = arcs
-        .iter()
-        .map(|arc| arc.radius_offset + geometry.arc_width * arc.width_scale)
-        .fold(0.0_f32, f32::max);
-    let padding = geometry.arc_width.max(3.0).max(outer_padding);
-    let size = KNOB_SIZE
-        + egui::vec2(
-            2.0 * (geometry.radius - 14.0) + 2.0 * (padding - 3.0),
-            2.0 * (geometry.radius - 14.0) + 2.0 * (padding - 3.0),
-        );
-    let (rect, response) = ui.allocate_exact_size(size * scale, egui::Sense::click_and_drag());
-    let param_info = || {
-        cached_param_info(ui.ctx(), state.params().as_ref(), id).expect("knob parameter must exist")
-    };
     assert!(
         style
             .secondary_position
             .is_none_or(|position| position.is_finite()),
         "secondary knob position must be finite"
     );
-    let range = param_info().range;
-    // The editor bridge uses normalized values; Truce maps signed plain ranges.
-    let mut normalized = state.bridge().get_param(id);
-    let acc_id = response.id.with("knob:drag");
 
-    if !response.has_focus()
-        && (response.clicked()
-            || (response.is_pointer_button_down_on()
-                && ui.input(|input| input.pointer.button_down(egui::PointerButton::Primary))))
-    {
-        response.request_focus();
-    }
-    if response.has_focus() {
-        let arrow_pressed = ui.input(|input| {
-            !input.key_pressed(egui::Key::Tab)
-                && [
-                    egui::Key::ArrowUp,
-                    egui::Key::ArrowDown,
-                    egui::Key::ArrowLeft,
-                    egui::Key::ArrowRight,
-                ]
-                .into_iter()
-                .any(|key| input.key_pressed(key))
-        });
-        ui.memory_mut(|memory| {
-            // egui can queue navigation before a newly focused widget installs its filter.
-            if arrow_pressed {
-                memory.move_focus(egui::FocusDirection::None);
-            }
-            memory.set_focus_lock_filter(
-                response.id,
-                egui::EventFilter {
-                    horizontal_arrows: true,
-                    vertical_arrows: true,
-                    ..Default::default()
-                },
-            );
-        });
-    }
-    if response.drag_started() {
-        state.begin_edit(id);
-        ui.memory_mut(|memory| {
-            memory
-                .data
-                .insert_temp(acc_id, step_scale.position_of_normalized(normalized))
-        });
-    }
-    if response.dragged() {
-        let previous: f64 = ui
-            .memory(|memory| memory.data.get_temp(acc_id))
-            .unwrap_or_else(|| step_scale.position_of_normalized(normalized));
-        let sensitivity: f64 = if ui.input(|input| input.modifiers.shift) {
-            0.1
-        } else {
-            1.0
-        };
-        let position =
-            (previous - f64::from(response.drag_delta().y) * sensitivity / 100.0).clamp(0.0, 1.0);
-        ui.memory_mut(|memory| memory.data.insert_temp(acc_id, position));
-        let next = step_scale.snap_to_normalized(position);
-        if next != normalized {
-            normalized = next;
-            state.set_param(id, next);
-        }
-    }
-
-    if response.drag_stopped() {
-        state.end_edit(id);
-        ui.memory_mut(|memory| memory.data.remove_temp::<f64>(acc_id));
-    }
-
-    if response.double_clicked() {
-        let info = param_info();
-        normalized = info.range.normalize(info.default_plain);
-        state.automate(id, normalized);
-    } else if response.has_focus() && !response.dragged() {
-        let (up, down) = ui.input_mut(|input| {
-            let modifiers = input.modifiers;
-            (
-                input.count_and_consume_key(modifiers, egui::Key::ArrowUp),
-                input.count_and_consume_key(modifiers, egui::Key::ArrowDown),
-            )
-        });
-        if (up > 0) != (down > 0) {
-            let next = step_scale.step_normalized(normalized, up, down);
-            if next != normalized {
-                normalized = next;
-                state.automate(id, next);
-            }
-        }
-    }
+    let info = cached_param_info(ui.ctx(), state.params().as_ref(), id)
+        .expect("knob parameter must exist");
+    let layout = KnobLayout::new(geometry, arcs, scale);
+    let (rect, response) = ui.allocate_exact_size(layout.size, egui::Sense::click_and_drag());
+    let default_normalized = info.range.normalize(info.default_plain);
+    let normalized = handle_interaction(ui, state, id, &response, step_scale, default_normalized);
 
     if ui.is_rect_visible(rect) {
-        let painter = ui.painter_at(rect);
-        let center = egui::pos2(
-            rect.center().x,
-            rect.top() + (geometry.radius + padding) * scale,
-        );
-        let radius = geometry.radius * scale;
-        let normal_position = step_scale.position_of_normalized(normalized);
-        let plain = range.denormalize(normalized);
-        let mut primary_angle = 0.0;
-        for (index, arc) in arcs.iter().enumerate() {
-            let arc_radius = radius + arc.radius_offset * scale;
-            assert!(
-                arc_radius > geometry.arc_width * scale,
-                "too many knob arcs for the configured radius"
-            );
-            let min_angle = angle_from_top(arc.angle_min);
-            let max_angle = angle_from_top(arc.angle_max);
-            let mapped = (arc.map_position)(normal_position as f32, plain);
-            assert!(mapped.is_finite(), "knob arc mapping must be finite");
-            let mapped = mapped.clamp(0.0, 1.0);
-            let angle = min_angle + (max_angle - min_angle) * mapped;
-            let center_angle = min_angle + (max_angle - min_angle) * arc.origin;
-            paint_arc(
-                &painter,
-                center,
-                arc_radius,
-                min_angle,
-                max_angle,
-                style.track_color,
-                geometry.arc_width * arc.width_scale,
-            );
-            paint_arc(
-                &painter,
-                center,
-                arc_radius,
-                center_angle,
-                angle,
-                style.active_arc_color,
-                geometry.arc_width * 2.0 * arc.width_scale,
-            );
-            if index == 0 {
-                primary_angle = angle;
-            }
-        }
-        let angle = primary_angle;
-        let pointer = center + egui::vec2(angle.cos(), angle.sin()) * radius * 0.7;
-        painter.line_segment(
-            [center, pointer],
-            egui::Stroke::new(geometry.needle_width, style.active_arc_color),
-        );
-        if let Some(position) = style.secondary_position {
-            let primary_arc = arcs[0];
-            let min_angle = angle_from_top(primary_arc.angle_min);
-            let max_angle = angle_from_top(primary_arc.angle_max);
-            let secondary_angle = min_angle
-                + (max_angle - min_angle)
-                    * step_scale.position_of_normalized(f64::from(position)) as f32;
-            paint_arc(
-                &painter,
-                center,
-                radius,
-                angle,
-                secondary_angle,
-                style.secondary_arc_color,
-                geometry.arc_width * 0.5,
-            );
-            let secondary_pointer =
-                center + egui::vec2(secondary_angle.cos(), secondary_angle.sin()) * radius * 0.62;
-            painter.line_segment(
-                [center, secondary_pointer],
-                egui::Stroke::new(geometry.needle_width / 3.0, style.secondary_needle_color),
-            );
-        }
+        let plain = info.range.denormalize(normalized);
         let text = style.text_decimals.map_or_else(
             || state.format_param(id),
             |decimals| {
-                let info = param_info();
-                let unit = info.unit.as_str();
-                let separator = if unit.is_empty() { "" } else { " " };
-                format!(
-                    "{:.*}{}{}",
-                    decimals,
-                    state.bridge().get_param_plain(id),
-                    separator,
-                    unit
-                )
+                format_plain_with_decimals(decimals, state.bridge().get_param_plain(id), info.unit)
             },
         );
-        let display_radius = arcs
-            .iter()
-            .map(|arc| radius + arc.radius_offset * scale)
-            .fold(radius, f32::max);
-        painter.text(
-            egui::pos2(rect.center().x, center.y + display_radius + scale),
-            egui::Align2::CENTER_TOP,
+        let scene = build_scene(SceneInput {
+            rect,
+            layout: &layout,
+            geometry,
+            arcs,
+            style,
+            step_scale,
+            normalized,
+            plain,
             text,
-            egui::FontId::proportional(9.0 * scale),
-            style.text_color,
-        );
+        })
+        .unwrap_or_else(|message| panic!("{message}"));
+        paint_scene(&ui.painter_at(rect), &scene);
     }
 
     response
 }
 
-fn angle_from_top(degrees: f32) -> f32 {
-    degrees.to_radians() - std::f32::consts::FRAC_PI_2
-}
-
-fn paint_arc(
-    painter: &egui::Painter,
-    center: egui::Pos2,
-    radius: f32,
-    start: f32,
-    end: f32,
-    color: egui::Color32,
-    width: f32,
-) {
-    let sweep = end - start;
-    if sweep.abs() < f32::EPSILON {
-        return;
-    }
-    // Overlapping turns cannot add visible coverage beyond one complete circle.
-    let sweep = sweep.clamp(-std::f32::consts::TAU, std::f32::consts::TAU);
-    let segments = ((sweep.abs() / std::f32::consts::TAU * 64.0).ceil() as usize).max(2);
-    let points = (0..=segments)
-        .map(|index| {
-            let angle = start + sweep * index as f32 / segments as f32;
-            center + egui::vec2(angle.cos(), angle.sin()) * radius
-        })
-        .collect();
-    painter.add(egui::Shape::line(points, egui::Stroke::new(width, color)));
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{FRACTIONAL_ARC_POSITION, NORMAL_ARC_POSITION};
+    use super::{FRACTIONAL_ARC_POSITION, KnobArc, KnobGeometry, NORMAL_ARC_POSITION};
 
     #[test]
     fn arc_position_mappers_support_normal_and_fractional_turns() {
@@ -408,5 +228,63 @@ mod tests {
         assert_eq!(FRACTIONAL_ARC_POSITION(0.25, 0.25), 0.75);
         assert_eq!(FRACTIONAL_ARC_POSITION(0.25, -0.25), 0.25);
         assert_eq!(FRACTIONAL_ARC_POSITION(0.25, 0.0), 0.5);
+    }
+
+    #[test]
+    fn geometry_validation_rejects_non_finite_or_non_positive_values() {
+        assert!(KnobGeometry::default().validate(1.0).is_ok());
+        for scale in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            assert!(KnobGeometry::default().validate(scale).is_err());
+        }
+        for geometry in [
+            KnobGeometry {
+                radius: 0.0,
+                ..KnobGeometry::default()
+            },
+            KnobGeometry {
+                radius: f32::NAN,
+                ..KnobGeometry::default()
+            },
+            KnobGeometry {
+                arc_width: 0.0,
+                ..KnobGeometry::default()
+            },
+            KnobGeometry {
+                needle_width: f32::INFINITY,
+                ..KnobGeometry::default()
+            },
+        ] {
+            assert!(geometry.validate(1.0).is_err());
+        }
+    }
+
+    #[test]
+    fn arc_validation_is_independent_of_viewport_and_checks_radii() {
+        assert!(
+            KnobArc::new(-135.0, 135.0, 0.5, NORMAL_ARC_POSITION)
+                .validate_for_radius(14.0)
+                .is_ok()
+        );
+        assert!(
+            KnobArc::new(90.0, 90.0, 0.5, NORMAL_ARC_POSITION)
+                .validate_for_radius(14.0)
+                .is_err()
+        );
+        assert!(
+            KnobArc::new(-f32::MAX, f32::MAX, 0.5, NORMAL_ARC_POSITION)
+                .validate_for_radius(14.0)
+                .is_err()
+        );
+        assert!(
+            KnobArc::new(-90.0, 90.0, 1.5, NORMAL_ARC_POSITION)
+                .validate_for_radius(14.0)
+                .is_err()
+        );
+        assert!(
+            KnobArc::new(-90.0, 90.0, 0.5, NORMAL_ARC_POSITION)
+                .with_geometry(-14.0, 1.0)
+                .validate_for_radius(14.0)
+                .is_err()
+        );
     }
 }

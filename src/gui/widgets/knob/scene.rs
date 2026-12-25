@@ -1,0 +1,466 @@
+use truce::params::ParamUnit;
+
+use super::{KnobArc, KnobGeometry, KnobStyle, StepScale};
+
+const DEFAULT_SIZE: egui::Vec2 = egui::vec2(38.0, 56.0);
+const DEFAULT_RADIUS: f32 = 14.0;
+const DEFAULT_PADDING: f32 = 3.0;
+const BASE_FONT_SIZE: f32 = 9.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ArcStroke {
+    pub center: egui::Pos2,
+    pub radius: f32,
+    /// Radians in egui's coordinate system (zero along +x, positive clockwise).
+    pub start_angle: f32,
+    pub end_angle: f32,
+    pub color: egui::Color32,
+    pub width: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LineStroke {
+    pub start: egui::Pos2,
+    pub end: egui::Pos2,
+    pub color: egui::Color32,
+    pub width: f32,
+}
+
+/// One display arc's track and (when non-degenerate) active sweep.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArcScene {
+    pub track: ArcStroke,
+    pub active: Option<ArcStroke>,
+}
+
+/// Complete list of primitives to paint for one frame, with no drawing side effects.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KnobScene {
+    pub arcs: Vec<ArcScene>,
+    pub primary_needle: LineStroke,
+    pub preview_arc: Option<ArcStroke>,
+    pub preview_needle: Option<LineStroke>,
+    pub text: String,
+    pub text_pos: egui::Pos2,
+    pub font_size: f32,
+    pub text_color: egui::Color32,
+}
+
+#[derive(Debug, Clone)]
+pub struct KnobLayout {
+    pub size: egui::Vec2,
+    pub scale: f32,
+    pub center_y_offset: f32,
+    pub radius: f32,
+    pub arc_radii: Vec<f32>,
+    pub text_offset_from_center: f32,
+}
+
+impl KnobLayout {
+    pub fn new(geometry: KnobGeometry, arcs: &[KnobArc], scale: f32) -> Self {
+        let outer_padding = arcs
+            .iter()
+            .map(|arc| arc.radius_offset + geometry.arc_width * arc.width_scale)
+            .fold(0.0_f32, f32::max);
+        let padding = geometry.arc_width.max(3.0).max(outer_padding);
+        let size_delta =
+            2.0 * (geometry.radius - DEFAULT_RADIUS) + 2.0 * (padding - DEFAULT_PADDING);
+        let size = (DEFAULT_SIZE + egui::vec2(size_delta, size_delta)) * scale;
+        let radius = geometry.radius * scale;
+        let arc_radii: Vec<f32> = arcs
+            .iter()
+            .map(|arc| radius + arc.radius_offset * scale)
+            .collect();
+        let display_radius = arc_radii.iter().copied().fold(radius, f32::max);
+        Self {
+            size,
+            scale,
+            center_y_offset: (geometry.radius + padding) * scale,
+            radius,
+            arc_radii,
+            text_offset_from_center: display_radius + scale,
+        }
+    }
+}
+
+pub struct SceneInput<'a> {
+    pub rect: egui::Rect,
+    pub layout: &'a KnobLayout,
+    pub geometry: KnobGeometry,
+    pub arcs: &'a [KnobArc],
+    pub style: &'a KnobStyle,
+    pub step_scale: &'a StepScale,
+    pub normalized: f64,
+    pub plain: f64,
+    pub text: String,
+}
+
+pub fn build_scene(input: SceneInput<'_>) -> Result<KnobScene, &'static str> {
+    let SceneInput {
+        rect,
+        layout,
+        geometry,
+        arcs,
+        style,
+        step_scale,
+        normalized,
+        plain,
+        text,
+    } = input;
+    let center = egui::pos2(rect.center().x, rect.top() + layout.center_y_offset);
+    let radius = layout.radius;
+    let normal_position = step_scale.position_of_normalized(normalized);
+
+    let mut arc_scenes = Vec::with_capacity(arcs.len());
+    let mut primary_angle = 0.0_f32;
+    for (index, (arc, &arc_radius)) in arcs.iter().zip(&layout.arc_radii).enumerate() {
+        let min_angle = angle_from_top(arc.angle_min);
+        let max_angle = angle_from_top(arc.angle_max);
+        let mapped = (arc.map_position)(normal_position as f32, plain);
+        if !mapped.is_finite() {
+            return Err("knob arc mapping must be finite");
+        }
+        let mapped = mapped.clamp(0.0, 1.0);
+        let angle = min_angle + (max_angle - min_angle) * mapped;
+        let center_angle = min_angle + (max_angle - min_angle) * arc.origin;
+        if index == 0 {
+            primary_angle = angle;
+        }
+        let active = non_degenerate_arc(
+            center,
+            arc_radius,
+            center_angle,
+            angle,
+            style.active_arc_color,
+            geometry.arc_width * 2.0 * arc.width_scale,
+        );
+        arc_scenes.push(ArcScene {
+            track: ArcStroke {
+                center,
+                radius: arc_radius,
+                start_angle: min_angle,
+                end_angle: max_angle,
+                color: style.track_color,
+                width: geometry.arc_width * arc.width_scale,
+            },
+            active,
+        });
+    }
+
+    let primary_needle = needle(
+        center,
+        primary_angle,
+        radius * 0.7,
+        geometry.needle_width,
+        style.active_arc_color,
+    );
+
+    let (preview_arc, preview_needle) = match style.secondary_position {
+        Some(position) => {
+            let primary_arc = arcs[0];
+            let min_angle = angle_from_top(primary_arc.angle_min);
+            let max_angle = angle_from_top(primary_arc.angle_max);
+            let preview_position = step_scale.position_of_normalized(f64::from(position)) as f32;
+            let preview_angle = min_angle + (max_angle - min_angle) * preview_position;
+            (
+                non_degenerate_arc(
+                    center,
+                    radius,
+                    primary_angle,
+                    preview_angle,
+                    style.secondary_arc_color,
+                    geometry.arc_width * 0.5,
+                ),
+                Some(needle(
+                    center,
+                    preview_angle,
+                    radius * 0.62,
+                    geometry.needle_width / 3.0,
+                    style.secondary_needle_color,
+                )),
+            )
+        }
+        None => (None, None),
+    };
+
+    Ok(KnobScene {
+        arcs: arc_scenes,
+        primary_needle,
+        preview_arc,
+        preview_needle,
+        text,
+        text_pos: egui::pos2(rect.center().x, center.y + layout.text_offset_from_center),
+        font_size: BASE_FONT_SIZE * layout.scale,
+        text_color: style.text_color,
+    })
+}
+
+pub fn format_plain_with_decimals(decimals: usize, plain: f64, unit: ParamUnit) -> String {
+    let unit = unit.as_str();
+    let separator = if unit.is_empty() { "" } else { " " };
+    format!("{:.*}{}{}", decimals, plain, separator, unit)
+}
+
+fn needle(
+    center: egui::Pos2,
+    angle: f32,
+    length: f32,
+    width: f32,
+    color: egui::Color32,
+) -> LineStroke {
+    LineStroke {
+        start: center,
+        end: center + egui::vec2(angle.cos(), angle.sin()) * length,
+        color,
+        width,
+    }
+}
+
+fn non_degenerate_arc(
+    center: egui::Pos2,
+    radius: f32,
+    start_angle: f32,
+    end_angle: f32,
+    color: egui::Color32,
+    width: f32,
+) -> Option<ArcStroke> {
+    if (end_angle - start_angle).abs() < f32::EPSILON {
+        None
+    } else {
+        Some(ArcStroke {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+            color,
+            width,
+        })
+    }
+}
+
+pub fn paint_scene(painter: &egui::Painter, scene: &KnobScene) {
+    for arc in &scene.arcs {
+        paint_arc(painter, &arc.track);
+        if let Some(active) = &arc.active {
+            paint_arc(painter, active);
+        }
+    }
+    paint_line(painter, &scene.primary_needle);
+    if let Some(preview_arc) = &scene.preview_arc {
+        paint_arc(painter, preview_arc);
+    }
+    if let Some(preview_needle) = &scene.preview_needle {
+        paint_line(painter, preview_needle);
+    }
+    painter.text(
+        scene.text_pos,
+        egui::Align2::CENTER_TOP,
+        &scene.text,
+        egui::FontId::proportional(scene.font_size),
+        scene.text_color,
+    );
+}
+
+fn paint_line(painter: &egui::Painter, line: &LineStroke) {
+    painter.line_segment(
+        [line.start, line.end],
+        egui::Stroke::new(line.width, line.color),
+    );
+}
+
+fn paint_arc(painter: &egui::Painter, arc: &ArcStroke) {
+    let sweep = arc.end_angle - arc.start_angle;
+    if sweep.abs() < f32::EPSILON {
+        return;
+    }
+    // Overlapping turns cannot add visible coverage beyond one complete circle.
+    let sweep = sweep.clamp(-std::f32::consts::TAU, std::f32::consts::TAU);
+    let segments = ((sweep.abs() / std::f32::consts::TAU * 64.0).ceil() as usize).max(2);
+    let points = (0..=segments)
+        .map(|index| {
+            let angle = arc.start_angle + sweep * index as f32 / segments as f32;
+            arc.center + egui::vec2(angle.cos(), angle.sin()) * arc.radius
+        })
+        .collect();
+    painter.add(egui::Shape::line(
+        points,
+        egui::Stroke::new(arc.width, arc.color),
+    ));
+}
+
+pub fn angle_from_top(degrees: f32) -> f32 {
+    degrees.to_radians() - std::f32::consts::FRAC_PI_2
+}
+
+#[cfg(test)]
+mod tests {
+    use truce::params::{ParamRange, ParamUnit};
+
+    use super::*;
+    use crate::gui::widgets::{FRACTIONAL_ARC_POSITION, NORMAL_ARC_POSITION};
+
+    fn style() -> KnobStyle {
+        KnobStyle {
+            active_arc_color: egui::Color32::RED,
+            secondary_arc_color: egui::Color32::BLUE,
+            secondary_needle_color: egui::Color32::GREEN,
+            track_color: egui::Color32::YELLOW,
+            text_color: egui::Color32::WHITE,
+            text_decimals: None,
+            secondary_position: None,
+        }
+    }
+
+    fn bipolar_scale() -> StepScale {
+        StepScale::new(
+            &[-1.0, -0.5, 0.0, 0.5, 1.0],
+            ParamRange::Linear {
+                min: -1.0,
+                max: 1.0,
+            },
+        )
+        .unwrap()
+    }
+
+    fn build_for(
+        value_plain: f64,
+        style: &KnobStyle,
+        arcs: &[KnobArc],
+        scale: f32,
+        geometry: KnobGeometry,
+    ) -> KnobScene {
+        let layout = KnobLayout::new(geometry, arcs, scale);
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, layout.size);
+        let step_scale = bipolar_scale();
+        let range = ParamRange::Linear {
+            min: -1.0,
+            max: 1.0,
+        };
+        build_scene(SceneInput {
+            rect,
+            layout: &layout,
+            geometry,
+            arcs,
+            style,
+            step_scale: &step_scale,
+            normalized: range.normalize(value_plain),
+            plain: value_plain,
+            text: "value".to_owned(),
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn default_layout_matches_base_rect_and_center() {
+        let geometry = KnobGeometry::default();
+        let arcs = [KnobArc::new(-135.0, 135.0, 0.5, NORMAL_ARC_POSITION)];
+        let layout = KnobLayout::new(geometry, &arcs, 1.0);
+        assert_eq!(layout.size, egui::vec2(38.0, 56.0));
+        assert_eq!(layout.center_y_offset, 17.0);
+        assert_eq!(layout.arc_radii, vec![14.0]);
+    }
+
+    #[test]
+    fn arc_sweeps_run_from_origin_in_both_directions_and_vanish_at_origin() {
+        let arcs = [KnobArc::new(-90.0, 90.0, 0.5, NORMAL_ARC_POSITION)];
+        let center_angle = angle_from_top(0.0);
+
+        let zero = build_for(0.0, &style(), &arcs, 1.0, KnobGeometry::default());
+        assert!(zero.arcs[0].active.is_none());
+        assert!((zero.primary_needle.end.x - zero.primary_needle.start.x).abs() < 1e-4);
+
+        let positive = build_for(0.5, &style(), &arcs, 1.0, KnobGeometry::default());
+        let active = positive.arcs[0].active.unwrap();
+        assert!((active.start_angle - center_angle).abs() < 1e-5);
+        assert!(active.end_angle > active.start_angle);
+        assert_eq!(active.width, 4.0);
+        assert_eq!(positive.arcs[0].track.width, 2.0);
+
+        let negative = build_for(-0.5, &style(), &arcs, 1.0, KnobGeometry::default());
+        let active = negative.arcs[0].active.unwrap();
+        assert!((active.start_angle - center_angle).abs() < 1e-5);
+        assert!(active.end_angle < active.start_angle);
+    }
+
+    #[test]
+    fn secondary_arc_config_uses_its_own_mapping_radius_and_width() {
+        let arcs = [
+            KnobArc::new(-150.0, 150.0, 0.5, NORMAL_ARC_POSITION),
+            KnobArc::new(-150.0, 150.0, 0.5, FRACTIONAL_ARC_POSITION).with_geometry(2.0, 0.5),
+        ];
+        // Fractional mapper maps plain 0.25 to 0.75 of the sweep regardless of normalized 0.5.
+        let style = style();
+        let scale = StepScale::new(
+            &(-128..=128).map(|v| f64::from(v)).collect::<Vec<_>>(),
+            ParamRange::Linear {
+                min: -128.0,
+                max: 128.0,
+            },
+        )
+        .unwrap();
+        let geometry = KnobGeometry::default();
+        let layout = KnobLayout::new(geometry, &arcs, 1.0);
+        let scene = build_scene(SceneInput {
+            rect: egui::Rect::from_min_size(egui::Pos2::ZERO, layout.size),
+            layout: &layout,
+            geometry,
+            arcs: &arcs,
+            style: &style,
+            step_scale: &scale,
+            normalized: 0.5,
+            plain: 0.25,
+            text: format_plain_with_decimals(2, 0.25, ParamUnit::Semitones),
+        })
+        .unwrap();
+        assert_eq!(scene.arcs.len(), 2);
+        assert_eq!(scene.arcs[1].track.radius, 16.0);
+        assert_eq!(scene.arcs[1].track.width, 1.0);
+        let second_active = scene.arcs[1].active.unwrap();
+        let expected_end = angle_from_top(-150.0) + 300_f32.to_radians() * 0.75;
+        assert!((second_active.end_angle - expected_end).abs() < 1e-5);
+        assert_eq!(scene.text, "0.25 st");
+    }
+
+    #[test]
+    fn preview_overlay_draws_between_primary_and_preview_positions() {
+        let arcs = [KnobArc::new(-90.0, 90.0, 0.5, NORMAL_ARC_POSITION)];
+        let mut style = style();
+        style.secondary_position = Some(0.75);
+        let scene = build_for(0.0, &style, &arcs, 1.0, KnobGeometry::default());
+        let preview_arc = scene.preview_arc.expect("preview arc");
+        let preview_needle = scene.preview_needle.expect("preview needle");
+        assert!((preview_arc.width - 1.0).abs() < 1e-6);
+        assert!((preview_needle.width - 1.0).abs() < 1e-6);
+        assert!(preview_needle.end.x > preview_needle.start.x);
+    }
+
+    #[test]
+    fn scene_rejects_non_finite_mapper_output() {
+        fn nan_mapper(_: f32, _: f64) -> f32 {
+            f32::NAN
+        }
+        let arcs = [KnobArc::new(-90.0, 90.0, 0.5, nan_mapper)];
+        let layout = KnobLayout::new(KnobGeometry::default(), &arcs, 1.0);
+        let result = build_scene(SceneInput {
+            rect: egui::Rect::from_min_size(egui::Pos2::ZERO, layout.size),
+            layout: &layout,
+            geometry: KnobGeometry::default(),
+            arcs: &arcs,
+            style: &style(),
+            step_scale: &bipolar_scale(),
+            normalized: 0.5,
+            plain: 0.0,
+            text: String::new(),
+        });
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn custom_decimals_format_with_unit_and_unitless() {
+        assert_eq!(
+            format_plain_with_decimals(2, 12.25, ParamUnit::Semitones),
+            "12.25 st"
+        );
+        assert_eq!(format_plain_with_decimals(1, 0.5, ParamUnit::None), "0.5");
+    }
+}
