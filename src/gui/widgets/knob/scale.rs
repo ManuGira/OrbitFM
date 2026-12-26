@@ -60,8 +60,9 @@ impl StepScale {
         self.normalized_steps[index]
     }
 
-    /// Returns the next/previous step's host-normalized value for arrow presses.
-    /// Simultaneous up and down presses cancel out.
+    /// Steps `up` grid steps upward or `down` grid steps downward from a
+    /// host-normalized value, matching repeated single-step presses including
+    /// endpoint clamping. Simultaneous up and down counts cancel out.
     pub fn step_normalized(&self, normalized: f64, up: usize, down: usize) -> f64 {
         if (up > 0) == (down > 0) {
             return normalized;

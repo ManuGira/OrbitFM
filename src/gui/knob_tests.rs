@@ -700,7 +700,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn horizontal_arrows_move_focus_between_knobs_while_vertical_arrows_edit() {
+    fn horizontal_arrows_jump_ten_steps_and_keep_focus_until_tab() {
         let (params, state, _) = test_context();
         let context = egui::Context::default();
         let frame = |events: Vec<egui::Event>| {
@@ -733,32 +733,62 @@ pub(super) mod tests {
         frame(vec![pointer(first, false)]);
         assert!(context.memory(|memory| memory.has_focus(ids[0])));
 
-        frame(vec![key(egui::Key::ArrowUp)]);
-        assert!((params.route_0_to_1_octave.read() - 0.01).abs() < 1e-6);
-        assert!(context.memory(|memory| memory.has_focus(ids[0])));
-
+        // On a -1..=1 scale with 0.01 steps, one Right press equals ten Up presses (0.1 plain).
         frame(vec![key(egui::Key::ArrowRight)]);
-        assert!(!context.memory(|memory| memory.has_focus(ids[0])));
-        assert!(context.memory(|memory| memory.has_focus(ids[1])));
-        assert!((params.route_0_to_1_octave.read() - 0.01).abs() < 1e-6);
-        assert_eq!(params.route_0_to_2_octave.read(), 0.0);
-
-        frame(vec![key(egui::Key::ArrowUp)]);
-        assert!((params.route_0_to_2_octave.read() - 0.01).abs() < 1e-6);
-        assert!(context.memory(|memory| memory.has_focus(ids[1])));
-
-        frame(vec![key(egui::Key::ArrowLeft)]);
+        assert!((params.route_0_to_1_octave.read() - 0.1).abs() < 1e-6);
         assert!(context.memory(|memory| memory.has_focus(ids[0])));
         assert!(!context.memory(|memory| memory.has_focus(ids[1])));
-        assert!((params.route_0_to_2_octave.read() - 0.01).abs() < 1e-6);
-        assert!((params.route_0_to_1_octave.read() - 0.01).abs() < 1e-6);
+        assert_eq!(params.route_0_to_2_octave.read(), 0.0);
 
-        frame(vec![key(egui::Key::ArrowDown)]);
-        assert!(params.route_0_to_1_octave.read().abs() < 1e-6);
+        frame(vec![key(egui::Key::ArrowRight)]);
+        assert!((params.route_0_to_1_octave.read() - 0.2).abs() < 1e-6);
         assert!(context.memory(|memory| memory.has_focus(ids[0])));
 
+        // Two Right events in one frame (key repeat) jump twenty unit steps (0.2 plain).
+        frame(vec![key(egui::Key::ArrowRight), key(egui::Key::ArrowRight)]);
+        assert!((params.route_0_to_1_octave.read() - 0.4).abs() < 1e-6);
+
+        frame(vec![key(egui::Key::ArrowLeft)]);
+        assert!((params.route_0_to_1_octave.read() - 0.3).abs() < 1e-6);
+        assert!(context.memory(|memory| memory.has_focus(ids[0])));
+
+        // Up and Down still step by one unit step.
+        frame(vec![key(egui::Key::ArrowUp)]);
+        assert!((params.route_0_to_1_octave.read() - 0.31).abs() < 1e-6);
+        frame(vec![key(egui::Key::ArrowDown)]);
+        assert!((params.route_0_to_1_octave.read() - 0.3).abs() < 1e-6);
+        assert!(context.memory(|memory| memory.has_focus(ids[0])));
+        assert_eq!(params.route_0_to_2_octave.read(), 0.0);
+
+        // Jumps clamp at the host grid endpoints without moving focus.
+        params.route_0_to_1_octave.set_value(0.95);
+        frame(vec![key(egui::Key::ArrowRight)]);
+        assert!((params.route_0_to_1_octave.read() - 1.0).abs() < 1e-6);
+        params.route_0_to_1_octave.set_value(-0.95);
+        frame(vec![key(egui::Key::ArrowLeft)]);
+        assert!((params.route_0_to_1_octave.read() + 1.0).abs() < 1e-6);
+        assert!(context.memory(|memory| memory.has_focus(ids[0])));
+
+        // Tab moves focus to the next knob; Left/Right then adjust that knob instead.
         frame(vec![key(egui::Key::Tab)]);
         assert!(!context.memory(|memory| memory.has_focus(ids[0])));
+        assert!(context.memory(|memory| memory.has_focus(ids[1])));
+        frame(vec![key(egui::Key::ArrowRight)]);
+        assert!((params.route_0_to_2_octave.read() - 0.1).abs() < 1e-6);
+        assert!((params.route_0_to_1_octave.read() + 1.0).abs() < 1e-6);
+        assert!(context.memory(|memory| memory.has_focus(ids[1])));
+
+        // Clicking another knob and pressing Left in the very same frame keeps
+        // focus on the clicked knob and applies the 10-step Left jump.
+        params.route_0_to_1_octave.set_value(0.5);
+        frame(vec![
+            egui::Event::PointerMoved(first),
+            pointer(first, true),
+            key(egui::Key::ArrowLeft),
+        ]);
+        assert!(context.memory(|memory| memory.has_focus(ids[0])));
+        assert!(!context.memory(|memory| memory.has_focus(ids[1])));
+        assert!((params.route_0_to_1_octave.read() - 0.4).abs() < 1e-6);
     }
 
     #[test]
@@ -865,7 +895,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn modified_arrow_keys_do_not_step_value() {
+    fn modified_arrow_keys_do_not_step_value_or_move_focus() {
         let (params, state, bridge) = test_context();
         let context = egui::Context::default();
         let id = P::Route0To1Octave;
@@ -878,36 +908,48 @@ pub(super) mod tests {
         );
         render_knob(&context, &state, id, vec![pointer(pos, false)]);
 
-        let arrow_with = |modifiers| egui::Event::Key {
-            key: egui::Key::ArrowUp,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers,
-        };
-        render_knob(
-            &context,
-            &state,
-            id,
-            vec![arrow_with(egui::Modifiers {
-                ctrl: true,
-                ..Default::default()
-            })],
-        );
-        render_knob(
-            &context,
-            &state,
-            id,
-            vec![arrow_with(egui::Modifiers {
-                shift: true,
-                ..Default::default()
-            })],
-        );
+        for key in [
+            egui::Key::ArrowUp,
+            egui::Key::ArrowDown,
+            egui::Key::ArrowLeft,
+            egui::Key::ArrowRight,
+        ] {
+            for modifiers in [
+                egui::Modifiers {
+                    ctrl: true,
+                    ..Default::default()
+                },
+                egui::Modifiers {
+                    shift: true,
+                    ..Default::default()
+                },
+                egui::Modifiers {
+                    alt: true,
+                    ..Default::default()
+                },
+            ] {
+                render_knob(
+                    &context,
+                    &state,
+                    id,
+                    vec![egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                    }],
+                );
+            }
+        }
         assert!(params.route_0_to_1_octave.read().abs() < 1e-6);
         assert!(bridge.calls.lock().unwrap().is_empty());
 
+        // Plain arrow keys still step the knob, proving focus stayed put.
         render_knob(&context, &state, id, vec![key(egui::Key::ArrowUp)]);
         assert!((params.route_0_to_1_octave.read() - 0.01).abs() < 1e-6);
+        render_knob(&context, &state, id, vec![key(egui::Key::ArrowRight)]);
+        assert!((params.route_0_to_1_octave.read() - 0.11).abs() < 1e-6);
     }
 
     #[test]

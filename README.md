@@ -31,11 +31,12 @@ Each tab scrolls horizontally and
 vertically when the window is too small to show all controls.
 
 Knobs can be dragged vertically; hold Shift for finer adjustment.
-Double-click to reset a knob. Click or drag it to focus it, then use the up and
-down arrow keys to move to the next value. Focus remains on the knob during
-up/down adjustments; left/right arrows move focus to neighboring controls, and
-clicking another control or using Tab also moves focus. Main-tab knobs use
-270-degree tracks (-135 to 135 degrees); matrix and assignment mini-knobs use
+Double-click to reset a knob. Click or drag it to focus it, then use Up/Down
+arrow keys to move by one value step, or Right/Left arrows to jump ten steps
+up/down (equivalent to ten Up/Down presses). Focus remains on the knob for all
+arrow-key adjustments; only clicking another control or using Tab (or Shift+Tab)
+moves focus. Main-tab knobs use 270-degree tracks (-135 to 135 degrees); matrix
+and assignment mini-knobs use
 300-degree tracks (-150 to 150 degrees). Pitch knobs on the Main tab and Tune
 amount knobs in Tune/Octave mode draw a concentric fractional-semitone sub-arc
 and show two decimal places; operator-panel coordinate knobs can also show a

@@ -58,7 +58,7 @@ impl PluginLogic for Playground {
                         .preview_position(appearance.preview_position),
                     );
                     columns[0].label(
-                        "Drag or press Up/Down to adjust, Left/Right to move focus, or double-click to reset.",
+                        "Drag or press Up/Down to adjust (Left/Right jumps 10 steps), or double-click to reset.",
                     );
 
                     let ui = &mut columns[1];

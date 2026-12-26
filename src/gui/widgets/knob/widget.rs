@@ -10,7 +10,9 @@ use super::{KnobArc, KnobGeometry, KnobStyle, StepScale, ValueFormat, cached_par
 /// Drag vertically to adjust (hold Shift for 0.1x fine adjustment). Edits snap
 /// to the `step_scale` grid, while host automation may remain off-grid and is
 /// never overwritten by rendering. Double-click resets to the parameter default;
-/// unmodified Up/Down arrows step the focused knob and Left/Right move focus.
+/// unmodified Up/Down arrows step the focused knob by one grid value and Left/Right
+/// arrows jump ten grid values (equivalent to ten Up/Down presses). Focus moves
+/// via clicking another control or Tab, not via arrow keys.
 pub struct Knob<'a, P: Params + ?Sized> {
     state: &'a PluginContext<P>,
     id: u32,

@@ -9,6 +9,7 @@ use super::StepScale;
 
 const DRAG_PIXELS_PER_FULL_TURN: f64 = 100.0;
 const FINE_DRAG_FACTOR: f64 = 0.1;
+const HORIZONTAL_STEP_MULTIPLIER: usize = 10;
 
 /// Input events relevant to one knob on one frame, in plain data so the
 /// state machine can be tested without egui or a plugin bridge.
@@ -23,6 +24,8 @@ pub struct KnobInput {
     pub focused: bool,
     pub up_presses: usize,
     pub down_presses: usize,
+    pub left_presses: usize,
+    pub right_presses: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -97,15 +100,25 @@ impl KnobInteraction {
             commands.push(command);
         }
 
+        let up_steps = input.up_presses.saturating_add(
+            input
+                .right_presses
+                .saturating_mul(HORIZONTAL_STEP_MULTIPLIER),
+        );
+        let down_steps = input.down_presses.saturating_add(
+            input
+                .left_presses
+                .saturating_mul(HORIZONTAL_STEP_MULTIPLIER),
+        );
         if input.double_clicked && self.active_drag.is_none() {
             normalized = default_normalized;
             commands.push(KnobCommand::Automate(normalized));
         } else if input.focused
             && self.active_drag.is_none()
             && !input.dragged
-            && ((input.up_presses > 0) != (input.down_presses > 0))
+            && ((up_steps > 0) != (down_steps > 0))
         {
-            let next = step_scale.step_normalized(normalized, input.up_presses, input.down_presses);
+            let next = step_scale.step_normalized(normalized, up_steps, down_steps);
             if next != normalized {
                 normalized = next;
                 commands.push(KnobCommand::Automate(next));
@@ -200,21 +213,24 @@ fn apply_focus(ui: &mut egui::Ui, response: &egui::Response) {
         response.request_focus();
     }
     if response.has_focus() {
-        let plain_vertical_arrow = ui.input(|input| {
+        let plain_step_arrow = ui.input(|input| {
             !input.modifiers.any()
                 && (input.key_pressed(egui::Key::ArrowUp)
-                    || input.key_pressed(egui::Key::ArrowDown))
+                    || input.key_pressed(egui::Key::ArrowDown)
+                    || input.key_pressed(egui::Key::ArrowLeft)
+                    || input.key_pressed(egui::Key::ArrowRight))
         });
         ui.memory_mut(|memory| {
-            // egui can queue vertical focus navigation before a newly focused widget
-            // installs its filter. Horizontal arrows are left alone so egui moves
-            // focus to neighboring controls.
-            if plain_vertical_arrow {
+            // egui can queue arrow-key focus navigation before a newly focused
+            // widget installs its filter. Only unmodified arrow presses cancel
+            // that queued navigation; Tab is never touched.
+            if plain_step_arrow {
                 memory.move_focus(egui::FocusDirection::None);
             }
             memory.set_focus_lock_filter(
                 response.id,
                 egui::EventFilter {
+                    horizontal_arrows: true,
                     vertical_arrows: true,
                     ..Default::default()
                 },
@@ -226,15 +242,17 @@ fn apply_focus(ui: &mut egui::Ui, response: &egui::Response) {
 fn sample_input(ui: &mut egui::Ui, response: &egui::Response) -> KnobInput {
     let dragged = response.dragged_by(egui::PointerButton::Primary);
     let focused = response.has_focus();
-    let (up_presses, down_presses) = if focused && !dragged {
+    let [up_presses, down_presses, left_presses, right_presses] = if focused && !dragged {
         ui.input_mut(|input| {
-            (
+            [
                 take_plain_key(input, egui::Key::ArrowUp),
                 take_plain_key(input, egui::Key::ArrowDown),
-            )
+                take_plain_key(input, egui::Key::ArrowLeft),
+                take_plain_key(input, egui::Key::ArrowRight),
+            ]
         })
     } else {
-        (0, 0)
+        [0; 4]
     };
     let drag_delta_y = if dragged {
         f64::from(response.drag_delta().y)
@@ -252,6 +270,8 @@ fn sample_input(ui: &mut egui::Ui, response: &egui::Response) -> KnobInput {
         focused,
         up_presses,
         down_presses,
+        left_presses,
+        right_presses,
     }
 }
 
@@ -527,6 +547,166 @@ mod tests {
         );
         assert_eq!(reset.normalized, 0.2);
         assert_eq!(reset.commands, vec![KnobCommand::Automate(0.2)]);
+    }
+
+    #[test]
+    fn horizontal_arrows_jump_ten_steps_and_clamp_without_losing_focus_gate() {
+        let scale = unit_scale();
+        let mut interaction = KnobInteraction::default();
+
+        let right = interaction.update(
+            KnobInput {
+                focused: true,
+                right_presses: 1,
+                ..Default::default()
+            },
+            &scale,
+            0.2,
+            0.5,
+        );
+        assert!((right.normalized - 0.3).abs() < 1e-12);
+        assert_eq!(right.commands.len(), 1);
+
+        let left = interaction.update(
+            KnobInput {
+                focused: true,
+                left_presses: 1,
+                ..Default::default()
+            },
+            &scale,
+            right.normalized,
+            0.5,
+        );
+        assert!((left.normalized - 0.2).abs() < 1e-12);
+
+        // Two Right presses in one frame (key repeat) jump twenty unit steps.
+        let repeat = interaction.update(
+            KnobInput {
+                focused: true,
+                right_presses: 2,
+                ..Default::default()
+            },
+            &scale,
+            0.2,
+            0.5,
+        );
+        assert!((repeat.normalized - 0.4).abs() < 1e-12);
+
+        // Same-direction Up + Right presses compose their step counts.
+        let combined = interaction.update(
+            KnobInput {
+                focused: true,
+                up_presses: 1,
+                right_presses: 1,
+                ..Default::default()
+            },
+            &scale,
+            0.5,
+            0.5,
+        );
+        assert!((combined.normalized - 0.61).abs() < 1e-12);
+
+        // Opposite horizontal directions cancel, matching Up + Down.
+        let cancel = interaction.update(
+            KnobInput {
+                focused: true,
+                left_presses: 1,
+                right_presses: 1,
+                ..Default::default()
+            },
+            &scale,
+            0.5,
+            0.5,
+        );
+        assert_eq!(cancel.normalized, 0.5);
+        assert!(cancel.commands.is_empty());
+
+        for (position, left_presses, right_presses, expected) in [
+            (0.95, 0, 1, 1.0),
+            (0.05, 1, 0, 0.0),
+            (1.0, 0, 1, 1.0),
+            (0.0, 1, 0, 0.0),
+        ] {
+            let outcome = interaction.update(
+                KnobInput {
+                    focused: true,
+                    left_presses,
+                    right_presses,
+                    ..Default::default()
+                },
+                &scale,
+                position,
+                0.5,
+            );
+            assert!((outcome.normalized - expected).abs() < 1e-12);
+            if position == expected {
+                assert!(outcome.commands.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn horizontal_jumps_match_ten_sequential_vertical_presses() {
+        let plain_values = [
+            -10.0, -8.0, -5.0, -3.0, -1.0, -0.4, 0.0, 0.15, 0.7, 2.0, 9.0, 25.0, 40.0, 60.0, 80.0,
+            95.0, 100.0,
+        ];
+        let scale = StepScale::new(
+            &plain_values,
+            ParamRange::Linear {
+                min: -10.0,
+                max: 100.0,
+            },
+        )
+        .unwrap();
+
+        for start_plain in [-9.5_f64, -6.2, -0.3, 0.33, 12.5, 30.0, 97.0] {
+            let start_normalized = (start_plain + 10.0) / 110.0;
+            for horizontal_input in [
+                KnobInput {
+                    focused: true,
+                    right_presses: 1,
+                    ..Default::default()
+                },
+                KnobInput {
+                    focused: true,
+                    left_presses: 1,
+                    ..Default::default()
+                },
+            ] {
+                let mut single = KnobInteraction::default();
+                let horizontal = single.update(horizontal_input, &scale, start_normalized, 0.0);
+
+                let mut repeated = KnobInteraction::default();
+                let mut sequential_normalized = start_normalized;
+                for _ in 0..10 {
+                    let step_input = if horizontal_input.right_presses > 0 {
+                        KnobInput {
+                            focused: true,
+                            up_presses: 1,
+                            ..Default::default()
+                        }
+                    } else {
+                        KnobInput {
+                            focused: true,
+                            down_presses: 1,
+                            ..Default::default()
+                        }
+                    };
+                    sequential_normalized = repeated
+                        .update(step_input, &scale, sequential_normalized, 0.0)
+                        .normalized;
+                }
+
+                assert!(
+                    (horizontal.normalized - sequential_normalized).abs() < 1e-12,
+                    "start_plain={start_plain}: jump {} != sequential {}",
+                    horizontal.normalized,
+                    sequential_normalized
+                );
+                assert!(horizontal.commands.len() <= 1);
+            }
+        }
     }
 
     #[test]
