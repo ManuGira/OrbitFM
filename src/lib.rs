@@ -16,7 +16,9 @@ mod visualization;
 pub use knob_playground::PlaygroundPlugin;
 #[cfg(all(debug_assertions, feature = "standalone", feature = "debug-sequencer"))]
 pub use plugin::enable_standalone_debug_sequencer;
-pub use plugin::{OrbitFm, OrbitFmParams};
+pub use plugin::{
+    OperatorCoordinateMode, OperatorPitchReference, OrbitFm, OrbitFmParams, OrbitFmParamsParamId,
+};
 
 truce::plugin! {
     logic: OrbitFm,
