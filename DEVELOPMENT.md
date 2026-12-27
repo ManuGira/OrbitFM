@@ -57,23 +57,21 @@ cargo clippy --locked
 cargo test --locked
 ```
 
-The test command includes the oscillator, engine, and Truce plugin tests. The
-separate **Windows rt-paranoid** job runs
-`cargo test --locked --features rt-paranoid` to evaluate Truce's real-time
-allocation guard in the existing plugin test driver.
+The test command includes the oscillator, engine, and Truce plugin tests, plus
+deterministic struct-size, heap-footprint, and callback-allocation budget checks
+run by `tests/perf_bench_smoke.rs` against a `perf-bench --mode smoke` child
+process. Truce's `assert_realtime_clean` assertions in ordinary `cargo test`
+pass vacuously; they observe allocations, frees, and locks only when the
+`rt-paranoid` feature is enabled. The separate **Windows rt-paranoid** job runs
+`cargo test --locked --features rt-paranoid` to evaluate that real-time guard.
 
-An administrator may select **Windows Rust** as a required status check in the
-`develop` branch protection rules or ruleset after it has appeared on a pull
-request. Configuring enforcement is an administrator decision. Do not require
-**Windows rt-paranoid** until its Windows runner result has been reviewed. If
-it fails or cannot run, follow up by inspecting that job's log, recording the
-failure, and resolving the runner or Truce limitation before requiring it.
-The [initial PR run](https://github.com/ManuGira/OrbitFM/actions/runs/43527615199)
-reported `action_required` with no jobs, so neither Windows test outcome was
-demonstrated. An administrator should inspect and resolve the required action,
-then rerun the workflow and review both jobs' logs, including `rt-paranoid`.
-These checks do not build or validate installed plugin bundles or exercise a
-physical audio device.
+Both **Windows Rust** and **Windows rt-paranoid** have passed on `develop` in
+recent workflow runs (verified on `ea69b25`, run
+[52107004985](https://github.com/ManuGira/OrbitFM/actions/runs/52107004985)). The
+earlier initial-run `action_required` blocker is resolved. Selecting either job
+as a required status check in the `develop` branch protection rules or ruleset
+remains an administrator decision. These checks do not build or validate
+installed plugin bundles or exercise a physical audio device.
 
 ## Standalone
 
@@ -126,7 +124,6 @@ host, and other editor events can independently repaint the interface.
 Compare CPU usage under the same audio, MIDI, window, and build-profile
 conditions when evaluating GUI optimizations.
 
-###
 ### Synthetic DSP benchmark
 
 Run the optimized benchmark from the repository root:
@@ -146,7 +143,112 @@ MIDI, GUI, and audio device; component timings cannot be added to attribute
 engine costs. Repeat comparisons under the same compiler, build flags, and
 machine conditions. Cargo's benchmark profile uses its normal target CPU;
 results may differ from the earlier `rustc` measurement using
-`-C target-cpu=x86-64-v3`.
+`-C target-cpu=x86-64-v3`. It benchmarks `SynthEngine::next_sample()` directly,
+so it omits block-boundary parameter reads and validation, oscilloscope ring
+buffer writes, pitch-snapshot atomic publication, and sub-block chunking. Treat
+`dsp_bench` as a quick engine-only diagnostic, not a measure of total plugin CPU.
+
+### Full-callback CPU and memory benchmark (`perf-bench`)
+
+Build and run the release benchmark from the repository root with the same
+`target-cpu` that `cargo truce build` uses by default on x86_64 (`x86-64-v3`):
+
+```powershell
+# Benchmark with AVX2/FMA target parity (restore RUSTFLAGS afterwards).
+$env:RUSTFLAGS = '-C target-cpu=x86-64-v3'
+cargo run --release --locked --bin perf-bench -- --out target/bench-results/latest.csv
+Remove-Item Env:RUSTFLAGS
+```
+
+Options (`--help` lists them): `--mode full` (default) or `smoke` (tiny windows
+for tests), repeatable `--scenario <name>` to run a subset, and `--out <path>`
+for the CSV output. The command prints a Markdown table and writes long-format
+CSV (`scenario,metric,value` plus `meta` and `global` rows). Output under
+`target/bench-results/` is gitignored. Never benchmark debug builds.
+
+`perf-bench` runs the exported `Plugin` wrapper through Truce's
+`process_chunked` (the same sub-block chunking path every format wrapper uses)
+over preallocated stereo buffers at 48 kHz. Host lifecycle setup
+(`set_sample_rate`, `snap_smoothers`, `init`, `reset`) and lookup-table warmup
+happen before timing; only `process_chunked` calls are timed with `Instant`.
+
+Scenarios (48 kHz stereo, block size in suffix):
+
+- `idle_b64`, `idle_b128`, `idle_b256`, `idle_b512`: no notes; isolates fixed
+  callback cost (parameter reads and validation, scope ring-buffer writes,
+  pitch-snapshot atomic publication, chunking).
+- `voices1_b64`, `voices4_b64`, `voices8_b64`, `voices16_b64`, `voices16_b256`:
+  default Tune/Octave patch with held voices, showing polyphony scaling.
+- `heavy_tune_feedback_16_b64`: four carriers, self-feedback and cyclic Tune
+  routes, Octave routes, non-zero modulator levels and `octave_up` blend.
+- `xy_modulated_16_b64`: all four operators in X/Y coordinate mode with pitch
+  references and X/Y modulation (exercises per-sample spiral trig).
+- `env_pitch_mod_16_b64`: envelope Tune/Octave assignments with zero operator
+  routes, forcing per-sample modulated pitch resolution.
+- `midi_automation_stress_b64`: dense chord onsets and note-offs that saturate
+  the 16-voice pool and trigger voice stealing and release tails, plus plain-unit
+  `ParamChange` events positioned both to coalesce and to split sub-blocks.
+
+Timing metrics per scenario:
+
+- `core_pct_median` and `core_pct_mean`: share of **one CPU core** needed for
+  real-time processing (`window ns/sample * 48000 / 1e7`). This is the DAW-style
+  real-time load metric, not Task Manager's process CPU %, which divides across
+  all logical processors.
+- `ns_per_sample_median`: median of per-window mean nanoseconds per sample.
+- `block_us_p50`, `block_us_p95`, `block_us_p99`, `block_us_max`: host-block
+  callback duration percentiles in microseconds, compared against
+  `block_budget_us` (`block_size / sample_rate`, e.g. 1333 us for 64 frames at
+  48 kHz). `deadline_miss_pct` is the share of timed blocks exceeding that
+  budget. Tail metrics reveal sporadic spikes that mean/median hide.
+
+Memory and real-time allocation metrics:
+
+- `size_of_params_bytes`, `size_of_engine_bytes`, `size_of_plugin_struct_bytes`:
+  inline struct sizes (`global` rows).
+- `heap_bytes_per_instance` (`global` row): process live-heap delta divided by
+  16 freshly created plugin instances after a warm-up create/drop cycle (about
+  116-120 KB per instance at baseline, including an ~80 KiB scope ring buffer
+  allocated per instance even when no editor is open).
+- `process_alloc_count` and `process_alloc_bytes`: heap allocation calls and
+  bytes performed on the calling thread **inside** `process_chunked` only, using
+  a benchmark-only counting allocator. `0` is required; `perf-bench` exits with
+  failure on any non-zero count, non-finite audio, silence in a sounding
+  scenario, or sound in an idle scenario. Under `--features rt-paranoid`, Truce
+  installs its own global allocator, so these metrics report `-1` (not measured)
+  and Truce's allocation guard governs instead.
+
+Deterministic budgets enforced automatically by `cargo test` (and by
+`cargo test --features rt-paranoid` for size budgets) run in existing CI:
+
+- Struct size upper bounds: `Voice` (448 B), `SynthEngine` (8,448 B),
+  `OrbitFmParams` (44,000 B), and the `Plugin` wrapper inline struct (8,512 B),
+  each set ~20-27% above measured baseline sizes to catch large per-voice or
+  per-instance field additions.
+- `tests/perf_bench_smoke.rs` spawns `perf-bench --mode smoke` in its own
+  single-threaded child process and verifies expected scenarios, pitch
+  modulation activity, sound/silence expectations, percentile ordering, zero
+  `process_chunked` allocations, and the per-instance heap budget (144,000 B).
+  It never asserts wall-clock timing thresholds, which are noisy on CI VMs.
+
+Interpreting and comparing runs:
+
+- A single run is a snapshot on the current machine, toolchain, and power
+  state. On hybrid CPUs (performance/efficiency cores) and turbo-boosted CPUs,
+  unpinned back-to-back runs of identical code can vary by 20-30% or more.
+- Only compare runs with the **same `rustc` version** (CI pins Rust 1.92.0 while
+  local default toolchains may be newer), the **same `RUSTFLAGS` / target-cpu**,
+  and the same release profile. The CSV records `rustc`, `target_cpu`,
+  `git_sha`, and `git_dirty` for traceability.
+- To attribute a CPU change to a specific change set, compare prebuilt base and
+  candidate binaries interleaved on the same machine (A/B/A/B) on the same
+  fixed logical processor rather than comparing against an old saved number.
+  Run with AC power, a High Performance / Best Performance power mode, and
+  close DAWs and heavy background applications.
+- For real-time bundle checks run `cargo truce build --clap --vst3`; Truce's
+  standalone `--no-playback` offline bounce is not available for instruments
+  in Truce 6.3 (effect plugins only), which is why `perf-bench` drives the
+  plugin callback directly without a sound card or MIDI loopback.
 
 ## Install into a host
 
