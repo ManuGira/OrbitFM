@@ -1,5 +1,6 @@
 # Self-contained tests for scripts/bench-lib.ps1 (no Pester module required).
-# Runs in both Windows PowerShell 5.1 and PowerShell 7 (`pwsh`).
+# Runs in both Windows PowerShell 5.1 and PowerShell 7 (`pwsh`), and is invoked
+# automatically by tests/bench_scripts.rs during cargo test on Windows.
 # Exits with code 1 on any failed assertion, 0 when all pass.
 
 $ErrorActionPreference = 'Stop'

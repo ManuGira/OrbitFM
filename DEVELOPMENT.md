@@ -55,12 +55,14 @@ cargo fmt --all -- --check
 cargo check --locked
 cargo clippy --locked
 cargo test --locked
-./scripts/test-bench-scripts.ps1
 ```
 
-The last command runs pure-PowerShell self-tests (no external modules) for the
-benchmark statistics, A/B verdict, memory/allocation budget, and reference
-history helpers used by `scripts/bench.ps1`. It does not run CPU benchmarks.
+On Windows, `cargo test` also runs `tests/bench_scripts.rs`, which invokes
+`scripts/test-bench-scripts.ps1` with Windows PowerShell 5.1. Those pure-assertion
+self-tests (no external modules) cover the benchmark statistics, A/B verdict,
+memory/allocation budget, and reference history helpers in `bench-lib.ps1`. They
+do not run CPU benchmarks. You can also run `scripts/test-bench-scripts.ps1`
+directly with either `powershell.exe` or `pwsh`.
 
 The test command includes the oscillator, engine, and Truce plugin tests, plus
 deterministic struct-size, heap-footprint, and callback-allocation budget checks
