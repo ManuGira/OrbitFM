@@ -4,7 +4,7 @@
 //! [`finish`] then resolves drops, highlights, connection lines and the
 //! mini-knob popup once every rectangle is known.
 
-use super::{Ctx, amount_values, coordinate_mode, knob_style, modulation_param, theme, widgets};
+use super::{Ctx, amount_knob_spec, coordinate_mode, modulation_param, theme, widgets};
 use crate::operator_coordinates::CoordinateMode;
 use crate::plugin::OrbitFmParamsParamId as P;
 use truce::core::editor::PluginContextReadF32;
@@ -417,31 +417,17 @@ fn mini_knob(
     hovered_source: &mut Option<Source>,
 ) {
     let mode = coordinate_mode(state, target.operator);
-    let values = amount_values(mode, target.destination);
-    let mut style = knob_style(ui);
-    let arcs = [
-        widgets::KnobArc::new(-150.0, 150.0, 0.5, widgets::NORMAL_ARC_POSITION),
-        widgets::KnobArc::new(-150.0, 150.0, 0.5, widgets::FRACTIONAL_ARC_POSITION)
-            .with_geometry(-4.0, 0.5),
-    ];
-    let arcs = if mode == CoordinateMode::TuneOctave && target.destination == TUNE {
-        &arcs[..]
-    } else {
-        &arcs[..1]
-    };
-    style.active_arc_color = source_color(source);
-    if mode == CoordinateMode::TuneOctave && target.destination == TUNE {
-        style.text_decimals = Some(2);
-    }
+    let spec = amount_knob_spec(ui, mode, target.destination, source_color(source));
     ui.vertical(|ui| {
-        let response = widgets::knob_scaled(
-            ui,
-            state,
-            assignment_param(state, source, target),
-            values,
-            arcs,
-            &style,
-            MINI_KNOB_SCALE,
+        let response = ui.add(
+            widgets::Knob::new(
+                state,
+                assignment_param(state, source, target),
+                spec.step_scale,
+                spec.arcs(),
+            )
+            .style(spec.style)
+            .scale(MINI_KNOB_SCALE),
         );
         let label = match source {
             Source::Envelope(index) => format!("Env {index}"),
@@ -465,7 +451,7 @@ fn mini_knob(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gui::{EditorTab, editor_contents, knob_tests, refresh};
+    use crate::gui::{EditorTab, amount_values, editor_contents, refresh, test_support};
     use crate::plugin::OrbitFmParams;
 
     const SIZE: egui::Vec2 = egui::vec2(1040.0, 900.0);
@@ -556,7 +542,7 @@ mod tests {
     #[test]
     fn dropping_an_envelope_on_a_knob_assigns_it_with_a_zero_amount() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let target = Target {
             operator: 1,
             destination: TUNE,
@@ -578,7 +564,7 @@ mod tests {
     #[test]
     fn fourth_envelope_can_be_assigned_to_an_operator_control() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let target = Target {
             operator: 1,
             destination: TUNE,
@@ -595,7 +581,7 @@ mod tests {
     #[test]
     fn dropping_outside_every_knob_assigns_nothing() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         drag_square(&context, &state, 0, egui::pos2(2.0, SIZE.y - 2.0));
         assert_eq!(*state.params().envelope_assignments.lock().unwrap(), 0);
     }
@@ -616,7 +602,7 @@ mod tests {
 
     #[test]
     fn zero_tune_assignment_has_no_active_trace() {
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let source = Source::Envelope(1);
         let target = Target {
             operator: 2,
@@ -642,7 +628,7 @@ mod tests {
     #[test]
     fn dropping_on_the_default_assigned_carrier_keeps_its_amount() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let end = target_center(&layout(&context, &state), 0, CARRIER);
         drag_square(&context, &state, 0, end);
         let target = Target {
@@ -659,7 +645,7 @@ mod tests {
     #[test]
     fn hovering_the_square_connects_only_assigned_knobs() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         state.params().set_assignment_flag(1, 2, OCTAVE, true);
         let frame = layout(&context, &state);
         let lines = |output: &egui::FullOutput| {
@@ -685,7 +671,7 @@ mod tests {
     #[test]
     fn hovering_an_assigned_knob_lists_mini_knobs_and_highlights_the_envelope() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         state.params().set_assignment_flag(1, 2, TUNE, true);
         let frame = layout(&context, &state);
         let knob = target_center(&frame, 2, TUNE);
@@ -721,7 +707,7 @@ mod tests {
     #[test]
     fn removing_an_assignment_clears_its_flag_and_amount() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let target = Target {
             operator: 0,
             destination: CARRIER,
@@ -786,7 +772,7 @@ mod tests {
         use crate::plugin::OperatorCoordinateMode;
 
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let target = Target {
             operator: 1,
             destination: TUNE,
@@ -858,7 +844,7 @@ mod tests {
     #[test]
     fn operator_drop_supports_tune_octave_and_self_routing_but_not_other_targets() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let frame = layout(&context, &state);
         drag_operator(&context, &state, 2, target_center(&frame, 2, TUNE));
         drag_operator(&context, &state, 2, target_center(&frame, 1, OCTAVE));
@@ -875,7 +861,7 @@ mod tests {
     #[test]
     fn operator_assignment_popup_and_removal_preserve_other_sources() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let target = Target {
             operator: 1,
             destination: TUNE,
@@ -900,7 +886,7 @@ mod tests {
     #[test]
     fn operator_popup_supports_highlight_and_context_menu_removal() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let target = Target {
             operator: 2,
             destination: OCTAVE,
@@ -950,7 +936,7 @@ mod tests {
 
     #[test]
     fn operator_automation_is_visible_and_flags_are_persisted() {
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let target = Target {
             operator: 0,
             destination: OCTAVE,
@@ -968,7 +954,7 @@ mod tests {
     #[test]
     fn hovering_operator_draws_connections_for_its_assigned_destinations() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         state.params().set_operator_assignment_flag(2, 1, 0, true);
         state.params().set_operator_assignment_flag(2, 2, 1, true);
         let frame = layout(&context, &state);

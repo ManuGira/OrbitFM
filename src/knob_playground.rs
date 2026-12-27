@@ -1,11 +1,10 @@
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
+use truce::params::ParamRange;
 use truce::prelude::*;
 use truce_egui::EguiEditor;
 
-use crate::gui::widgets::{
-    KnobArc, KnobGeometry, KnobStyle, NORMAL_ARC_POSITION, knob_with_geometry,
-};
+use crate::gui::widgets::{ArcMapping, Knob, KnobArc, KnobGeometry, KnobStyle, StepScale};
 
 #[derive(Params)]
 pub struct PlaygroundParams {
@@ -46,17 +45,21 @@ impl PluginLogic for Playground {
                 ui.separator();
                 ui.columns(2, |columns| {
                     columns[0].heading("Preview");
-                    knob_with_geometry(
-                        &mut columns[0],
-                        state,
-                        PlaygroundParamsParamId::Value,
-                        &VALUES,
-                        &appearance.arcs,
-                        &appearance.style,
-                        appearance.scale,
-                        appearance.geometry,
+                    columns[0].add(
+                        Knob::new(
+                            state,
+                            PlaygroundParamsParamId::Value,
+                            &STEP_SCALE,
+                            &appearance.arcs,
+                        )
+                        .style(appearance.style)
+                        .geometry(appearance.geometry)
+                        .scale(appearance.scale)
+                        .preview_position(appearance.preview_position),
                     );
-                    columns[0].label("Drag, use arrow keys, or double-click to reset the value.");
+                    columns[0].label(
+                        "Drag or press Up/Down to adjust (Left/Right jumps 10 steps), or double-click to reset.",
+                    );
 
                     let ui = &mut columns[1];
                     ui.heading("Appearance");
@@ -91,13 +94,13 @@ impl PluginLogic for Playground {
                     color_control(ui, "Active arc", &mut appearance.style.active_arc_color);
                     color_control(
                         ui,
-                        "Secondary arc",
-                        &mut appearance.style.secondary_arc_color,
+                        "Preview arc",
+                        &mut appearance.style.preview_arc_color,
                     );
                     color_control(
                         ui,
-                        "Secondary needle",
-                        &mut appearance.style.secondary_needle_color,
+                        "Preview needle",
+                        &mut appearance.style.preview_needle_color,
                     );
                     color_control(ui, "Track", &mut appearance.style.track_color);
                     color_control(ui, "Text", &mut appearance.style.text_color);
@@ -124,8 +127,14 @@ const VALUES: [f64; 101] = {
     values
 };
 
+static STEP_SCALE: LazyLock<StepScale> = LazyLock::new(|| {
+    StepScale::new(&VALUES, ParamRange::Linear { min: 0.0, max: 1.0 })
+        .expect("playground values span the unit range")
+});
+
 struct Appearance {
     style: KnobStyle,
+    preview_position: Option<f64>,
     arcs: [KnobArc; 1],
     geometry: KnobGeometry,
     scale: f32,
@@ -134,16 +143,9 @@ struct Appearance {
 impl Appearance {
     fn new(visuals: &egui::Visuals) -> Self {
         Self {
-            style: KnobStyle {
-                active_arc_color: visuals.selection.bg_fill,
-                secondary_arc_color: egui::Color32::WHITE,
-                secondary_needle_color: egui::Color32::WHITE,
-                track_color: visuals.widgets.noninteractive.fg_stroke.color,
-                text_color: visuals.text_color(),
-                text_decimals: None,
-                secondary_position: Some(0.75),
-            },
-            arcs: [KnobArc::new(-135.0, 135.0, 0.0, NORMAL_ARC_POSITION)],
+            style: KnobStyle::from_visuals(visuals),
+            preview_position: Some(0.75),
+            arcs: [KnobArc::new(-135.0, 135.0, 0.0, ArcMapping::Normalized)],
             geometry: KnobGeometry::default(),
             scale: 1.0,
         }

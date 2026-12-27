@@ -86,7 +86,8 @@ cargo run --locked --bin knob-playground
 ```
 
 It uses the plugin's knob and lets you adjust its colors, angles, arc origin,
-radius, stroke widths, and scale live. Drag the knob, use the arrow keys, or
+radius, stroke widths, and scale live. Drag the knob (hold Shift for finer
+adjustment), use Up/Down to step its value (Left/Right jumps 10 steps), or
 double-click it to reset its value. Appearance changes are preview-only and are
 not saved or applied to the plugin. Reset appearance restores the plugin's
 default geometry and colors. The Truce standalone host requires an audio

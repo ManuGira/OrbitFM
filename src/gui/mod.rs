@@ -1,5 +1,6 @@
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
+use truce::params::ParamRange;
 use truce::prelude::*;
 use truce_egui::EguiEditor;
 
@@ -14,6 +15,8 @@ mod operator_panel;
 mod pitch_spiral;
 mod refresh;
 mod scope;
+#[cfg(test)]
+mod test_support;
 mod theme;
 pub(crate) mod widgets;
 
@@ -93,6 +96,26 @@ static XY_AMOUNT_VALUES: [f64; 10641] = {
     }
     values
 };
+
+fn linear_step_scale(values: &[f64], min: f64, max: f64) -> widgets::StepScale {
+    widgets::StepScale::new(values, ParamRange::Linear { min, max })
+        .expect("knob value table must match its host range")
+}
+
+static UNIT_SCALE: LazyLock<widgets::StepScale> =
+    LazyLock::new(|| linear_step_scale(&UNIT_VALUES, 0.0, 1.0));
+static PITCH_SCALE: LazyLock<widgets::StepScale> =
+    LazyLock::new(|| linear_step_scale(&PITCH_VALUES, -64.0, 64.0));
+static COORDINATE_SCALE: LazyLock<widgets::StepScale> =
+    LazyLock::new(|| linear_step_scale(&COORDINATE_VALUES, -266.0, 266.0));
+static ENVELOPE_SCALE: LazyLock<widgets::StepScale> =
+    LazyLock::new(|| linear_step_scale(&ENVELOPE_VALUES, 0.001, 10.0));
+static MATRIX_SCALE: LazyLock<widgets::StepScale> =
+    LazyLock::new(|| linear_step_scale(&MATRIX_VALUES, -1.0, 1.0));
+static TUNE_AMOUNT_SCALE: LazyLock<widgets::StepScale> =
+    LazyLock::new(|| linear_step_scale(&TUNE_AMOUNT_VALUES, -128.0, 128.0));
+static XY_AMOUNT_SCALE: LazyLock<widgets::StepScale> =
+    LazyLock::new(|| linear_step_scale(&XY_AMOUNT_VALUES, -532.0, 532.0));
 const MODULATION_ROWS: [(&str, [Option<P>; 16]); 8] = [
     (
         "Op 0",
@@ -337,11 +360,23 @@ fn modulation_param(
 }
 
 /// Discrete values of a modulation amount knob, matching its host range.
+#[cfg(test)]
 fn amount_values(mode: crate::operator_coordinates::CoordinateMode, slot: usize) -> &'static [f64] {
     match (mode, slot) {
         (crate::operator_coordinates::CoordinateMode::TuneOctave, 2) => &TUNE_AMOUNT_VALUES,
         (crate::operator_coordinates::CoordinateMode::Xy, 2 | 3) => &XY_AMOUNT_VALUES,
         _ => &MATRIX_VALUES,
+    }
+}
+
+fn amount_step_scale(
+    mode: crate::operator_coordinates::CoordinateMode,
+    slot: usize,
+) -> &'static widgets::StepScale {
+    match (mode, slot) {
+        (crate::operator_coordinates::CoordinateMode::TuneOctave, 2) => &TUNE_AMOUNT_SCALE,
+        (crate::operator_coordinates::CoordinateMode::Xy, 2 | 3) => &XY_AMOUNT_SCALE,
+        _ => &MATRIX_SCALE,
     }
 }
 
@@ -355,15 +390,80 @@ enum MainKnobRange {
 }
 
 fn knob_style(ui: &egui::Ui) -> widgets::KnobStyle {
-    let visuals = ui.visuals();
-    widgets::KnobStyle {
-        active_arc_color: visuals.selection.bg_fill,
-        secondary_arc_color: egui::Color32::WHITE,
-        secondary_needle_color: egui::Color32::WHITE,
-        track_color: visuals.widgets.noninteractive.fg_stroke.color,
-        text_color: visuals.text_color(),
-        text_decimals: None,
-        secondary_position: None,
+    widgets::KnobStyle::from_visuals(ui.visuals())
+}
+
+/// Ready-to-render knob configuration shared by preset constructors.
+struct KnobSpec {
+    step_scale: &'static widgets::StepScale,
+    style: widgets::KnobStyle,
+    arcs: [widgets::KnobArc; 2],
+    arc_count: usize,
+}
+
+impl KnobSpec {
+    fn arcs(&self) -> &[widgets::KnobArc] {
+        &self.arcs[..self.arc_count]
+    }
+}
+
+fn main_knob_spec(
+    ui: &egui::Ui,
+    range: MainKnobRange,
+    active_arc_color: Option<egui::Color32>,
+) -> KnobSpec {
+    let (step_scale, origin, has_fractional): (&widgets::StepScale, f32, bool) = match range {
+        MainKnobRange::Unit => (&UNIT_SCALE, 0.0, false),
+        MainKnobRange::Bipolar => (&MATRIX_SCALE, 0.5, false),
+        MainKnobRange::EnvelopeTime => (&ENVELOPE_SCALE, 0.0, false),
+        MainKnobRange::Pitch => (&PITCH_SCALE, 0.5, true),
+        MainKnobRange::Coordinate => (&COORDINATE_SCALE, 0.5, false),
+    };
+    let mut style = knob_style(ui);
+    if let Some(color) = active_arc_color {
+        style.active_arc_color = color;
+    }
+    if has_fractional {
+        style.value_format = widgets::ValueFormat::Decimals(2);
+    }
+    KnobSpec {
+        step_scale,
+        style,
+        arcs: [
+            widgets::KnobArc::new(-135.0, 135.0, origin, widgets::ArcMapping::Normalized),
+            widgets::KnobArc::new(-135.0, 135.0, 0.5, widgets::ArcMapping::FractionalPlain)
+                .with_geometry(-4.0, 0.5),
+        ],
+        arc_count: if has_fractional { 2 } else { 1 },
+    }
+}
+
+/// Preset for modulation amount knobs shared by the matrix and mini-knob popups:
+/// 300-degree tracks with a fractional-semitone sub-arc and 2-decimal text on
+/// Tune amounts in Tune/Octave mode.
+fn amount_knob_spec(
+    ui: &egui::Ui,
+    mode: crate::operator_coordinates::CoordinateMode,
+    slot: usize,
+    active_arc_color: egui::Color32,
+) -> KnobSpec {
+    let step_scale = amount_step_scale(mode, slot);
+    let is_tune_amount =
+        mode == crate::operator_coordinates::CoordinateMode::TuneOctave && slot == assignment::TUNE;
+    let mut style = knob_style(ui);
+    style.active_arc_color = active_arc_color;
+    if is_tune_amount {
+        style.value_format = widgets::ValueFormat::Decimals(2);
+    }
+    KnobSpec {
+        step_scale,
+        style,
+        arcs: [
+            widgets::KnobArc::new(-150.0, 150.0, 0.5, widgets::ArcMapping::Normalized),
+            widgets::KnobArc::new(-150.0, 150.0, 0.5, widgets::ArcMapping::FractionalPlain)
+                .with_geometry(-4.0, 0.5),
+        ],
+        arc_count: if is_tune_amount { 2 } else { 1 },
     }
 }
 
@@ -406,46 +506,20 @@ fn main_knob_with_color(
     active_arc_color: Option<egui::Color32>,
     modulation: Option<f32>,
 ) -> egui::Response {
-    let (values, center_index): (&[f64], usize) = match range {
-        MainKnobRange::Unit => (&UNIT_VALUES, 0),
-        MainKnobRange::Bipolar => (&MATRIX_VALUES, 100),
-        MainKnobRange::EnvelopeTime => (&ENVELOPE_VALUES, 0),
-        MainKnobRange::Pitch => (&PITCH_VALUES, 6400),
-        MainKnobRange::Coordinate => (&COORDINATE_VALUES, 26600),
-    };
-    let mut style = knob_style(ui);
-    let origin = center_index as f32 / (values.len() - 1) as f32;
-    let arcs = [
-        widgets::KnobArc::new(-135.0, 135.0, origin, widgets::NORMAL_ARC_POSITION),
-        widgets::KnobArc::new(-135.0, 135.0, 0.5, widgets::FRACTIONAL_ARC_POSITION)
-            .with_geometry(-4.0, 0.5),
-    ];
-    let arcs = if range == MainKnobRange::Pitch {
-        &arcs[..]
-    } else {
-        &arcs[..1]
-    };
-    if range == MainKnobRange::Pitch {
-        style.text_decimals = Some(2);
-    }
-    if let Some(color) = active_arc_color {
-        style.active_arc_color = color;
-    }
-    if let Some(modulation) = modulation {
+    let spec = main_knob_spec(ui, range, active_arc_color);
+    let preview_position = modulation.map(|modulation| {
         let id: u32 = id.into();
-        let info = state
-            .params()
-            .param_infos()
-            .into_iter()
-            .find(|info| info.id == id)
+        let info = widgets::cached_param_info(ui.ctx(), state.params().as_ref(), id)
             .expect("knob parameter must exist");
-        style.secondary_position = Some(
-            info.range
-                .normalize(f64::from(state.get_param_plain(id) + modulation)) as f32,
-        );
-    }
+        info.range
+            .normalize(state.bridge().get_param_plain(id) + f64::from(modulation))
+    });
     ui.vertical(|ui| {
-        let response = widgets::knob(ui, state, id, values, arcs, &style);
+        let response = ui.add(
+            widgets::Knob::new(state, id, spec.step_scale, spec.arcs())
+                .style(spec.style)
+                .preview_position(preview_position),
+        );
         ui.label(egui::RichText::new(label).small());
         response
     })
@@ -518,43 +592,16 @@ fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
                             let mode = coordinate_mode(state, operator);
                             for slot in 0..4 {
                                 if let Some(id) = modulation_param(row, operator, slot, mode) {
-                                    let values = amount_values(mode, slot);
-                                    let mut style = knob_style(ui);
-                                    let arcs = [
-                                        widgets::KnobArc::new(
-                                            -150.0,
-                                            150.0,
-                                            0.5,
-                                            widgets::NORMAL_ARC_POSITION,
-                                        ),
-                                        widgets::KnobArc::new(
-                                            -150.0,
-                                            150.0,
-                                            0.5,
-                                            widgets::FRACTIONAL_ARC_POSITION,
-                                        )
-                                        .with_geometry(-4.0, 0.5),
-                                    ];
-                                    let arcs = if mode
-                                        == crate::operator_coordinates::CoordinateMode::TuneOctave
-                                        && slot == assignment::TUNE
-                                    {
-                                        &arcs[..]
-                                    } else {
-                                        &arcs[..1]
-                                    };
-                                    style.active_arc_color = if row < 4 {
+                                    let active_color = if row < 4 {
                                         assignment::operator_color(row)
                                     } else {
                                         assignment::envelope_color(row - 4)
                                     };
-                                    if mode
-                                        == crate::operator_coordinates::CoordinateMode::TuneOctave
-                                        && slot == assignment::TUNE
-                                    {
-                                        style.text_decimals = Some(2);
-                                    }
-                                    widgets::knob(ui, state, id, values, arcs, &style);
+                                    let spec = amount_knob_spec(ui, mode, slot, active_color);
+                                    ui.add(
+                                        widgets::Knob::new(state, id, spec.step_scale, spec.arcs())
+                                            .style(spec.style),
+                                    );
                                 } else {
                                     ui.label("");
                                 }
@@ -911,6 +958,16 @@ mod tests {
                 .windows(2)
                 .all(|pair| (pair[1] - pair[0] - 0.01).abs() < 1e-12)
         );
+        assert_eq!(MATRIX_VALUES.len(), 201);
+        assert_eq!(
+            (MATRIX_VALUES[0], MATRIX_VALUES[100], MATRIX_VALUES[200]),
+            (-1.0, 0.0, 1.0)
+        );
+        assert!(
+            MATRIX_VALUES
+                .windows(2)
+                .all(|pair| (pair[1] - pair[0] - 0.01).abs() < 1e-12)
+        );
         assert_eq!(
             (PITCH_VALUES[0], PITCH_VALUES[6400], PITCH_VALUES[12800]),
             (-64.0, 0.0, 64.0)
@@ -943,7 +1000,7 @@ mod tests {
     #[test]
     fn main_tab_envelope_knob_uses_the_non_linear_value_list() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let size = egui::vec2(1040.0, 900.0);
         let mut tab = EditorTab::Main;
         let (output, _) = render_layout(&context, &state, size, &mut tab, vec![]);
@@ -1021,7 +1078,7 @@ mod tests {
     #[test]
     fn tabs_show_their_controls_and_switch_back() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let size = egui::vec2(1040.0, 900.0);
         let mut tab = EditorTab::Main;
         let (output, _) = render_layout(&context, &state, size, &mut tab, Vec::new());
@@ -1070,7 +1127,7 @@ mod tests {
         use std::sync::atomic::Ordering;
 
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let size = egui::vec2(1040.0, 900.0);
         let mut tab = EditorTab::Main;
         let (output, _) = render_layout(&context, &state, size, &mut tab, Vec::new());
@@ -1104,7 +1161,7 @@ mod tests {
     #[test]
     fn release_editor_has_no_debug_tab() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let mut tab = EditorTab::Main;
         let (output, _) = render_layout(
             &context,
@@ -1119,7 +1176,7 @@ mod tests {
     #[test]
     fn envelope_knobs_use_their_envelope_colors() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let mut tab = EditorTab::Main;
         let (output, _) = render_layout(
             &context,
@@ -1146,7 +1203,7 @@ mod tests {
     #[test]
     fn operator_and_carrier_knobs_are_ordered_and_edit_their_own_parameters() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let size = egui::vec2(1040.0, 900.0);
         let mut tab = EditorTab::Main;
         render_layout(&context, &state, size, &mut tab, Vec::new());
@@ -1252,11 +1309,70 @@ mod tests {
     }
 
     #[test]
+    fn operator_knob_active_trace_uses_its_operator_color() {
+        let (params, state, _) = test_support::test_context();
+        params.tune_pitch_2.set_value(1.0);
+        let color = assignment::operator_color(2);
+        let output = egui::Context::default().run_ui(Default::default(), |ui| {
+            operator_knob(
+                ui,
+                &state,
+                P::TunePitch2,
+                "Tune",
+                MainKnobRange::Pitch,
+                2,
+                None,
+            );
+        });
+
+        assert!(output.shapes.iter().any(|shape| matches!(
+            &shape.shape,
+            egui::Shape::Path(path)
+                if matches!(path.stroke.color, egui::epaint::ColorMode::Solid(actual) if actual == color)
+        )));
+    }
+
+    #[test]
+    fn knob_presets_apply_fractional_arc_only_to_pitch_and_tune_amounts() {
+        use crate::operator_coordinates::CoordinateMode;
+
+        let context = egui::Context::default();
+        let _output = context.run_ui(Default::default(), |ui| {
+            let pitch = main_knob_spec(ui, MainKnobRange::Pitch, None);
+            assert_eq!(pitch.arcs().len(), 2);
+            assert_eq!(pitch.style.value_format, widgets::ValueFormat::Decimals(2));
+            let unit = main_knob_spec(ui, MainKnobRange::Unit, None);
+            assert_eq!(unit.arcs().len(), 1);
+            assert_eq!(unit.style.value_format, widgets::ValueFormat::Host);
+
+            let tune_color = egui::Color32::RED;
+            let tune =
+                amount_knob_spec(ui, CoordinateMode::TuneOctave, assignment::TUNE, tune_color);
+            assert_eq!(tune.arcs().len(), 2);
+            assert_eq!(tune.style.value_format, widgets::ValueFormat::Decimals(2));
+            assert_eq!(tune.style.active_arc_color, tune_color);
+
+            let octave = amount_knob_spec(
+                ui,
+                CoordinateMode::TuneOctave,
+                assignment::OCTAVE,
+                tune_color,
+            );
+            assert_eq!(octave.arcs().len(), 1);
+            assert_eq!(octave.style.value_format, widgets::ValueFormat::Host);
+
+            let xy_tune = amount_knob_spec(ui, CoordinateMode::Xy, assignment::TUNE, tune_color);
+            assert_eq!(xy_tune.arcs().len(), 1);
+            assert_eq!(xy_tune.style.value_format, widgets::ValueFormat::Host);
+        });
+    }
+
+    #[test]
     fn assigned_main_knob_shows_clamped_live_modulation() {
         use crate::visualization::PitchSnapshotFrame;
 
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         state.params().tune_pitch_0.set_value(64.0);
         state
             .params()
@@ -1298,7 +1414,7 @@ mod tests {
     #[test]
     fn narrow_editor_can_scroll_to_spiral_and_bottom_controls() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let size = egui::vec2(340.0, 240.0);
         let mut tab = EditorTab::Main;
         let (_, scroll_id) = render_layout(&context, &state, size, &mut tab, Vec::new());
@@ -1507,7 +1623,7 @@ mod tests {
         );
 
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         let press_arrow_up_on = |point: egui::Pos2| {
             let button = |pressed| egui::Event::PointerButton {
                 pos: point,
@@ -1586,7 +1702,7 @@ mod tests {
     #[test]
     fn matrix_assignment_traces_use_the_source_colors() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         state.params().route_0_to_1_tune.set_value(0.5);
         state.params().env2_op3_octave.set_value(0.5);
 
@@ -1611,7 +1727,7 @@ mod tests {
     #[test]
     fn matrix_renders_96_knobs_and_edits_only_supported_cells() {
         let context = egui::Context::default();
-        let state = knob_tests::tests::layout_test_context();
+        let state = test_support::layout_test_context();
         render_matrix(&context, &state, Vec::new());
         let output = render_matrix(&context, &state, Vec::new());
         let points: Vec<_> = output
