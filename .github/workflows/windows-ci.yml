@@ -27,6 +27,8 @@ jobs:
         run: cargo clippy --locked
       - name: Test
         run: cargo test --locked
+      - name: Benchmark script self-tests
+        run: ./scripts/test-bench-scripts.ps1
 
   rt-paranoid:
     name: Windows rt-paranoid
