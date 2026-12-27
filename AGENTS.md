@@ -180,6 +180,52 @@ For each increment:
    when results require it.
 5. Summarize the changes, validation, and remaining roadmap work.
 
+### Performance regression checks
+
+Wall-clock timing comparisons must use release builds and compare base and
+candidate on the same machine, toolchain, target-cpu, and pinned logical
+processor. CI deliberately does not run wall-clock benchmarks or block PRs on
+GitHub-hosted VM timings.
+
+- **Run A/B before handoff or PR review** for changes touching `src/dsp/`,
+  `src/engine/`, `src/plugin/` (DSP, voice allocation, or parameter processing),
+  or audio-thread code in `src/visualization.rs`:
+
+  ```powershell
+  # Compare merge-base of origin/develop and current worktree (includes uncommitted edits, marked dirty=1).
+  scripts/bench.ps1 -Mode Compare
+  ```
+
+  Include the Markdown summary table and memory/allocation results in the
+  handoff or PR description. Run alongside `cargo test --locked` and
+  `cargo test --locked --features rt-paranoid` (`perf-bench` itself also fails
+  non-zero on callback heap allocations).
+
+- **Interpret verdicts honestly:** `Improved` / `Regressed` exceed both the
+  relative threshold and the paired noise band; `Inconclusive` exceeds the
+  threshold but is within the noise band and proves neither improvement nor
+  regression; `Unchanged` is within threshold. Report any Balanced power-plan
+  or scheduler warnings with the numbers. Do not claim a real-time CPU
+  regression from a single un-paired run or from an `Inconclusive` row. For
+  script sanity checks only, `-Smoke` is faster but must never be cited as PR
+  performance evidence.
+
+- **Skip rule:** pure GUI widget styling/layout edits without audio-thread
+  changes, docs-only edits, and non-DSP test/script changes may skip A/B with an
+  explicit note `A/B benchmark skipped (no audio-thread changes)`. Changes that
+  alter benchmark scenarios themselves should run A/B with `-OverlayHarness`
+  (same harness on base and candidate) to separate DSP cost changes from
+  workload changes.
+
+- **Reference trend history on `develop`:** after merging on a clean `develop`
+  checkout on a consistent reference machine, append a reference run with
+  `scripts/bench.ps1 -Mode Record` and inspect step increases with
+  `scripts/bench.ps1 -Mode History`. History is stored per machine outside git
+  (default `%LOCALAPPDATA%\OrbitFM\bench-history\develop-history.csv`); never
+  mix rows from different rustc versions, target-cpus, or logical cores into
+  conclusions (`History` filters to the latest environment signature
+  automatically).
+
 Do not rewrite working components without a clear reason, implement several
 major systems at once, or silently change architecture or signal semantics.
 Update `ROADMAP.md` when priorities or requirements change.

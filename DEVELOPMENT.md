@@ -55,7 +55,12 @@ cargo fmt --all -- --check
 cargo check --locked
 cargo clippy --locked
 cargo test --locked
+./scripts/test-bench-scripts.ps1
 ```
+
+The last command runs pure-PowerShell self-tests (no external modules) for the
+benchmark statistics, A/B verdict, memory/allocation budget, and reference
+history helpers used by `scripts/bench.ps1`. It does not run CPU benchmarks.
 
 The test command includes the oscillator, engine, and Truce plugin tests, plus
 deterministic struct-size, heap-footprint, and callback-allocation budget checks
@@ -240,15 +245,153 @@ Interpreting and comparing runs:
   local default toolchains may be newer), the **same `RUSTFLAGS` / target-cpu**,
   and the same release profile. The CSV records `rustc`, `target_cpu`,
   `git_sha`, and `git_dirty` for traceability.
-- To attribute a CPU change to a specific change set, compare prebuilt base and
-  candidate binaries interleaved on the same machine (A/B/A/B) on the same
-  fixed logical processor rather than comparing against an old saved number.
-  Run with AC power, a High Performance / Best Performance power mode, and
-  close DAWs and heavy background applications.
+- To attribute a CPU change to a specific change set, use `scripts/bench.ps1`
+  (below) to compare base and candidate binaries interleaved on the same
+  machine and pinned to the same logical processor rather than comparing
+  against an old saved number. Run with AC power, a High Performance power
+  mode, and close DAWs and heavy background applications. The script warns if
+  the active Windows power plan looks like Balanced.
 - For real-time bundle checks run `cargo truce build --clap --vst3`; Truce's
   standalone `--no-playback` offline bounce is not available for instruments
   in Truce 6.3 (effect plugins only), which is why `perf-bench` drives the
   plugin callback directly without a sound card or MIDI loopback.
+
+### A/B comparison and reference history (`scripts/bench.ps1`)
+
+`scripts/bench.ps1` orchestrates building, pinning, interleaving, comparing, and
+recording `perf-bench` in PowerShell (works in both Windows PowerShell 5.1 and
+PowerShell 7; no external modules and no Python). Default `TargetCpu` is
+`x86-64-v3` to match `cargo truce build`; pass `-TargetCpu baseline` for baseline
+x86-64 builds. `RUSTFLAGS` and `CARGO_TARGET_DIR` are passed only to child cargo
+processes, so the calling shell's environment is never modified. To avoid
+PowerShell `-File` switch-argument quirks, omit a switch for false (for example
+do not pass `-OverlayHarness:$false` to `powershell.exe -File`).
+
+One-click tasks and OpenChamber actions mirror each other:
+
+- `BENCH quick-report` (`-Mode Quick`): builds the current worktree and runs one
+  pinned full report (`perf-bench` still fails non-zero on callback allocations).
+- `BENCH compare-vs-develop` (`-Mode Compare`): interleaved A/B comparison
+  against `-BaseRef` (default `origin/develop`) using merge-base of `HEAD` and
+  `BaseRef`.
+- `BENCH record-develop-reference` (`-Mode Record`): appends one clean reference
+  run to the local history CSV.
+- `BENCH history-trend` (`-Mode History`): summarizes step increases in that
+  history.
+
+```powershell
+# Quick pinned report on the current worktree (about 15-30s once build caches are warm).
+scripts/bench.ps1 -Mode Quick
+
+# Full pre-merge PR comparison: 8 interleaved AB/BA pairs on logical core 0.
+# Builds candidate from the current worktree (uncommitted edits included, marked dirty=1)
+# and base from a detached merge-base checkout without touching your working tree.
+scripts/bench.ps1 -Mode Compare
+
+# Pin to a specific performance core (verify which logical indices are P-cores on hybrid CPUs).
+scripts/bench.ps1 -Mode Compare -CoreIndex 6 -Pairs 10
+
+# Force strict exit code 1 when a CPU, callback-allocation, or memory increase regresses
+# (by default local runs are advisory and exit 0 after printing results).
+scripts/bench.ps1 -Mode Compare -FailOnRegression
+
+# Use the candidate's benchmark harness on base too (isolates DSP changes when a PR
+# edits benchmark scenarios, or tests harness parity itself).
+scripts/bench.ps1 -Mode Compare -OverlayHarness
+
+# Append a clean develop reference run to local history and view step increases.
+# Run on a consistent reference machine after merging to develop.
+git switch develop
+# Pull latest develop before recording references (updates working tree cleanly).
+git pull --ff-only origin develop
+scripts/bench.ps1 -Mode Record
+scripts/bench.ps1 -Mode History
+```
+
+How `Compare` works and where it stores files:
+
+- **Build caching:** persistent build directories and a script-owned detached
+  git worktree live outside the repo under
+  `%LOCALAPPDATA%\OrbitFM\perf-bench-work` (override with `-WorkDir`) so repeat
+  comparisons rebuild only changed crates incrementally. The script never
+  checks out commits in your working directory and refuses to touch an existing
+  `base-src` folder that is not a registered git worktree. Pass a different
+  `-WorkDir` or delete that folder manually if a stale collision message appears.
+  Because `base-src` is a registered detached worktree, it also appears in the
+  numbered list of `scripts/clean-worktree.ps1`; leave it unselected (the
+  benchmark script resets it on demand).
+- **Harness availability on base:** if the merge-base commit predates
+  `perf-bench`, the script automatically overlays the candidate's benchmark
+  harness onto base source so both sides still run the exact same scenarios and
+  label the report `[candidate harness overlaid]`. If base has `perf-bench` and
+  candidate edited `src/bin/perf_bench`, it warns that deltas may reflect changed
+  benchmark code; pass `-OverlayHarness` to force identical harness code.
+- **Execution:** one warm-up base/candidate pair is discarded, then `-Pairs`
+  (default 8) measured pairs run pinned to logical processor `-CoreIndex` at
+  `High` process priority with counterbalanced order (`base -> head` on odd
+  pairs, `head -> base` on even pairs). Both sides get identical `rustc`,
+  `RUSTFLAGS`, and environment. Raw per-run CSVs, `comparison.csv`, and
+  `summary.md` are saved in `target/bench-results/compare-<timestamp>/`
+  (gitignored). `-Smoke` uses tiny windows to verify the script quickly in a few
+  seconds and must never be used for PR verdicts.
+- **Verdicts and thresholds:** per scenario, `core_pct_median` is compared by
+  paired per-pair percentage deltas (base vs candidate run of the same pair
+  index), reporting median paired delta and effective threshold
+  `max(ThresholdPct, NoiseFloorPct, paired IQR / 2)` (default `-ThresholdPct 5.0`,
+  `-NoiseFloorPct 2.0`). Verdicts are `Improved`, `Regressed`, `Inconclusive`
+  (above threshold but inside noise band), or `Unchanged`. Any non-zero head
+  `process_alloc` count/bytes overrides CPU verdict to `Regressed` (and already
+  makes `perf-bench` exit non-zero immediately). Memory metrics are compared
+  separately by median byte delta (default tolerance 256 bytes for per-instance
+  heap; struct sizes report their exact change). If scenario lists differ between
+  base and candidate, unmatched scenarios are listed as skipped rather than
+  silently dropped.
+- **History storage and environment matching:** `Record` refuses a dirty working
+  tree unless `-AllowDirtyRecord` is passed and appends to
+  `%LOCALAPPDATA%\OrbitFM\bench-history\develop-history.csv` (override folder with
+  `-HistoryDir`). History CSV is outside git and survives `cargo clean`. Because
+  per-PR thresholds can miss many small cumulative increases (ten PRs each +3%
+  combine to ~+34%), `History` compares consecutive recorded commits to find
+  step increases, and only compares rows matching the latest recorded run's
+  `rustc` version, `target_cpu`, and `core_index` (reporting how many rows were
+  excluded for different environment settings). `-HistoryCount` (default 20)
+  limits how many recent commits are shown.
+
+### Profiling on demand (not per PR)
+
+Profilers answer *where* CPU or heap time goes; they are too invasive to gate PRs
+and perturb absolute timings. Run one when A/B or `History` confirms a real
+regression, or before an optimization increment, then confirm any fix with
+`scripts/bench.ps1 -Mode Compare`. The benchmark executable is ideal to profile
+because its MIDI workload is deterministic and needs no sound card, GUI, or MIDI
+loopback.
+
+```powershell
+# 1. Install samply once (sampling profiler producing Firefox Profiler flamegraphs/timelines).
+cargo install samply
+
+# 2. Build release with PDB line symbols WITHOUT disabling optimizations.
+$env:CARGO_PROFILE_RELEASE_DEBUG = '1'
+cargo build --release --locked --bin perf-bench
+
+# 3. Restore default release debug info setting for subsequent builds.
+Remove-Item Env:CARGO_PROFILE_RELEASE_DEBUG
+
+# 4. Run samply from an ADMINISTRATOR PowerShell terminal (Windows ETW requires elevation).
+# Find the built binary path (plain release profile lands at target/release/perf-bench.exe):
+samply record target/release/perf-bench.exe --mode full --scenario xy_modulated_16_b64 --out target/bench-results/profile.csv
+```
+
+Other profiler options on Windows:
+
+- **wpr.exe** (already installed at `C:\Windows\system32\wpr.exe`): built-in ETW
+  CPU recording with Windows Performance Analyzer (`wpr -start CPU`, run
+  workload, `wpr -stop trace.etl` — run elevated).
+- **Intel VTune Profiler**: optional heavier tool with hardware counters (IPC,
+  cache/branch metrics) and thread timelines useful for multi-instance spikes.
+- For heap call-site details beyond the benchmark's exact allocation counts and
+  byte budgets, DHAT/Callgrind via Linux or WSL2 can profile a Linux build; keep
+  that separate from native Windows MSVC wall-time baselines.
 
 ## Install into a host
 
