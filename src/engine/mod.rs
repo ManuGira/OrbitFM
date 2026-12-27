@@ -2076,3 +2076,28 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod size_budget_tests {
+    use super::{SynthEngine, Voice};
+
+    // Measured on x86_64 MSVC (Dec 2026): Voice = 352 B, SynthEngine = 6,856 B (debug) / 6,832 B (release).
+    // Budgets leave ~23-27% headroom for small fields while rejecting large per-voice arrays
+    // that would multiply across 16 voices and N plugin instances.
+    const VOICE_SIZE_BUDGET_BYTES: usize = 448;
+    const SYNTH_ENGINE_SIZE_BUDGET_BYTES: usize = 8_448;
+
+    #[test]
+    fn voice_and_engine_struct_sizes_stay_within_budget() {
+        let voice_size = std::mem::size_of::<Voice>();
+        let engine_size = std::mem::size_of::<SynthEngine>();
+        assert!(
+            voice_size <= VOICE_SIZE_BUDGET_BYTES,
+            "Voice size {voice_size} B exceeds {VOICE_SIZE_BUDGET_BYTES} B budget"
+        );
+        assert!(
+            engine_size <= SYNTH_ENGINE_SIZE_BUDGET_BYTES,
+            "SynthEngine size {engine_size} B exceeds {SYNTH_ENGINE_SIZE_BUDGET_BYTES} B budget"
+        );
+    }
+}
