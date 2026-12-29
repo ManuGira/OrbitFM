@@ -41,14 +41,21 @@ impl OperatorKind {
         }
     }
 
-    pub(crate) const fn pitch_destinations(self, mode: CoordinateMode) -> [DestinationId; 2] {
+    /// Pitch coordinate destinations for kinds whose signal has pitch.
+    ///
+    /// `None` is reserved for a future unpitched kind; none is implemented in
+    /// this increment.
+    pub(crate) const fn pitch_destinations(
+        self,
+        mode: CoordinateMode,
+    ) -> Option<[DestinationId; 2]> {
         match (self, mode) {
             (Self::Sine, CoordinateMode::TuneOctave) => {
-                [DestinationId::Tune, DestinationId::Octave]
+                Some([DestinationId::Tune, DestinationId::Octave])
             }
-            (Self::Sine, CoordinateMode::Xy) => [DestinationId::X, DestinationId::Y],
+            (Self::Sine, CoordinateMode::Xy) => Some([DestinationId::X, DestinationId::Y]),
             #[cfg(test)]
-            (Self::Pulse, _) => [DestinationId::Tune, DestinationId::Octave],
+            (Self::Pulse, _) => Some([DestinationId::Tune, DestinationId::Octave]),
         }
     }
 
@@ -77,11 +84,12 @@ impl OperatorKind {
             }
         }
         assert_eq!(count, coordinates.len(), "mode must have two coordinates");
-        assert_eq!(
-            coordinates,
-            self.pitch_destinations(mode),
-            "operator pitch destinations must match metadata mode filtering"
-        );
+        if let Some(pitch_destinations) = self.pitch_destinations(mode) {
+            assert_eq!(
+                coordinates, pitch_destinations,
+                "operator pitch destinations must match metadata mode filtering"
+            );
+        }
         [
             DestinationId::Carrier,
             DestinationId::Modulator,

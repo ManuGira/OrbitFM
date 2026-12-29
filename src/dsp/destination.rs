@@ -159,6 +159,28 @@ pub enum DestinationProcessing {
     Clamp01,
 }
 
+impl DestinationProcessing {
+    /// Applies scalar destination processing after its modulation sum.
+    #[inline]
+    pub(crate) fn apply_scalar(self, host_base: Option<f32>, modulation_sum: f32) -> f32 {
+        match (self, host_base) {
+            // Blend destinations combine base and modulation, then clamp.
+            (Self::Blend, Some(base)) => (base + modulation_sum).clamp(0.0, 1.0),
+            // Level destinations with a base add it before signal use.
+            (Self::Level, Some(base)) => base + modulation_sum,
+            // A carrier level is already the complete sum; preserve signed zero.
+            (Self::Level, None) => modulation_sum,
+            // A base-less blend still clamps its modulation result.
+            (Self::Blend, None) => modulation_sum.clamp(0.0, 1.0),
+            // Test PulseWidth processing ignores any supplied base.
+            #[cfg(test)]
+            (Self::Clamp01, _) => modulation_sum.clamp(0.0, 1.0),
+            // Pitch coordinates are resolved by the pitch/spiral graph.
+            (Self::PitchOffset | Self::SpiralAxis, _) => modulation_sum,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BaseControl {
     pub range: (f32, f32),
@@ -308,7 +330,7 @@ pub const DESTINATION_METADATA: [DestinationMetadata; DestinationId::COUNT] = [
         matrix_label: "PW",
         panel_label: "PW",
         unit: DestinationUnit::Level,
-        amount_range: (-1.0, 1.0),
+        amount_range: (-1.0, 1.25),
         amount_step: 0.01,
         base: None,
         supports_envelope: true,
@@ -441,13 +463,49 @@ mod tests {
     }
 
     #[test]
+    fn scalar_processing_covers_destination_kinds_and_preserves_signed_zero() {
+        assert_eq!(
+            DestinationProcessing::Level.apply_scalar(Some(0.75), -0.25),
+            0.5
+        );
+        let carrier_zero = DestinationProcessing::Level.apply_scalar(None, -0.0);
+        assert_eq!(carrier_zero.to_bits(), (-0.0_f32).to_bits());
+        assert_eq!(
+            DestinationProcessing::Blend.apply_scalar(Some(0.75), 0.5),
+            1.0
+        );
+        assert_eq!(
+            DestinationProcessing::Blend.apply_scalar(Some(0.25), -0.5),
+            0.0
+        );
+        assert_eq!(DestinationProcessing::Blend.apply_scalar(None, 1.5), 1.0);
+        assert_eq!(DestinationProcessing::Blend.apply_scalar(None, -0.5), 0.0);
+        assert_eq!(
+            DestinationProcessing::PitchOffset.apply_scalar(Some(12.0), -3.0),
+            -3.0
+        );
+        assert_eq!(
+            DestinationProcessing::SpiralAxis.apply_scalar(Some(8.0), 4.0),
+            4.0
+        );
+        #[cfg(test)]
+        {
+            assert_eq!(DestinationProcessing::Clamp01.apply_scalar(None, 1.5), 1.0);
+            assert_eq!(
+                DestinationProcessing::Clamp01.apply_scalar(Some(0.8), -0.5),
+                0.0
+            );
+        }
+    }
+
+    #[test]
     fn test_destination_has_metadata_and_no_host_presence() {
         let pulse_width = DestinationId::PulseWidth.metadata();
         assert_eq!(pulse_width.id, DestinationId::PulseWidth);
         assert_eq!(pulse_width.matrix_label, "PW");
         assert_eq!(pulse_width.panel_label, "PW");
         assert_eq!(pulse_width.unit, DestinationUnit::Level);
-        assert_eq!(pulse_width.amount_range, (-1.0, 1.0));
+        assert_eq!(pulse_width.amount_range, (-1.0, 1.25));
         assert_eq!(pulse_width.amount_step, 0.01);
         assert_eq!(pulse_width.base, None);
         assert!(pulse_width.supports_envelope);

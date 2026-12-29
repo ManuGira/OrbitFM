@@ -783,8 +783,9 @@ kind, wavetable, noise generator, or new sound is included in this increment.
   preserve the `route_sum + envelope_sum` floating-point grouping.
 - `AssignmentFlags` is a 192-bit inline release store replacing three `u64`
   masks. The pre-release state key change is flags-only: old flag keys are not
-  migrated, so old assigned-zero marks load unassigned. Host parameter IDs,
-  values, automation, and parameter state remain preserved.
+  migrated, so old assigned-zero marks load unassigned (as permitted by the
+  pre-release saved-state policy at lines 39-40). Host parameter IDs, values,
+  automation, and parameter state remain preserved.
 - `src/plugin/bindings.rs` is the shared host amount/base mapping for block
   readers and editor bindings; destination-driven matrix and assignment
   controls retain the existing 96-knob matrix.

@@ -102,8 +102,9 @@ the four-operator sine sound:
   Assignment flags are GUI-only: `is_assigned` is a flag or a nonzero amount;
   DSP does not read flags. This pre-release refactor does not migrate the old
   flag keys: old assigned-zero marks load unassigned, while nonzero amounts
-  still appear assigned. The 205 host parameter IDs, values, automation, and
-  state round-tripping remain preserved.
+  still appear assigned (per ROADMAP's pre-release saved-state policy at
+  lines 39-40). The 205 host parameter IDs, values, automation, and state
+  round-tripping remain preserved.
 
 Before proposing another kind, first agree on its signal and control contracts,
 pitch-reference and spiral behavior if unpitched, source compatibility, state

@@ -83,7 +83,7 @@ impl OperatorRoutingMatrix {
     pub fn validate(&self) -> Result<(), OperatorRoutingError> {
         for destination in DestinationId::ALL {
             let metadata = DESTINATION_METADATA[destination.index()];
-            let limit = metadata.amount_range.1;
+            let (min_amount, max_amount) = metadata.amount_range;
             for source in 0..OPERATOR_COUNT {
                 for operator in 0..OPERATOR_COUNT {
                     let amount = self.amount(source, operator, destination);
@@ -100,7 +100,7 @@ impl OperatorRoutingMatrix {
                                 operator,
                             });
                         }
-                    } else if !(-limit..=limit).contains(&amount) {
+                    } else if !(min_amount..=max_amount).contains(&amount) {
                         return Err(OperatorRoutingError::OutOfRange {
                             source,
                             destination: operator,
@@ -206,6 +206,31 @@ mod tests {
                 })
             );
             matrix.set_amount(2, 1, destination, 0.0);
+        }
+    }
+
+    #[test]
+    fn route_validation_uses_each_metadata_range_endpoint() {
+        let metadata = DestinationId::PulseWidth.metadata();
+        let (min_amount, max_amount) = metadata.amount_range;
+        assert_ne!(
+            min_amount, -max_amount,
+            "test destination range is asymmetric"
+        );
+        let mut matrix = OperatorRoutingMatrix::default();
+        matrix.set_amount(0, 0, DestinationId::PulseWidth, min_amount);
+        assert_eq!(matrix.validate(), Ok(()));
+        matrix.set_amount(0, 0, DestinationId::PulseWidth, max_amount);
+        assert_eq!(matrix.validate(), Ok(()));
+        for invalid in [min_amount - 0.01, max_amount + 0.01] {
+            matrix.set_amount(0, 0, DestinationId::PulseWidth, invalid);
+            assert_eq!(
+                matrix.validate(),
+                Err(OperatorRoutingError::OutOfRange {
+                    source: 0,
+                    destination: 0,
+                })
+            );
         }
     }
 

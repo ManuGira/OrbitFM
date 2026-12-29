@@ -163,19 +163,21 @@ impl Voice {
                 };
             }
         }
-        let first_modulation: [f32; OPERATOR_COUNT] = std::array::from_fn(|index| {
-            stack_sums[index][self.generators[index]
-                .kind()
-                .pitch_destinations(settings.pitch_config.operators[index].coordinate_mode)[0]
-                .index()]
+        let pitch_modulations: [(f32, f32); OPERATOR_COUNT] = std::array::from_fn(|index| {
+            let kind = self.generators[index].kind();
+            let mode = settings.pitch_config.operators[index].coordinate_mode;
+            match kind.pitch_destinations(mode) {
+                Some([first, second]) => (
+                    stack_sums[index][first.index()],
+                    stack_sums[index][second.index()],
+                ),
+                None => (0.0, 0.0),
+            }
         });
-        let second_modulation: [f32; OPERATOR_COUNT] = std::array::from_fn(|index| {
-            stack_sums[index][self.generators[index]
-                .kind()
-                .pitch_destinations(settings.pitch_config.operators[index].coordinate_mode)[1]
-                .index()]
-        });
+        let first_modulation = pitch_modulations.map(|(first, _)| first);
+        let second_modulation = pitch_modulations.map(|(_, second)| second);
         // Recompute once after removing the last coordinate assignment, then reuse static pitches.
+        // Kinds without pitch destinations supply zero modulation slots to this Sine pitch graph.
         if settings.has_tune_assignments || self.pitch_modulated {
             if let Ok(pitches) = settings.pitch_config.resolve_modulated_with_order(
                 f32::from(note.pitch),
@@ -183,7 +185,15 @@ impl Voice {
                 second_modulation,
                 settings.reference_order,
             ) {
-                self.operator_pitches = pitches;
+                for (index, pitch) in pitches.into_iter().enumerate() {
+                    if self.generators[index]
+                        .kind()
+                        .pitch_destinations(settings.pitch_config.operators[index].coordinate_mode)
+                        .is_some()
+                    {
+                        self.operator_pitches[index] = pitch;
+                    }
+                }
             }
             self.pitch_modulated = settings.has_tune_assignments;
         }
@@ -191,22 +201,20 @@ impl Voice {
         let mut current_modulator_signals = [0.0; OPERATOR_COUNT];
         for index in 0..OPERATOR_COUNT {
             let mode = settings.pitch_config.operators[index].coordinate_mode;
-            let kind = self.generators[index].kind();
-            let [first_destination, second_destination] = kind.pitch_destinations(mode);
-            self.coordinate_modulations[index] = (
-                stack_sums[index][first_destination.index()],
-                stack_sums[index][second_destination.index()],
-            );
             let result_pitch = self.operator_pitches[index].base_pitch;
-            self.operator_pitches[index].result_pitch = result_pitch;
             let raw_signal = match &mut self.generators[index] {
                 Generator::Sine(sine) => {
+                    self.coordinate_modulations[index] =
+                        (first_modulation[index], second_modulation[index]);
+                    self.operator_pitches[index].result_pitch = result_pitch;
                     drive_pitched(sine, &mut self.operator_pitches[index], result_pitch);
                     let octave_up = match mode {
-                        crate::operator_coordinates::CoordinateMode::TuneOctave => (settings
-                            .octave_ups[index]
-                            + stack_sums[index][DestinationId::Octave.index()])
-                        .clamp(0.0, 1.0),
+                        crate::operator_coordinates::CoordinateMode::TuneOctave => {
+                            DestinationId::Octave.metadata().processing.apply_scalar(
+                                Some(settings.octave_ups[index]),
+                                stack_sums[index][DestinationId::Octave.index()],
+                            )
+                        }
                         crate::operator_coordinates::CoordinateMode::Xy => {
                             self.operator_pitches[index].octave_up
                         }
@@ -217,17 +225,28 @@ impl Voice {
                 }
                 #[cfg(test)]
                 Generator::Pulse(pulse) => {
+                    self.coordinate_modulations[index] =
+                        (first_modulation[index], second_modulation[index]);
+                    self.operator_pitches[index].result_pitch = result_pitch;
                     drive_pitched(pulse, &mut self.operator_pitches[index], result_pitch);
                     self.effective_octave_ups[index] = 0.0;
-                    let duty = stack_sums[index][DestinationId::PulseWidth.index()].clamp(0.0, 1.0);
+                    let duty = DestinationId::PulseWidth
+                        .metadata()
+                        .processing
+                        .apply_scalar(None, stack_sums[index][DestinationId::PulseWidth.index()]);
                     pulse.set_duty(duty);
                     pulse.next_sample()
                 }
             };
             self.raw_signals[index] = raw_signal;
-            let carrier_level = stack_sums[index][DestinationId::Carrier.index()];
-            let modulator_level = settings.modulator_amplitudes[index]
-                + stack_sums[index][DestinationId::Modulator.index()];
+            let carrier_level = DestinationId::Carrier
+                .metadata()
+                .processing
+                .apply_scalar(None, stack_sums[index][DestinationId::Carrier.index()]);
+            let modulator_level = DestinationId::Modulator.metadata().processing.apply_scalar(
+                Some(settings.modulator_amplitudes[index]),
+                stack_sums[index][DestinationId::Modulator.index()],
+            );
             carrier_signals[index] = carrier_signal(raw_signal, carrier_level);
             current_modulator_signals[index] = modulator_signal(raw_signal, modulator_level);
             self.modulator_modulations[index] =

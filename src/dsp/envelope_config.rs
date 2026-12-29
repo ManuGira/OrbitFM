@@ -56,7 +56,7 @@ impl EnvelopeConfig {
         self.params.iter().try_for_each(EnvParam::validate)?;
         for destination in DestinationId::ALL {
             let metadata = DESTINATION_METADATA[destination.index()];
-            let limit = metadata.amount_range.1;
+            let (min_amount, max_amount) = metadata.amount_range;
             for operator in 0..OPERATOR_COUNT {
                 for envelope in 0..ENVELOPE_COUNT {
                     let amount = self.amount(envelope, operator, destination);
@@ -65,7 +65,7 @@ impl EnvelopeConfig {
                             param: metadata.validation_name,
                         });
                     }
-                    if !(-limit..=limit).contains(&amount) {
+                    if !(min_amount..=max_amount).contains(&amount) {
                         return Err(EnvParamError::OutOfRange {
                             param: metadata.validation_name,
                         });
@@ -206,6 +206,30 @@ mod tests {
             config.set_amount(1, 1, DestinationId::X, boundary);
             config.set_amount(3, 2, DestinationId::Y, boundary);
             assert!(config.validate().is_ok());
+        }
+    }
+
+    #[test]
+    fn envelope_validation_uses_each_metadata_range_endpoint() {
+        let metadata = DestinationId::PulseWidth.metadata();
+        let (min_amount, max_amount) = metadata.amount_range;
+        assert_ne!(
+            min_amount, -max_amount,
+            "test destination range is asymmetric"
+        );
+        let mut config = EnvelopeConfig::default();
+        config.set_amount(0, 0, DestinationId::PulseWidth, min_amount);
+        assert_eq!(config.validate(), Ok(()));
+        config.set_amount(0, 0, DestinationId::PulseWidth, max_amount);
+        assert_eq!(config.validate(), Ok(()));
+        for invalid in [min_amount - 0.01, max_amount + 0.01] {
+            config.set_amount(0, 0, DestinationId::PulseWidth, invalid);
+            assert!(matches!(
+                config.validate(),
+                Err(EnvParamError::OutOfRange {
+                    param: "pulse width assignment"
+                })
+            ));
         }
     }
 
