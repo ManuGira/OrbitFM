@@ -62,7 +62,7 @@ any finite Tune value or reference-relative X/Y result.
 ## Next priority
 
 Increment 12's extensible-operator and modulation-destination foundation is
-implemented without changing the four-operator sine sound. The next development
+complete without changing the four-operator sine sound. The next development
 increment must be separately agreed before implementation: no additional
 operator kind is approved or committed. First specify its signal and control
 contract, pitch-reference and spiral behavior if unpitched, source compatibility,
@@ -722,7 +722,7 @@ base_pitch = reference_pitch + tune_pitch
 
 ### 12. Extensible operators and modulation destinations
 
-**Status: Implemented; final validation in progress.**
+**Status: Complete.**
 
 The four-operator sine path now uses bounded generation and destination
 contracts. Its Tune/Octave and X/Y pairs remain the sine kind's active pitch
@@ -731,41 +731,41 @@ kind, wavetable, noise generator, or new sound is included in this increment.
 
 **Acceptance criteria**
 
-- [ ] Preserve the current sine operator's audio and control behavior:
+- [x] Preserve the current sine operator's audio and control behavior:
   Tune/Octave and X/Y modes, references and validation, coordinate mapping,
   carrier/modulator paths, per-voice envelopes, one-sample feedback, reset,
   voice stealing, and block-boundary updates. Do not change host-controlled
   base values or overwrite them with modulation results.
-- [ ] Introduce a testable operator-generation boundary suitable for multiple
+- [x] Introduce a testable operator-generation boundary suitable for multiple
   implementations. Prefer a bounded enum or static dispatch where appropriate;
   keep voice state preallocated. Do not assume every future kind has a pitch,
   but do not implement or define an unpitched kind in this increment.
-- [ ] Represent modulatable destinations with stable typed identities and
+- [x] Represent modulatable destinations with stable typed identities and
   shared metadata for their units, base and amount ranges, editor steps,
   supported sources, and final destination-specific processing. Use those
   identities consistently across routing and editor bindings; do not rely on
   two generic coordinates as the only possible destinations.
-- [ ] Use a bounded routing and assignment representation that can accommodate
+- [x] Use a bounded routing and assignment representation that can accommodate
   additional destination identities without duplicating a separate
   destination-specific summation path. Preserve independent amounts and
   assigned-zero flags for Tune, Octave, X and Y, including inactive modes.
   Remove the current single-`u64` operator-flag capacity restriction.
-- [ ] Keep destination-specific, host-visible parameter identities, units and
+- [x] Keep destination-specific, host-visible parameter identities, units and
   ranges aligned with the editor. A generic internal slot must not reuse one
   host parameter for unrelated controls with different units or meaning.
   Preserve existing host parameter IDs, values, automation, and state
   round-tripping in this behavior-preserving refactor. Static declarations,
   generated declarations, and any Truce constraints must be evaluated against
   the installed framework; a macro is optional.
-- [ ] Use the shared destination definitions in the matrix and assignment
+- [x] Use the shared destination definitions in the matrix and assignment
   popup, retaining current drag/drop, mini-knobs, mode selection and host
   gestures. Maintain explicit GUI-to-parameter and audio-to-GUI boundaries.
-- [ ] Add focused tests for destination identity and metadata, independent
+- [x] Add focused tests for destination identity and metadata, independent
   routing from operator and envelope sources, mode changes, assigned-zero
   persistence, and host state/automation. Exercise the new boundary with
   existing sine controls and a small test-only distinct destination or
   generator, without introducing a user-facing new kind.
-- [ ] Run formatting, relevant DSP and host integration tests, and the
+- [x] Run formatting, relevant DSP and host integration tests, and the
   real-time allocation guard under polyphonic load. Confirm existing sine
   renders and one-sample feedback remain unchanged; investigate regressions
   rather than silently accepting changed sound.
@@ -795,6 +795,50 @@ kind, wavetable, noise generator, or new sound is included in this increment.
 - `tests/baseline_golden.rs` and
   `tests/fixtures/baseline_c8e1fec.txt` pin the bit-exact sine behavior
   captured from `c8e1fec`.
+
+#### Increment 12 integration validation
+
+Review of Increment 12 acceptance criteria (verified on code commit `1ae6c70`;
+all subsequent changes are this documentation record only):
+
+- [x] Sine audio and control behavior unchanged: `tests/baseline_golden.rs`
+  matches 10 scenario render and pitch-snapshot bit hashes and the 205-parameter
+  ID/order/range/default/unit fingerprint captured on `c8e1fec`. An independent
+  review pass confirmed all eight acceptance criteria with no open findings.
+- [x] Formatting, checks, tests, and real-time guard: `cargo fmt --all -- --check`,
+  `cargo check --locked`, `cargo clippy --locked` (0 warnings; `--all-targets`
+  shows only 3 pre-existing warnings in `src/dsp/envelope.rs`,
+  `src/dsp/operator_pitch.rs`, and `src/gui/operator_panel.rs`), and
+  `cargo check --locked --benches` pass. `cargo test --locked` passes 294 tests
+  (1 ignored fixture writer); `cargo test --locked --features rt-paranoid`
+  passes 293 tests (1 ignored) with the real-time allocation guard active.
+  Existing size and heap budget constants are unchanged and pass.
+- [x] Truce build checks: `cargo truce doctor` (exit 0) and
+  `cargo truce build --clap --vst3` pass, producing `target/bundles/OrbitFM.clap`
+  and `target/bundles/OrbitFM.vst3`. External `pluginval` and `clap-validator`
+  binaries are not installed on this machine, so external validator runs were
+  not performed. Truce 6.3 derive/params/custom-state sources were inspected to
+  verify hash-based field-name IDs, flat field declarations, and `StateField`
+  persistence behavior.
+- [x] Approved release A/B benchmark vs merge-base `02053b6` (`origin/develop`
+  `fbcb10d`): `0 regressed, 4 improved; memory changed: False; callback
+  allocation regression: False`. `heavy_tune_feedback_16_b64` improved -9.9%,
+  `xy_modulated_16_b64` -13.74%, `env_pitch_mod_16_b64` -9.6%, and
+  `midi_automation_stress_b64` -9.05%; the other 9 scenarios are `Unchanged`.
+  All five memory metrics are `Unchanged` (heap -16 B, params -16 B, engine
+  +128 B, plugin struct +128 B within the 256 B tolerance). Conditions:
+  rustc 1.100.1, `target-cpu=x86-64-v3`, pinned logical core 0, 8 interleaved
+  pairs, active power plan Balanced (script power-plan warning present).
+  Report: `target/bench-results/compare-20261230-001122/summary.md`.
+  The run used `origin/develop`'s plain-snapshot `bench.ps1` with per-side Cargo
+  target directories (`target-base`/`target-head`) because unmodified shared
+  `target/` builds on `5dc5050` reused the base `perf-bench.exe` for candidate
+  (verified by identical executable SHA256 hashes and base struct sizes).
+  Build-directory isolation only; scenarios, thresholds, and statistics were
+  untouched, script files were restored afterwards, and `dirty=1` on the
+  candidate label reflects that temporary script staging alone. Earlier A/B
+  iterations caught a real +15-22% CPU regression in the initial destination
+  loop, which was fixed and verified by this final comparison.
 
 When a second operator kind is later proposed, first agree on its signal and
 control contracts, pitch-reference and spiral behavior if unpitched, source
