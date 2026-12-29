@@ -10,6 +10,22 @@ binary. The script produces the measurements and verdicts; do not reimplement
 its statistics or edit Rust/DSP code unless the user explicitly asks for an
 optimization or fix.
 
+## Ask before running
+
+Do not start any benchmark run (`-Mode Compare`, `Quick`, or `Record`) without
+the user's explicit confirmation unless their current request already asks for
+it. Read-only `-Mode History` is fine when requested.
+
+- When work touches audio-thread code (`src/dsp/`, `src/engine/`,
+  `src/plugin/`, or audio-thread code in `src/visualization.rs`), ask while
+  planning or implementing: "As this implementation touches DSP and/or
+  audio-thread code, the performance may be affected. Should I run the
+  benchmark comparison when implementation is finished?"
+- Before running a comparison that was not already approved, ask:
+  "Should I run the benchmark comparison against `origin/develop` now?"
+- Wait for an explicit yes. If the user declines, do not run it and note:
+  `A/B benchmark skipped (declined by user)`.
+
 ## Guardrails
 
 - Work from the current worktree only. Do not switch branches, reset, clean,

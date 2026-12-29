@@ -284,9 +284,11 @@ One-click tasks and OpenChamber actions mirror each other:
   history.
 
 Agents can load the same workflow on demand with the project skill
-`@benchmark-compare` (`.opencode/skills/benchmark-compare/SKILL.md`). It is
-small enough to delegate to a low-cost agent: run these scripts, read the
-results, and report verdicts without editing source.
+`@benchmark-compare` (`.opencode/skills/benchmark-compare/SKILL.md`). Agents ask
+for confirmation before running a benchmark, ideally while planning an
+audio-thread change. It is small enough to delegate to a low-cost agent: run
+these scripts after approval, read the results, and report verdicts without
+editing source.
 
 ```powershell
 # Quick pinned report on the current worktree (about 15-30s once build caches are warm).
