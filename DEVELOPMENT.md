@@ -283,6 +283,11 @@ One-click tasks and OpenChamber actions mirror each other:
 - `BENCH history-trend` (`-Mode History`): summarizes step increases in that
   history.
 
+Agents can load the same workflow on demand with the project skill
+`@benchmark-compare` (`.opencode/skills/benchmark-compare/SKILL.md`). It is
+small enough to delegate to a low-cost agent: run these scripts, read the
+results, and report verdicts without editing source.
+
 ```powershell
 # Quick pinned report on the current worktree (about 15-30s once build caches are warm).
 scripts/bench.ps1 -Mode Quick
