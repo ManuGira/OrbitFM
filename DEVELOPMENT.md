@@ -264,7 +264,9 @@ Interpreting and comparing runs:
 recording `perf-bench` in PowerShell (works in both Windows PowerShell 5.1 and
 PowerShell 7; no external modules and no Python). Default `TargetCpu` is
 `x86-64-v3` to match `cargo truce build`; pass `-TargetCpu baseline` for baseline
-x86-64 builds. `RUSTFLAGS` and `CARGO_TARGET_DIR` are passed only to child cargo
+x86-64 builds. All builds share one Cargo target directory (`-TargetDir` if set,
+else `$env:CARGO_TARGET_DIR` if set in your shell, else the current worktree's
+`target/`). `RUSTFLAGS` and `CARGO_TARGET_DIR` are passed only to child cargo
 processes, so the calling shell's environment is never modified. To avoid
 PowerShell `-File` switch-argument quirks, omit a switch for false (for example
 do not pass `-OverlayHarness:$false` to `powershell.exe -File`).
@@ -287,7 +289,7 @@ scripts/bench.ps1 -Mode Quick
 
 # Full pre-merge PR comparison: 8 interleaved AB/BA pairs on logical core 0.
 # Builds candidate from the current worktree (uncommitted edits included, marked dirty=1)
-# and base from a detached merge-base checkout without touching your working tree.
+# and base from an exported merge-base source snapshot without creating a git worktree.
 scripts/bench.ps1 -Mode Compare
 
 # Pin to a specific performance core (verify which logical indices are P-cores on hybrid CPUs).
@@ -312,16 +314,26 @@ scripts/bench.ps1 -Mode History
 
 How `Compare` works and where it stores files:
 
-- **Build caching:** persistent build directories and a script-owned detached
-  git worktree live outside the repo under
-  `%LOCALAPPDATA%\OrbitFM\perf-bench-work` (override with `-WorkDir`) so repeat
-  comparisons rebuild only changed crates incrementally. The script never
-  checks out commits in your working directory and refuses to touch an existing
-  `base-src` folder that is not a registered git worktree. Pass a different
-  `-WorkDir` or delete that folder manually if a stale collision message appears.
-  Because `base-src` is a registered detached worktree, it also appears in the
-  numbered list of `scripts/clean-worktree.ps1`; leave it unselected (the
-  benchmark script resets it on demand).
+- **Source snapshot (no git worktree):** base source is exported with
+  `git archive` into a plain folder under `%LOCALAPPDATA%\OrbitFM\perf-bench-work\base-src`
+  (override the parent folder with `-WorkDir`). It is NOT a git worktree: nothing
+  is added to `git worktree list` or `scripts/clean-worktree.ps1`, and your
+  current checkout is never switched or modified. A small state file records
+  what was extracted; when the base commit (and overlay harness content) have
+  not changed, extraction is skipped entirely so file timestamps stay untouched
+  and Cargo sees no source changes.
+- **Shared Cargo target cache:** base and candidate builds share **one Cargo
+  target directory** — `-TargetDir` if passed, else `$env:CARGO_TARGET_DIR` if
+  set in your shell, else the current worktree's own `target/` folder. Third-party
+  dependencies (`truce`, `wgpu`, `egui`, etc.) are compiled **once per worktree**
+  and shared by both builds (and match `cargo truce build` release dependencies
+  when `TargetCpu` is `x86-64-v3`). Only `orbit-fm` itself compiles separately for
+  base and candidate (it must, since that is the code under test). Builds run
+  **sequentially**: the base `perf-bench.exe` is copied into the run's `bin/`
+  folder before the candidate build starts, so both prebuilt executables exist
+  side by side when interleaved runs start. Legacy `target-base` and `target-head`
+  folders from earlier script versions are removed automatically inside the
+  marker-verified `-WorkDir` (your own worktree `target/` is never deleted).
 - **Harness availability on base:** if the merge-base commit predates
   `perf-bench`, the script automatically overlays the candidate's benchmark
   harness onto base source so both sides still run the exact same scenarios and

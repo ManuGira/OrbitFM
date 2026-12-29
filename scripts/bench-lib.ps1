@@ -3,6 +3,16 @@
 # All numeric formatting/parsing uses InvariantCulture so French or other
 # comma-decimal locales cannot corrupt CSV values or Markdown tables.
 
+# Decides whether the plain (non-git-worktree) base source snapshot must be
+# re-extracted. Skipping extraction when nothing changed preserves source
+# mtimes so Cargo treats the snapshot as unchanged.
+function Test-BenchSnapshotNeedsExtract {
+    param([string]$StoredKey, [string]$DesiredKey, [bool]$CargoTomlExists)
+    if (-not $CargoTomlExists) { return $true }
+    if ([string]::IsNullOrEmpty($StoredKey)) { return $true }
+    return ($StoredKey -ne $DesiredKey)
+}
+
 function Format-BenchNumber {
     param(
         [double]$Value,

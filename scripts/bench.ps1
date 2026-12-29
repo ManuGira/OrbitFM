@@ -36,6 +36,10 @@ param(
 
     [string]$WorkDir = (Join-Path $env:LOCALAPPDATA 'OrbitFM\perf-bench-work'),
 
+    # Shared Cargo target directory for builds. Empty means $env:CARGO_TARGET_DIR if set,
+    # else the current worktree's own target/ folder.
+    [string]$TargetDir = '',
+
     [switch]$OverlayHarness,
 
     [switch]$Smoke,
@@ -80,6 +84,7 @@ function Build-PerfBenchBinary {
     [void](New-Item -ItemType Directory -Path $TargetDir -Force)
     $cargoArgs = @('build', '--release', '--locked', '--manifest-path', $ManifestPath, '--bin', 'perf-bench', '--message-format=json')
     Write-Host "Building perf-bench: $ManifestPath (target dir: $TargetDir)"
+    $buildSw = [System.Diagnostics.Stopwatch]::StartNew()
     $r = Invoke-NativeProcess -FilePath 'cargo' -Arguments $cargoArgs -WorkingDirectory $RepoWorkingDir `
         -EnvironmentOverrides @{ CARGO_TARGET_DIR = $TargetDir; RUSTFLAGS = $RustFlags } -TimeoutSeconds $TimeoutSeconds
     if ($r.ExitCode -ne 0) {
@@ -97,7 +102,7 @@ function Build-PerfBenchBinary {
     if (-not $exe) {
         throw "cargo build succeeded but perf-bench executable was not found in compiler-artifact messages."
     }
-    Write-Host "Built: $exe"
+    Write-Host "Built: $exe (build step took $([Math]::Round($buildSw.Elapsed.TotalSeconds, 1))s)"
     return $exe
 }
 
@@ -132,7 +137,7 @@ function Invoke-PerfBenchOnce {
     return (Read-BenchCsvMap -Path $OutCsv)
 }
 
-function Set-WorktreeOverlayHarness {
+function Set-BaseOverlayHarness {
     param([string]$BaseSrc, [string]$HeadRepoRoot)
     $srcDir = Join-Path $BaseSrc 'src\bin\perf_bench'
     [void](New-Item -ItemType Directory -Path $srcDir -Force)
@@ -163,7 +168,18 @@ function Set-WorktreeOverlayHarness {
     }
 }
 
-function Initialize-BaseWorktree {
+function Get-HarnessContentHash {
+    param([string]$RepoRoot)
+    $dir = Join-Path $RepoRoot 'src\bin\perf_bench'
+    if (-not (Test-Path -LiteralPath $dir)) { return 'no-harness-dir' }
+    $files = @(Get-ChildItem -LiteralPath $dir -File | Sort-Object Name)
+    $hashes = @($files | Get-FileHash -Algorithm SHA256 | ForEach-Object { $_.Hash })
+    return ($hashes -join '-')
+}
+
+# Maintains a plain source snapshot (NOT a git worktree) of the base commit.
+# Uses a git archive zip so git worktree list and clean-worktree.ps1 never see it.
+function Initialize-BaseSnapshot {
     param(
         [string]$RepoRoot,
         [string]$WorkDir,
@@ -176,34 +192,85 @@ function Initialize-BaseWorktree {
         Set-Content -LiteralPath $marker -Value 'OrbitFM scripts/bench.ps1 managed directory' -Encoding ASCII
     }
 
-    $baseSrc = Join-Path $WorkDir 'base-src'
-    $wtList = Invoke-GitChecked -GitArgs @('worktree', 'list', '--porcelain') -WorkingDir $RepoRoot
-    $registered = @{}
-    foreach ($line in ($wtList -split "`r?`n")) {
-        if ($line.StartsWith('worktree ')) {
-            $p = $line.Substring(9).Trim()
-            $full = [System.IO.Path]::GetFullPath($p)
-            $registered[$full.ToLowerInvariant()] = $true
+    # Remove legacy Cargo target caches from the older script layout (marker-verified folder only).
+    foreach ($legacySub in @('target-base', 'target-head')) {
+        $legacyPath = Join-Path $WorkDir $legacySub
+        if (Test-Path -LiteralPath $legacyPath -PathType Container) {
+            Write-Host "Removing legacy duplicate Cargo cache folder: $legacyPath"
+            Remove-Item -LiteralPath $legacyPath -Recurse -Force
         }
     }
-    $baseFull = [System.IO.Path]::GetFullPath($baseSrc)
-    $isRegistered = $registered.ContainsKey($baseFull.ToLowerInvariant())
 
-    if (Test-Path -LiteralPath $baseSrc) {
-        if (-not $isRegistered) {
-            throw "Refusing to touch ${baseSrc}: path exists on disk but is not a registered git worktree. Use a different -WorkDir or remove it manually."
+    $baseSrc = Join-Path $WorkDir 'base-src'
+    $baseMarker = Join-Path $baseSrc '.bench-snapshot'
+    $stateFile = Join-Path $WorkDir 'snapshot-state.json'
+
+    # Migrate an old script-owned registered git worktree at base-src to a plain folder if one exists.
+    $wtList = Invoke-GitChecked -GitArgs @('worktree', 'list', '--porcelain') -WorkingDir $RepoRoot
+    $baseFullLower = [System.IO.Path]::GetFullPath($baseSrc).ToLowerInvariant()
+    foreach ($line in ($wtList -split "`r?`n")) {
+        if ($line.StartsWith('worktree ')) {
+            $p = [System.IO.Path]::GetFullPath($line.Substring(9).Trim()).ToLowerInvariant()
+            if ($p -eq $baseFullLower) {
+                Write-Host "Removing legacy script-owned git worktree registration at $baseSrc before plain snapshot setup"
+                [void](Invoke-GitChecked -GitArgs @('-C', $RepoRoot, 'worktree', 'remove', '--force', $baseSrc) -WorkingDir $RepoRoot)
+            }
         }
-        # Dedicated script-owned worktree: restore tracked files to merge-base and drop untracked leftovers in src/bin.
-        [void](Invoke-GitChecked -GitArgs @('-C', $baseSrc, 'reset', '--hard', '--quiet', $BaseSha) -WorkingDir $RepoRoot)
-        [void](Invoke-GitChecked -GitArgs @('-C', $baseSrc, 'clean', '-fdq', '--', 'src/bin') -WorkingDir $RepoRoot)
+    }
+
+    $harnessHash = 'none'
+    if ($UseOverlay) { $harnessHash = Get-HarnessContentHash -RepoRoot $RepoRoot }
+    $desiredKey = "$BaseSha|overlay=$($UseOverlay.ToString().ToLowerInvariant())|harness=$harnessHash"
+
+    $storedKey = ''
+    if (Test-Path -LiteralPath $stateFile) {
+        try { $storedKey = [string]((Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json).key) } catch { $storedKey = '' }
+    }
+    $cargoTomlExists = Test-Path -LiteralPath (Join-Path $baseSrc 'Cargo.toml')
+    $needExtract = Test-BenchSnapshotNeedsExtract -StoredKey $storedKey -DesiredKey $desiredKey -CargoTomlExists $cargoTomlExists
+
+    if (-not $needExtract) {
+        Write-Host "Base source snapshot unchanged ($($BaseSha.Substring(0, 7))) - skipping extraction so mtimes stay untouched"
+        return $baseSrc
+    }
+
+    Write-Host "Extracting plain base source snapshot at $($BaseSha.Substring(0, 7)) into $baseSrc (no git worktree)"
+    if (Test-Path -LiteralPath $baseSrc) {
+        $existingItems = @(Get-ChildItem -LiteralPath $baseSrc -Force)
+        if (-not (Test-Path -LiteralPath $baseMarker) -and $existingItems.Count -gt 0) {
+            throw "Refusing to clear unrecognized non-empty folder ${baseSrc}. Use a different -WorkDir or remove it manually."
+        }
+        foreach ($item in $existingItems) {
+            Remove-Item -LiteralPath $item.FullName -Recurse -Force
+        }
     } else {
-        [void](Invoke-GitChecked -GitArgs @('-C', $RepoRoot, 'worktree', 'add', '--detach', '--quiet', $baseSrc, $BaseSha) -WorkingDir $RepoRoot)
+        [void](New-Item -ItemType Directory -Path $baseSrc -Force)
+    }
+
+    $zipPath = Join-Path $WorkDir ('base-' + [Guid]::NewGuid().ToString('N') + '.zip')
+    try {
+        $ar = Invoke-NativeProcess -FilePath 'git' -Arguments @('-C', $RepoRoot, 'archive', '--format=zip', '-o', $zipPath, $BaseSha) `
+            -WorkingDirectory $RepoRoot -TimeoutSeconds 120
+        if ($ar.ExitCode -ne 0) {
+            throw "git archive failed (exit $($ar.ExitCode)): $($ar.StdErr)"
+        }
+        Expand-Archive -LiteralPath $zipPath -DestinationPath $baseSrc -Force
+    } finally {
+        if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue }
+    }
+
+    if (-not (Test-Path -LiteralPath (Join-Path $baseSrc 'Cargo.toml'))) {
+        throw "Snapshot extraction did not produce Cargo.toml in $baseSrc"
     }
 
     if ($UseOverlay) {
-        Write-Host "Overlaying current perf-bench harness onto base worktree at $BaseSha"
-        Set-WorktreeOverlayHarness -BaseSrc $baseSrc -HeadRepoRoot $RepoRoot
+        Write-Host "Overlaying current perf-bench harness onto base source snapshot"
+        Set-BaseOverlayHarness -BaseSrc $baseSrc -HeadRepoRoot $RepoRoot
     }
+
+    # Marker identifying this folder as a script-managed plain snapshot (not a git checkout).
+    Set-Content -LiteralPath $baseMarker -Value 'OrbitFM bench.ps1 plain source snapshot' -Encoding ASCII
+    Set-Content -LiteralPath $stateFile -Value (@{ key = $desiredKey } | ConvertTo-Json -Compress) -Encoding ASCII
     return $baseSrc
 }
 
@@ -231,6 +298,11 @@ Push-Location $repoRoot
 try {
     $rustFlags = Get-RustFlagsForTargetCpu -Cpu $TargetCpu
     $rustcVersion = Get-RustcVersionString
+    $targetDirResolved = $TargetDir
+    if ([string]::IsNullOrWhiteSpace($targetDirResolved)) { $targetDirResolved = $env:CARGO_TARGET_DIR }
+    if ([string]::IsNullOrWhiteSpace($targetDirResolved)) { $targetDirResolved = Join-Path $repoRoot 'target' }
+    $targetDirResolved = [System.IO.Path]::GetFullPath($targetDirResolved)
+    Write-Host "Shared Cargo target directory for builds: $targetDirResolved"
 
     if ($Mode -eq 'Quick') {
         Write-EnvironmentNotes -TargetCpu $TargetCpu -CoreIndex $CoreIndex -SmokeMode $Smoke
@@ -240,7 +312,7 @@ try {
         if ($dirtyText.Length -gt 0) { $dirty = 1 }
 
         $exe = Build-PerfBenchBinary -ManifestPath (Join-Path $repoRoot 'Cargo.toml') -RepoWorkingDir $repoRoot `
-            -TargetDir (Join-Path $WorkDir 'target-head') -RustFlags $rustFlags
+            -TargetDir $targetDirResolved -RustFlags $rustFlags
         $outDir = Join-Path $repoRoot 'target\bench-results'
         [void](New-Item -ItemType Directory -Path $outDir -Force)
         $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -283,15 +355,6 @@ try {
             }
         }
 
-        $baseSrc = Initialize-BaseWorktree -RepoRoot $repoRoot -WorkDir $WorkDir -BaseSha $mergeBaseSha -UseOverlay $useOverlay
-        $baseTarget = Join-Path $WorkDir 'target-base'
-        $headTarget = Join-Path $WorkDir 'target-head'
-
-        $baseExe = Build-PerfBenchBinary -ManifestPath (Join-Path $baseSrc 'Cargo.toml') -RepoWorkingDir $baseSrc `
-            -TargetDir $baseTarget -RustFlags $rustFlags
-        $headExe = Build-PerfBenchBinary -ManifestPath (Join-Path $repoRoot 'Cargo.toml') -RepoWorkingDir $repoRoot `
-            -TargetDir $headTarget -RustFlags $rustFlags
-
         $headSha = Invoke-GitChecked -GitArgs @('rev-parse', 'HEAD') -WorkingDir $repoRoot
         $headDirtyText = Invoke-GitChecked -GitArgs @('status', '--porcelain') -WorkingDir $repoRoot
         $headDirty = 0
@@ -299,7 +362,23 @@ try {
 
         $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
         $runDir = Join-Path $repoRoot "target\bench-results\compare-$stamp"
-        [void](New-Item -ItemType Directory -Path $runDir -Force)
+        $runBinDir = Join-Path $runDir 'bin'
+        [void](New-Item -ItemType Directory -Path $runBinDir -Force)
+
+        $baseSrc = Initialize-BaseSnapshot -RepoRoot $repoRoot -WorkDir $WorkDir -BaseSha $mergeBaseSha -UseOverlay $useOverlay
+
+        # Build base and candidate SEQUENTIALLY into the SAME shared Cargo target cache so
+        # third-party dependencies compile once (and match existing worktree release caches).
+        # Copy base exe aside before building candidate so shared output path overwrites never mix binaries.
+        $baseBuilt = Build-PerfBenchBinary -ManifestPath (Join-Path $baseSrc 'Cargo.toml') -RepoWorkingDir $baseSrc `
+            -TargetDir $targetDirResolved -RustFlags $rustFlags
+        $baseExe = Join-Path $runBinDir 'base-perf-bench.exe'
+        Copy-Item -LiteralPath $baseBuilt -Destination $baseExe -Force
+
+        $headBuilt = Build-PerfBenchBinary -ManifestPath (Join-Path $repoRoot 'Cargo.toml') -RepoWorkingDir $repoRoot `
+            -TargetDir $targetDirResolved -RustFlags $rustFlags
+        $headExe = Join-Path $runBinDir 'candidate-perf-bench.exe'
+        Copy-Item -LiteralPath $headBuilt -Destination $headExe -Force
 
         # One warm pair (untimed in comparison) to warm page caches, boost clocks, and OS scheduling before measured pairs.
         Write-Host "Running warm-up pair (discarded)..."
@@ -377,7 +456,7 @@ try {
         Write-EnvironmentNotes -TargetCpu $TargetCpu -CoreIndex $CoreIndex -SmokeMode $false
         $sha = Invoke-GitChecked -GitArgs @('rev-parse', 'HEAD') -WorkingDir $repoRoot
         $exe = Build-PerfBenchBinary -ManifestPath (Join-Path $repoRoot 'Cargo.toml') -RepoWorkingDir $repoRoot `
-            -TargetDir (Join-Path $WorkDir 'target-head') -RustFlags $rustFlags
+            -TargetDir $targetDirResolved -RustFlags $rustFlags
         $outDir = Join-Path $repoRoot 'target\bench-results'
         [void](New-Item -ItemType Directory -Path $outDir -Force)
         $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
