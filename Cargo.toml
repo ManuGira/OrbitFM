@@ -16,6 +16,12 @@ name = "knob-playground"
 path = "src/bin/knob_playground.rs"
 required-features = ["standalone"]
 
+# Full-callback CPU and memory benchmark binary (`cargo build --release --bin perf-bench`).
+[[bin]]
+name = "perf-bench"
+path = "src/bin/perf_bench/main.rs"
+bench = false
+
 [[bench]]
 name = "dsp_bench"
 harness = false
