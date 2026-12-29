@@ -1,10 +1,9 @@
-// Metadata fields used by the GUI are not consumed until Slice 3.
-#![allow(dead_code)]
-
+use crate::operator_coordinates::CoordinateMode;
 use crate::spiral::SPIRAL_MAX_RADIUS;
 
 use super::envelope_config::ENVELOPE_COUNT;
 use super::operator_pitch::OPERATOR_COUNT;
+use super::operator_routing::{MAX_OCTAVE_AMOUNT, MAX_TUNE_AMOUNT, MAX_XY_AMOUNT};
 
 /// Stable identity for a modulatable operator destination.
 ///
@@ -114,6 +113,17 @@ pub enum ModeApplicability {
     Xy,
 }
 
+impl ModeApplicability {
+    pub const fn applies_to(self, mode: CoordinateMode) -> bool {
+        matches!(
+            (self, mode),
+            (Self::Any, _)
+                | (Self::TuneOctave, CoordinateMode::TuneOctave)
+                | (Self::Xy, CoordinateMode::Xy)
+        )
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DestinationProcessing {
     Level,
@@ -185,7 +195,7 @@ pub const DESTINATION_METADATA: [DestinationMetadata; DestinationId::COUNT] = [
         matrix_label: "Tune",
         panel_label: "Tune",
         unit: DestinationUnit::Semitones,
-        amount_range: (-128.0, 128.0),
+        amount_range: (-MAX_TUNE_AMOUNT, MAX_TUNE_AMOUNT),
         amount_step: 0.01,
         base: Some(BaseControl {
             range: (-64.0, 64.0),
@@ -203,7 +213,7 @@ pub const DESTINATION_METADATA: [DestinationMetadata; DestinationId::COUNT] = [
         matrix_label: "Octave",
         panel_label: "Octave",
         unit: DestinationUnit::Blend,
-        amount_range: (-1.0, 1.0),
+        amount_range: (-MAX_OCTAVE_AMOUNT, MAX_OCTAVE_AMOUNT),
         amount_step: 0.01,
         base: Some(BaseControl {
             range: (0.0, 1.0),
@@ -221,7 +231,7 @@ pub const DESTINATION_METADATA: [DestinationMetadata; DestinationId::COUNT] = [
         matrix_label: "X (st)",
         panel_label: "X",
         unit: DestinationUnit::Semitones,
-        amount_range: (-2.0 * SPIRAL_MAX_RADIUS, 2.0 * SPIRAL_MAX_RADIUS),
+        amount_range: (-MAX_XY_AMOUNT, MAX_XY_AMOUNT),
         amount_step: 0.1,
         base: Some(BaseControl {
             range: (-SPIRAL_MAX_RADIUS, SPIRAL_MAX_RADIUS),
@@ -239,7 +249,7 @@ pub const DESTINATION_METADATA: [DestinationMetadata; DestinationId::COUNT] = [
         matrix_label: "Y (st)",
         panel_label: "Y",
         unit: DestinationUnit::Semitones,
-        amount_range: (-2.0 * SPIRAL_MAX_RADIUS, 2.0 * SPIRAL_MAX_RADIUS),
+        amount_range: (-MAX_XY_AMOUNT, MAX_XY_AMOUNT),
         amount_step: 0.1,
         base: Some(BaseControl {
             range: (-SPIRAL_MAX_RADIUS, SPIRAL_MAX_RADIUS),

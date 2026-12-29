@@ -10,7 +10,6 @@ pub const MAX_TUNE_AMOUNT: f32 = 128.0;
 pub const MAX_OCTAVE_AMOUNT: f32 = 1.0;
 /// Largest X or Y route or assignment amount magnitude: the full spiral span.
 pub const MAX_XY_AMOUNT: f32 = 2.0 * SPIRAL_MAX_RADIUS;
-const _: (f32, f32, f32) = (MAX_TUNE_AMOUNT, MAX_OCTAVE_AMOUNT, MAX_XY_AMOUNT);
 
 /// Folds source signals in index order from `0.0` using their matching amounts.
 #[inline]

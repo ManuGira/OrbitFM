@@ -1,7 +1,10 @@
 use std::sync::{Arc, Mutex};
 
+use truce::core::custom_state::{StateCursor, StateField};
 use truce::prelude::{EnumParam, FloatParam, ParamEnum, Params};
 
+use crate::dsp::destination::{DestinationId, ModulationSource};
+use crate::dsp::operator_pitch::OPERATOR_COUNT;
 use crate::visualization::{PitchSnapshot, ScopeBuffer};
 
 #[cfg(debug_assertions)]
@@ -65,104 +68,129 @@ pub enum OperatorCoordinateMode {
     Xy,
 }
 
-const ENVELOPE_COUNT: usize = 4;
-const OPERATOR_COUNT: usize = 4;
-/// Carrier, modulator, Tune, Octave, X, Y.
-const ASSIGNMENT_DESTINATIONS: usize = 6;
-/// Tune, Octave, X, Y.
-const OPERATOR_ASSIGNMENT_DESTINATIONS: usize = 4;
+const TOTAL_ASSIGNMENT_BITS: usize =
+    ModulationSource::COUNT * OPERATOR_COUNT * DestinationId::COUNT;
+const ASSIGNMENT_WORDS: usize = TOTAL_ASSIGNMENT_BITS.div_ceil(u64::BITS as usize);
 
-fn assignment_bit(envelope: usize, operator: usize, destination: usize) -> u64 {
-    assert!(
-        envelope < ENVELOPE_COUNT
-            && operator < OPERATOR_COUNT
-            && destination < ASSIGNMENT_DESTINATIONS,
-        "assignment index is out of range"
-    );
-    1 << ((envelope % 2) * OPERATOR_COUNT * ASSIGNMENT_DESTINATIONS
-        + operator * ASSIGNMENT_DESTINATIONS
-        + destination)
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssignmentFlags {
+    words: [u64; ASSIGNMENT_WORDS],
+}
+
+impl Default for AssignmentFlags {
+    fn default() -> Self {
+        Self {
+            words: [0; ASSIGNMENT_WORDS],
+        }
+    }
+}
+
+impl AssignmentFlags {
+    pub const CAPACITY: usize = TOTAL_ASSIGNMENT_BITS;
+
+    fn bit_index(source: ModulationSource, operator: usize, destination: DestinationId) -> usize {
+        let source_slot = source.slot_index().expect("assignment source out of range");
+        assert!(operator < OPERATOR_COUNT, "operator index out of range");
+        assert!(
+            destination.index() < DestinationId::COUNT,
+            "destination index out of range"
+        );
+        source_slot * OPERATOR_COUNT * DestinationId::COUNT
+            + operator * DestinationId::COUNT
+            + destination.index()
+    }
+
+    pub fn get(
+        &self,
+        source: ModulationSource,
+        operator: usize,
+        destination: DestinationId,
+    ) -> bool {
+        let bit = Self::bit_index(source, operator, destination);
+        self.words[bit / u64::BITS as usize] & (1_u64 << (bit % u64::BITS as usize)) != 0
+    }
+
+    pub fn set(
+        &mut self,
+        source: ModulationSource,
+        operator: usize,
+        destination: DestinationId,
+        assigned: bool,
+    ) {
+        let bit = Self::bit_index(source, operator, destination);
+        let mask = 1_u64 << (bit % u64::BITS as usize);
+        let word = &mut self.words[bit / u64::BITS as usize];
+        if assigned {
+            *word |= mask;
+        } else {
+            *word &= !mask;
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.words.iter().all(|word| *word == 0)
+    }
+
+    fn mask_padding(&mut self) {
+        let used_bits = TOTAL_ASSIGNMENT_BITS % u64::BITS as usize;
+        if used_bits != 0 {
+            self.words[ASSIGNMENT_WORDS - 1] &= (1_u64 << used_bits) - 1;
+        }
+    }
+}
+
+impl StateField for AssignmentFlags {
+    fn write_field(&self, out: &mut Vec<u8>) {
+        (ASSIGNMENT_WORDS as u32).write_field(out);
+        for word in self.words {
+            word.write_field(out);
+        }
+    }
+
+    fn read_field(cursor: &mut StateCursor) -> Option<Self> {
+        let count = u32::read_field(cursor)?;
+        let mut flags = Self::default();
+        for index in 0..count {
+            let word = u64::read_field(cursor)?;
+            if (index as usize) < ASSIGNMENT_WORDS {
+                flags.words[index as usize] = word;
+            }
+        }
+        flags.mask_padding();
+        Some(flags)
+    }
 }
 
 impl OrbitFmParams {
-    /// Whether the editor marked this assignment, independent of its amount.
-    pub fn assignment_flag(&self, envelope: usize, operator: usize, destination: usize) -> bool {
-        let bit = assignment_bit(envelope, operator, destination);
-        let flags = if envelope < 2 {
-            &self.envelope_assignments
-        } else {
-            &self.envelope_assignments_extra
-        };
-        flags.lock().is_ok_and(|flags| *flags & bit != 0)
+    pub fn assignment_flag(
+        &self,
+        source: ModulationSource,
+        operator: usize,
+        destination: DestinationId,
+    ) -> bool {
+        self.assignment_flags
+            .lock()
+            .is_ok_and(|flags| flags.get(source, operator, destination))
     }
 
     pub fn set_assignment_flag(
         &self,
-        envelope: usize,
+        source: ModulationSource,
         operator: usize,
-        destination: usize,
+        destination: DestinationId,
         assigned: bool,
     ) {
-        let bit = assignment_bit(envelope, operator, destination);
-        let flags = if envelope < 2 {
-            &self.envelope_assignments
-        } else {
-            &self.envelope_assignments_extra
-        };
-        if let Ok(mut flags) = flags.lock() {
-            if assigned {
-                *flags |= bit;
-            } else {
-                *flags &= !bit;
-            }
+        if let Ok(mut flags) = self.assignment_flags.lock() {
+            flags.set(source, operator, destination, assigned);
         }
     }
 
-    pub fn operator_assignment_flag(
-        &self,
-        source: usize,
-        operator: usize,
-        destination: usize,
-    ) -> bool {
-        let bit = operator_assignment_bit(source, operator, destination);
-        *self
-            .operator_assignments
-            .lock()
-            .expect("operator assignment state poisoned")
-            & bit
-            != 0
-    }
-
-    pub fn set_operator_assignment_flag(
-        &self,
-        source: usize,
-        operator: usize,
-        destination: usize,
-        assigned: bool,
-    ) {
-        let bit = operator_assignment_bit(source, operator, destination);
-        let mut flags = self
-            .operator_assignments
-            .lock()
-            .expect("operator assignment state poisoned");
-        if assigned {
-            *flags |= bit;
-        } else {
-            *flags &= !bit;
+    pub fn with_assignment_flags<R>(&self, f: impl FnOnce(&AssignmentFlags) -> R) -> R {
+        match self.assignment_flags.lock() {
+            Ok(flags) => f(&flags),
+            Err(_) => f(&AssignmentFlags::default()),
         }
     }
-}
-
-fn operator_assignment_bit(source: usize, operator: usize, destination: usize) -> u64 {
-    assert!(
-        source < OPERATOR_COUNT
-            && operator < OPERATOR_COUNT
-            && destination < OPERATOR_ASSIGNMENT_DESTINATIONS,
-        "operator assignment index is out of range"
-    );
-    1 << (source * OPERATOR_COUNT * OPERATOR_ASSIGNMENT_DESTINATIONS
-        + operator * OPERATOR_ASSIGNMENT_DESTINATIONS
-        + destination)
 }
 
 #[derive(Params)]
@@ -177,18 +205,9 @@ pub struct OrbitFmParams {
     #[skip]
     pub debug_sequencer_enabled: DebugSequencerControl,
 
-    /// Two groups of 48 bits retain editor assignments for envelope pairs 0-1 and 2-3.
-    /// Destinations are carrier, modulator, Tune, Octave, X, Y.
-    /// It is GUI state only: DSP reads amounts.
+    /// GUI-only assignment identities; DSP reads host parameter amounts.
     #[persist]
-    pub envelope_assignments: Mutex<u64>,
-
-    #[persist]
-    pub envelope_assignments_extra: Mutex<u64>,
-
-    /// GUI-only assignment bits indexed by source, destination operator, and Tune/Octave/X/Y.
-    #[persist]
-    pub operator_assignments: Mutex<u64>,
+    pub assignment_flags: Mutex<AssignmentFlags>,
 
     #[param(
         name = "Master Volume",
@@ -1811,4 +1830,94 @@ pub struct OrbitFmParams {
         unit = "st"
     )]
     pub env3_op3_y: FloatParam,
+}
+
+#[cfg(test)]
+mod assignment_flags_tests {
+    use super::*;
+    use truce::core::custom_state::{StateCursor, StateField};
+    use truce::prelude::Params;
+
+    #[test]
+    fn assignment_flags_exceed_one_word_and_round_trip_all_slots() {
+        assert!(AssignmentFlags::CAPACITY > u64::BITS as usize);
+        assert_eq!(AssignmentFlags::CAPACITY, 192);
+        let params = OrbitFmParams::default();
+        for (index, source) in ModulationSource::ALL.into_iter().enumerate() {
+            for operator in 0..OPERATOR_COUNT {
+                for destination in DestinationId::ALL {
+                    let bit = index * OPERATOR_COUNT * DestinationId::COUNT
+                        + operator * DestinationId::COUNT
+                        + destination.index();
+                    params.set_assignment_flag(source, operator, destination, bit % 3 != 1);
+                }
+            }
+        }
+
+        let restored = OrbitFmParams::default();
+        restored.load_persist(&params.serialize_persist());
+        for (index, source) in ModulationSource::ALL.into_iter().enumerate() {
+            for operator in 0..OPERATOR_COUNT {
+                for destination in DestinationId::ALL {
+                    let bit = index * OPERATOR_COUNT * DestinationId::COUNT
+                        + operator * DestinationId::COUNT
+                        + destination.index();
+                    assert_eq!(
+                        restored.assignment_flag(source, operator, destination),
+                        bit % 3 != 1,
+                        "{source:?}, operator {operator}, {destination:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn assignment_flags_state_field_handles_round_trip_short_long_and_truncated_data() {
+        let mut flags = AssignmentFlags::default();
+        for source in ModulationSource::ALL {
+            for operator in 0..OPERATOR_COUNT {
+                for destination in DestinationId::ALL {
+                    flags.set(
+                        source,
+                        operator,
+                        destination,
+                        (operator + destination.index()) % 2 == 0,
+                    );
+                }
+            }
+        }
+        let mut encoded = Vec::new();
+        flags.write_field(&mut encoded);
+        let decoded = AssignmentFlags::read_field(&mut StateCursor::new(&encoded)).unwrap();
+        assert_eq!(decoded, flags);
+
+        let mut short = Vec::new();
+        1_u32.write_field(&mut short);
+        u64::MAX.write_field(&mut short);
+        let short_flags = AssignmentFlags::read_field(&mut StateCursor::new(&short)).unwrap();
+        for (bit, source) in ModulationSource::ALL.into_iter().enumerate() {
+            for operator in 0..OPERATOR_COUNT {
+                for destination in DestinationId::ALL {
+                    let index = bit * OPERATOR_COUNT * DestinationId::COUNT
+                        + operator * DestinationId::COUNT
+                        + destination.index();
+                    assert_eq!(short_flags.get(source, operator, destination), index < 64);
+                }
+            }
+        }
+
+        let mut long = Vec::new();
+        ((ASSIGNMENT_WORDS + 2) as u32).write_field(&mut long);
+        for word in 0..ASSIGNMENT_WORDS + 2 {
+            (word as u64 + 17).write_field(&mut long);
+        }
+        let mut cursor = StateCursor::new(&long);
+        assert!(AssignmentFlags::read_field(&mut cursor).is_some());
+        assert_eq!(cursor.remaining(), 0);
+
+        let mut truncated = encoded;
+        truncated.truncate(truncated.len() - 3);
+        assert!(AssignmentFlags::read_field(&mut StateCursor::new(&truncated)).is_none());
+    }
 }

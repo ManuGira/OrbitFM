@@ -37,4 +37,60 @@ impl OperatorKind {
             (Self::Sine, CoordinateMode::Xy) => [DestinationId::X, DestinationId::Y],
         }
     }
+
+    pub(crate) fn matrix_destinations(self, mode: CoordinateMode) -> [DestinationId; 4] {
+        let mut coordinates = [DestinationId::Tune; 2];
+        let mut count = 0;
+        for destination in [
+            DestinationId::Tune,
+            DestinationId::Octave,
+            DestinationId::X,
+            DestinationId::Y,
+        ] {
+            if destination.metadata().mode.applies_to(mode) {
+                assert!(count < coordinates.len(), "mode has too many coordinates");
+                coordinates[count] = destination;
+                count += 1;
+            }
+        }
+        assert_eq!(count, coordinates.len(), "mode must have two coordinates");
+        assert_eq!(
+            coordinates,
+            self.pitch_destinations(mode),
+            "operator pitch destinations must match metadata mode filtering"
+        );
+        [
+            DestinationId::Carrier,
+            DestinationId::Modulator,
+            coordinates[0],
+            coordinates[1],
+        ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matrix_destinations_keep_levels_then_mode_specific_coordinates() {
+        assert_eq!(
+            OperatorKind::Sine.matrix_destinations(CoordinateMode::TuneOctave),
+            [
+                DestinationId::Carrier,
+                DestinationId::Modulator,
+                DestinationId::Tune,
+                DestinationId::Octave,
+            ]
+        );
+        assert_eq!(
+            OperatorKind::Sine.matrix_destinations(CoordinateMode::Xy),
+            [
+                DestinationId::Carrier,
+                DestinationId::Modulator,
+                DestinationId::X,
+                DestinationId::Y,
+            ]
+        );
+    }
 }

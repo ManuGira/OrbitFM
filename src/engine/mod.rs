@@ -142,7 +142,12 @@ impl Voice {
         for (index, sums) in stack_sums.iter_mut().enumerate() {
             let mode = settings.pitch_config.operators[index].coordinate_mode;
             for &destination in OperatorKind::Sine.destinations(mode) {
-                sums[destination.index()] = if destination.metadata().supports_operator {
+                sums[destination.index()] = if matches!(
+                    destination.metadata().processing,
+                    crate::dsp::destination::DestinationProcessing::PitchOffset
+                        | crate::dsp::destination::DestinationProcessing::Blend
+                        | crate::dsp::destination::DestinationProcessing::SpiralAxis
+                ) {
                     settings.routing_matrix.route_sum(
                         &previous_modulator_signals,
                         index,
