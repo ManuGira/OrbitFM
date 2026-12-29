@@ -36,29 +36,20 @@ fn engine(voices: u8, routed: bool) -> SynthEngine {
         sustain: 0.7,
         release_s: 0.1,
     };
-    engine
-        .set_envelope_config(EnvelopeConfig {
-            params: [envelope; ENVELOPE_COUNT],
-            carrier_assignments: [
-                [0.3, 0.0, 0.0, 0.0],
-                [0.3, 0.0, 0.0, 0.0],
-                [0.3, 0.0, 0.0, 0.0],
-                [0.0; ENVELOPE_COUNT],
-            ],
-            modulator_assignments: [
-                [0.5, 0.5, 0.0, 0.0],
-                [0.5, 0.5, 0.0, 0.0],
-                [0.5, 0.5, 0.0, 0.0],
-                [0.0; ENVELOPE_COUNT],
-            ],
-            ..EnvelopeConfig::default()
-        })
-        .unwrap();
+    let mut envelope_config = EnvelopeConfig::default();
+    envelope_config.params = [envelope; ENVELOPE_COUNT];
+    for operator in 0..3 {
+        envelope_config.set_amount(0, operator, dsp::destination::DestinationId::Carrier, 0.3);
+        envelope_config.set_amount(0, operator, dsp::destination::DestinationId::Modulator, 0.5);
+        envelope_config.set_amount(1, operator, dsp::destination::DestinationId::Modulator, 0.5);
+    }
+    envelope_config.set_amount(0, 3, dsp::destination::DestinationId::Carrier, 0.0);
+    engine.set_envelope_config(envelope_config).unwrap();
     let mut routing = OperatorRoutingMatrix::default();
     if routed {
-        routing.tune[0][1] = 0.5;
-        routing.tune[1][2] = 0.5;
-        routing.tune[2][0] = 0.2;
+        routing.set_amount(0, 1, dsp::destination::DestinationId::Tune, 0.5);
+        routing.set_amount(1, 2, dsp::destination::DestinationId::Tune, 0.5);
+        routing.set_amount(2, 0, dsp::destination::DestinationId::Tune, 0.2);
     }
     engine.set_routing_matrix(routing).unwrap();
     for note in 0..voices {

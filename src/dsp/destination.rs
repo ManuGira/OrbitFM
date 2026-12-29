@@ -1,4 +1,4 @@
-// This additive API is introduced before its runtime consumers in later slices.
+// Metadata fields used by the GUI are not consumed until Slice 3.
 #![allow(dead_code)]
 
 use crate::spiral::SPIRAL_MAX_RADIUS;
