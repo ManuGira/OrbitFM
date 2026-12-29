@@ -18,11 +18,17 @@ pub enum DestinationId {
     Octave = 3,
     X = 4,
     Y = 5,
+    #[cfg(test)]
+    PulseWidth = 6,
 }
 
 impl DestinationId {
+    #[cfg(not(test))]
     pub const COUNT: usize = 6;
+    #[cfg(test)]
+    pub const COUNT: usize = 7;
 
+    #[cfg(not(test))]
     pub const ALL: [Self; Self::COUNT] = [
         Self::Carrier,
         Self::Modulator,
@@ -31,9 +37,26 @@ impl DestinationId {
         Self::X,
         Self::Y,
     ];
+    #[cfg(test)]
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::Carrier,
+        Self::Modulator,
+        Self::Tune,
+        Self::Octave,
+        Self::X,
+        Self::Y,
+        Self::PulseWidth,
+    ];
 
     /// Destinations represented by current host parameters and editor columns.
-    pub const HOST_DESTINATIONS: [Self; Self::COUNT] = Self::ALL;
+    pub const HOST_DESTINATIONS: [Self; 6] = [
+        Self::Carrier,
+        Self::Modulator,
+        Self::Tune,
+        Self::Octave,
+        Self::X,
+        Self::Y,
+    ];
 
     pub const fn index(self) -> usize {
         self as usize
@@ -47,6 +70,8 @@ impl DestinationId {
             3 => Some(Self::Octave),
             4 => Some(Self::X),
             5 => Some(Self::Y),
+            #[cfg(test)]
+            6 => Some(Self::PulseWidth),
             _ => None,
         }
     }
@@ -130,6 +155,8 @@ pub enum DestinationProcessing {
     Blend,
     PitchOffset,
     SpiralAxis,
+    #[cfg(test)]
+    Clamp01,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -157,7 +184,7 @@ pub struct DestinationMetadata {
     pub validation_name: &'static str,
 }
 
-pub const DESTINATION_METADATA: [DestinationMetadata; DestinationId::COUNT] = [
+const HOST_DESTINATION_METADATA: [DestinationMetadata; 6] = [
     DestinationMetadata {
         id: DestinationId::Carrier,
         matrix_label: "Carrier",
@@ -264,18 +291,48 @@ pub const DESTINATION_METADATA: [DestinationMetadata; DestinationId::COUNT] = [
     },
 ];
 
+#[cfg(not(test))]
+pub const DESTINATION_METADATA: [DestinationMetadata; DestinationId::COUNT] =
+    HOST_DESTINATION_METADATA;
+
+#[cfg(test)]
+pub const DESTINATION_METADATA: [DestinationMetadata; DestinationId::COUNT] = [
+    HOST_DESTINATION_METADATA[0],
+    HOST_DESTINATION_METADATA[1],
+    HOST_DESTINATION_METADATA[2],
+    HOST_DESTINATION_METADATA[3],
+    HOST_DESTINATION_METADATA[4],
+    HOST_DESTINATION_METADATA[5],
+    DestinationMetadata {
+        id: DestinationId::PulseWidth,
+        matrix_label: "PW",
+        panel_label: "PW",
+        unit: DestinationUnit::Level,
+        amount_range: (-1.0, 1.0),
+        amount_step: 0.01,
+        base: None,
+        supports_envelope: true,
+        supports_operator: true,
+        mode: ModeApplicability::Any,
+        processing: DestinationProcessing::Clamp01,
+        validation_name: "pulse width assignment",
+    },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn ids_preserve_slots_and_round_trip_indices() {
-        assert_eq!(DestinationId::COUNT, 6);
-        assert_eq!(DestinationId::ALL.map(|id| id as u8), [0, 1, 2, 3, 4, 5]);
-        assert_eq!(DestinationId::ALL, DestinationId::HOST_DESTINATIONS);
+        assert_eq!(DestinationId::COUNT, if cfg!(test) { 7 } else { 6 });
+        assert_eq!(DestinationId::ALL.map(|id| id as u8), [0, 1, 2, 3, 4, 5, 6]);
+        assert_eq!(DestinationId::HOST_DESTINATIONS.len(), 6);
+        assert_eq!(&DestinationId::ALL[..6], &DestinationId::HOST_DESTINATIONS);
         for id in DestinationId::ALL {
             assert_eq!(id.index(), id as usize);
             assert_eq!(DestinationId::from_index(id.index()), Some(id));
+            assert_eq!(id.metadata().id, id);
         }
         assert_eq!(DestinationId::from_index(DestinationId::COUNT), None);
         assert_eq!(DestinationId::from_index(usize::MAX), None);
@@ -290,6 +347,7 @@ mod tests {
             ("Octave", "Octave"),
             ("X (st)", "X"),
             ("Y (st)", "Y"),
+            ("PW", "PW"),
         ];
         for (index, id) in DestinationId::ALL.into_iter().enumerate() {
             let metadata = id.metadata();
@@ -314,6 +372,7 @@ mod tests {
                         | DestinationId::Octave
                         | DestinationId::X
                         | DestinationId::Y
+                        | DestinationId::PulseWidth
                 )
             );
         }
@@ -346,10 +405,14 @@ mod tests {
             "octave assignment",
             "x assignment",
             "y assignment",
+            "pulse width assignment",
         ];
         for (id, validation_name) in DestinationId::ALL.into_iter().zip(validation_names) {
             assert_eq!(id.metadata().validation_name, validation_name);
-            assert_eq!(id.metadata().base.is_none(), id == DestinationId::Carrier);
+            assert_eq!(
+                id.metadata().base.is_none(),
+                matches!(id, DestinationId::Carrier | DestinationId::PulseWidth)
+            );
         }
         assert_eq!(
             DestinationId::Modulator.metadata().base.unwrap().default,
@@ -375,6 +438,24 @@ mod tests {
             DestinationId::X.metadata().processing,
             DestinationProcessing::SpiralAxis
         );
+    }
+
+    #[test]
+    fn test_destination_has_metadata_and_no_host_presence() {
+        let pulse_width = DestinationId::PulseWidth.metadata();
+        assert_eq!(pulse_width.id, DestinationId::PulseWidth);
+        assert_eq!(pulse_width.matrix_label, "PW");
+        assert_eq!(pulse_width.panel_label, "PW");
+        assert_eq!(pulse_width.unit, DestinationUnit::Level);
+        assert_eq!(pulse_width.amount_range, (-1.0, 1.0));
+        assert_eq!(pulse_width.amount_step, 0.01);
+        assert_eq!(pulse_width.base, None);
+        assert!(pulse_width.supports_envelope);
+        assert!(pulse_width.supports_operator);
+        assert_eq!(pulse_width.mode, ModeApplicability::Any);
+        assert_eq!(pulse_width.processing, DestinationProcessing::Clamp01);
+        assert_eq!(pulse_width.validation_name, "pulse width assignment");
+        assert!(!DestinationId::HOST_DESTINATIONS.contains(&DestinationId::PulseWidth));
     }
 
     #[test]

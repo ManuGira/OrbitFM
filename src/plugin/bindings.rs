@@ -161,6 +161,8 @@ pub(crate) fn amount_param(
         (ModulationSource::Operator(_), DestinationId::Carrier | DestinationId::Modulator) => {
             return None;
         }
+        #[cfg(test)]
+        (_, DestinationId::PulseWidth) => return None,
     };
     table.get(source_index)?.get(operator).copied()
 }
@@ -368,6 +370,8 @@ pub(crate) fn base_param(operator: usize, destination: DestinationId) -> Option<
         DestinationId::Octave => [P::OctaveUp0, P::OctaveUp1, P::OctaveUp2, P::OctaveUp3][operator],
         DestinationId::X => [P::XyX0, P::XyX1, P::XyX2, P::XyX3][operator],
         DestinationId::Y => [P::XyY0, P::XyY1, P::XyY2, P::XyY3][operator],
+        #[cfg(test)]
+        DestinationId::PulseWidth => unreachable!("test-only destination has no base parameter"),
     })
 }
 
@@ -453,6 +457,23 @@ pub(crate) fn base_param_unit(destination: DestinationId) -> ParamUnit {
 mod tests {
     use super::*;
     use truce::prelude::Params;
+
+    #[test]
+    fn test_only_destination_has_no_host_binding() {
+        let params = OrbitFmParams::default();
+        for source in ModulationSource::ALL {
+            for operator in 0..OPERATOR_COUNT {
+                assert!(amount_param(source, operator, DestinationId::PulseWidth).is_none());
+                assert!(
+                    amount_param_ref(&params, source, operator, DestinationId::PulseWidth)
+                        .is_none()
+                );
+            }
+        }
+        for operator in 0..OPERATOR_COUNT {
+            assert!(base_param(operator, DestinationId::PulseWidth).is_none());
+        }
+    }
 
     #[test]
     fn every_amount_parameter_matches_metadata_and_is_unique() {

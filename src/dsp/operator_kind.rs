@@ -16,9 +16,19 @@ pub(crate) const XY_DESTINATIONS: &[DestinationId] = &[
     DestinationId::Modulator,
 ];
 
+#[cfg(test)]
+pub(crate) const PULSE_DESTINATIONS: &[DestinationId] = &[
+    DestinationId::Tune,
+    DestinationId::PulseWidth,
+    DestinationId::Carrier,
+    DestinationId::Modulator,
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OperatorKind {
     Sine,
+    #[cfg(test)]
+    Pulse,
 }
 
 impl OperatorKind {
@@ -26,6 +36,8 @@ impl OperatorKind {
         match (self, mode) {
             (Self::Sine, CoordinateMode::TuneOctave) => TUNE_OCTAVE_DESTINATIONS,
             (Self::Sine, CoordinateMode::Xy) => XY_DESTINATIONS,
+            #[cfg(test)]
+            (Self::Pulse, _) => PULSE_DESTINATIONS,
         }
     }
 
@@ -35,10 +47,21 @@ impl OperatorKind {
                 [DestinationId::Tune, DestinationId::Octave]
             }
             (Self::Sine, CoordinateMode::Xy) => [DestinationId::X, DestinationId::Y],
+            #[cfg(test)]
+            (Self::Pulse, _) => [DestinationId::Tune, DestinationId::Octave],
         }
     }
 
     pub(crate) fn matrix_destinations(self, mode: CoordinateMode) -> [DestinationId; 4] {
+        #[cfg(test)]
+        if self == Self::Pulse {
+            return [
+                DestinationId::Carrier,
+                DestinationId::Modulator,
+                DestinationId::Tune,
+                DestinationId::PulseWidth,
+            ];
+        }
         let mut coordinates = [DestinationId::Tune; 2];
         let mut count = 0;
         for destination in [

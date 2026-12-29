@@ -1836,12 +1836,16 @@ pub struct OrbitFmParams {
 mod assignment_flags_tests {
     use super::*;
     use truce::core::custom_state::{StateCursor, StateField};
-    use truce::prelude::Params;
+    use truce::prelude::{Params, PluginExport};
 
     #[test]
     fn assignment_flags_exceed_one_word_and_round_trip_all_slots() {
         assert!(AssignmentFlags::CAPACITY > u64::BITS as usize);
-        assert_eq!(AssignmentFlags::CAPACITY, 192);
+        assert_eq!(
+            AssignmentFlags::CAPACITY,
+            ModulationSource::COUNT * OPERATOR_COUNT * DestinationId::COUNT
+        );
+        assert_eq!(AssignmentFlags::CAPACITY, 224);
         let params = OrbitFmParams::default();
         for (index, source) in ModulationSource::ALL.into_iter().enumerate() {
             for operator in 0..OPERATOR_COUNT {
@@ -1870,6 +1874,80 @@ mod assignment_flags_tests {
                 }
             }
         }
+    }
+
+    fn assert_operator_destination_flags(params: &OrbitFmParams) {
+        let supported_destinations: Vec<_> = DestinationId::ALL
+            .into_iter()
+            .filter(|destination| destination.metadata().supports_operator)
+            .collect();
+        assert_eq!(supported_destinations.len() * 4 * OPERATOR_COUNT, 80);
+        for source in ModulationSource::ALL {
+            for operator in 0..OPERATOR_COUNT {
+                for destination in DestinationId::ALL {
+                    let expected = matches!(source, ModulationSource::Operator(_))
+                        && supported_destinations.contains(&destination);
+                    assert_eq!(
+                        params.assignment_flag(source, operator, destination),
+                        expected,
+                        "{source:?}, operator {operator}, {destination:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    fn set_all_supported_operator_flags(params: &OrbitFmParams) {
+        for source in 0..OPERATOR_COUNT {
+            for operator in 0..OPERATOR_COUNT {
+                for destination in DestinationId::ALL {
+                    if destination.metadata().supports_operator {
+                        params.set_assignment_flag(
+                            ModulationSource::Operator(source),
+                            operator,
+                            destination,
+                            true,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn operator_assignment_flags_exceed_64_on_supported_destinations() {
+        assert!(AssignmentFlags::CAPACITY > u64::BITS as usize);
+        let params = OrbitFmParams::default();
+        set_all_supported_operator_flags(&params);
+        assert_eq!(
+            params.with_assignment_flags(|flags| {
+                ModulationSource::ALL
+                    .into_iter()
+                    .flat_map(|source| {
+                        (0..OPERATOR_COUNT).flat_map(move |operator| {
+                            DestinationId::ALL
+                                .into_iter()
+                                .map(move |destination| flags.get(source, operator, destination))
+                        })
+                    })
+                    .filter(|assigned| *assigned)
+                    .count()
+            }),
+            80
+        );
+        assert_operator_destination_flags(&params);
+
+        let persisted = params.serialize_persist();
+        let restored = OrbitFmParams::default();
+        restored.load_persist(&persisted);
+        assert_operator_destination_flags(&restored);
+
+        let source_plugin = crate::Plugin::create();
+        set_all_supported_operator_flags(source_plugin.params());
+        let state = truce::core::state::snapshot_plugin(&source_plugin);
+        let mut restored_plugin = crate::Plugin::create();
+        truce::core::state::restore_plugin(&mut restored_plugin, &state).unwrap();
+        assert_operator_destination_flags(restored_plugin.params());
     }
 
     #[test]
