@@ -177,23 +177,22 @@ impl Voice {
         let first_modulation = pitch_modulations.map(|(first, _)| first);
         let second_modulation = pitch_modulations.map(|(_, second)| second);
         // Recompute once after removing the last coordinate assignment, then reuse static pitches.
-        // Kinds without pitch destinations supply zero modulation slots to this Sine pitch graph.
         if settings.has_tune_assignments || self.pitch_modulated {
+            let pitch_slots = std::array::from_fn(|index| {
+                let kind = self.generators[index].kind();
+                let mode = settings.pitch_config.operators[index].coordinate_mode;
+                kind.pitch_destinations(mode).is_some()
+            });
+            // The host pitch_config graph is shared by pitched operators, keeping Operator
+            // references dependency-ordered. Unpitched membership rules belong to that kind's
+            // ROADMAP §12 contract; only pitched kinds receive graph states.
             if let Ok(pitches) = settings.pitch_config.resolve_modulated_with_order(
                 f32::from(note.pitch),
                 first_modulation,
                 second_modulation,
                 settings.reference_order,
             ) {
-                for (index, pitch) in pitches.into_iter().enumerate() {
-                    if self.generators[index]
-                        .kind()
-                        .pitch_destinations(settings.pitch_config.operators[index].coordinate_mode)
-                        .is_some()
-                    {
-                        self.operator_pitches[index] = pitch;
-                    }
-                }
+                apply_pitched_graph_states(&mut self.operator_pitches, pitches, &pitch_slots);
             }
             self.pitch_modulated = settings.has_tune_assignments;
         }
@@ -201,9 +200,9 @@ impl Voice {
         let mut current_modulator_signals = [0.0; OPERATOR_COUNT];
         for index in 0..OPERATOR_COUNT {
             let mode = settings.pitch_config.operators[index].coordinate_mode;
-            let result_pitch = self.operator_pitches[index].base_pitch;
             let raw_signal = match &mut self.generators[index] {
                 Generator::Sine(sine) => {
+                    let result_pitch = self.operator_pitches[index].base_pitch;
                     self.coordinate_modulations[index] =
                         (first_modulation[index], second_modulation[index]);
                     self.operator_pitches[index].result_pitch = result_pitch;
@@ -225,6 +224,7 @@ impl Voice {
                 }
                 #[cfg(test)]
                 Generator::Pulse(pulse) => {
+                    let result_pitch = self.operator_pitches[index].base_pitch;
                     self.coordinate_modulations[index] =
                         (first_modulation[index], second_modulation[index]);
                     self.operator_pitches[index].result_pitch = result_pitch;
@@ -256,6 +256,18 @@ impl Voice {
         let sample = sum_carriers(&carrier_signals) * self.velocity_gain * self.fade_gain;
         self.retire_if_finished(settings.envelope_config);
         sample
+    }
+}
+
+pub(crate) fn apply_pitched_graph_states(
+    target: &mut [OperatorPitchState; OPERATOR_COUNT],
+    resolved: [OperatorPitchState; OPERATOR_COUNT],
+    pitch_slots: &[bool; OPERATOR_COUNT],
+) {
+    for (index, pitch) in resolved.into_iter().enumerate() {
+        if pitch_slots[index] {
+            target[index] = pitch;
+        }
     }
 }
 
@@ -690,15 +702,52 @@ pub enum OctaveUpError {
 mod tests {
     use super::{
         AudioConfig, ENVELOPE_COUNT, EnvelopeConfig, EventBody, ModulatorAmplitudeError, Note,
-        OPERATOR_COUNT, OctaveUpError, OperatorPitchConfig, OperatorRoutingError,
-        OperatorRoutingMatrix, PitchConfigError, SynthEngine, VOICE_CAPACITY,
+        OPERATOR_COUNT, OctaveUpError, OperatorPitchConfig, OperatorPitchState,
+        OperatorRoutingError, OperatorRoutingMatrix, PitchConfigError, SynthEngine, VOICE_CAPACITY,
+        apply_pitched_graph_states,
     };
     use crate::dsp::destination::DestinationId;
     use crate::dsp::envelope::EnvParam;
     use crate::dsp::generator::{Generator, PulseGenerator};
+    use crate::dsp::operator_kind::OperatorKind;
     use crate::dsp::operator_pitch::PitchReference;
     use crate::dsp::pitch::pitch_to_frequency;
+    use crate::operator_coordinates::CoordinateMode;
     use crate::visualization::{PitchSnapshot, PitchSnapshotFrame};
+
+    #[test]
+    fn non_pitch_kinds_do_not_receive_graph_pitch_states() {
+        let sentinel: [OperatorPitchState; OPERATOR_COUNT] =
+            std::array::from_fn(|index| OperatorPitchState {
+                base_pitch: index as f32 + 10.0,
+                result_pitch: index as f32 + 20.0,
+                frequency_hz: index as f32 + 30.0,
+                octave_up: index as f32 / 10.0,
+            });
+        let resolved: [OperatorPitchState; OPERATOR_COUNT] =
+            std::array::from_fn(|index| OperatorPitchState {
+                base_pitch: index as f32 + 100.0,
+                result_pitch: index as f32 + 200.0,
+                frequency_hz: index as f32 + 300.0,
+                octave_up: index as f32 / 5.0,
+            });
+        let mut target = sentinel;
+        let pitch_slots = [true, true, false, true];
+        apply_pitched_graph_states(&mut target, resolved, &pitch_slots);
+
+        assert_eq!(target[0], resolved[0]);
+        assert_eq!(target[1], resolved[1]);
+        assert_eq!(target[2], sentinel[2]);
+        assert_eq!(target[3], resolved[3]);
+        assert_eq!(
+            OperatorKind::Sine.pitch_destinations(CoordinateMode::TuneOctave),
+            Some([DestinationId::Tune, DestinationId::Octave])
+        );
+        assert_eq!(
+            OperatorKind::Sine.pitch_destinations(CoordinateMode::Xy),
+            Some([DestinationId::X, DestinationId::Y])
+        );
+    }
 
     fn note_on(group: u8, channel: u8, note: u8, velocity: u8) -> EventBody {
         EventBody::NoteOn {
