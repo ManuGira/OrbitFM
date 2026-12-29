@@ -1,0 +1,14 @@
+# OrbitFM baseline c8e1fec; FNV-1a 64-bit, offset=cbf29ce484222325, prime=00000100000001b3
+# Audio is hashed in frame order, channel order (L then R), over f32 bits in little-endian bytes.
+# Pitch digest hashes displayed_voice (u64::MAX for None), then all result_pitches in voice/operator order.
+scenario_0: frames=24000 output_samples=48000 audio_fnv64=b7d28662e2dac0f1 pitch_fnv64=84a2287698b4dc85 displayed_voice=Some(0)
+scenario_1: frames=24000 output_samples=24000 audio_fnv64=e6a919ee002bd4c7 pitch_fnv64=d607fe76642956e0 displayed_voice=Some(0)
+scenario_2: frames=24000 output_samples=24000 audio_fnv64=c1d3d6f9b228a137 pitch_fnv64=c07e6f81b1200882 displayed_voice=Some(0)
+scenario_3: frames=24000 output_samples=24000 audio_fnv64=fdf333ae849481ac pitch_fnv64=4247a0e87dee6751 displayed_voice=Some(0)
+scenario_4: frames=24000 output_samples=24000 audio_fnv64=b60818f0faf2ddaa pitch_fnv64=a38d2cf8eefae716 displayed_voice=Some(0)
+scenario_5: frames=24000 output_samples=24000 audio_fnv64=db0ad8c064422cd2 pitch_fnv64=d1e68efe23e7a72a displayed_voice=Some(0)
+scenario_6: frames=24000 output_samples=24000 audio_fnv64=397c37dca03a2e36 pitch_fnv64=456e61661a944354 displayed_voice=Some(1)
+scenario_7: frames=24000 output_samples=24000 audio_fnv64=50a8a1df8bf56218 pitch_fnv64=d0705dd7700d0e9e displayed_voice=Some(1)
+scenario_8: frames=4000 output_samples=4000 audio_fnv64=2a18a28d2d66ff06 pitch_fnv64=ded8cead771b7f85 displayed_voice=Some(0)
+scenario_9: frames=24000 output_samples=24000 audio_fnv64=973cf477f83bf955 pitch_fnv64=f776d81ce0aadc86 displayed_voice=Some(0)
+host_params: count=205 fingerprint_fnv64=c1fda0984dda6726
