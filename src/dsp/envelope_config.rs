@@ -1,4 +1,4 @@
-use super::destination::{DESTINATION_METADATA, DestinationId};
+use super::destination::DestinationId;
 use super::envelope::{EnvParam, EnvParamError};
 use super::operator_pitch::OPERATOR_COUNT;
 use super::operator_routing::weighted_sum;
@@ -45,7 +45,7 @@ impl EnvelopeConfig {
         self.assignments[operator][destination.index()][envelope] = amount;
     }
 
-    #[inline]
+    #[inline(always)]
     pub(crate) fn envelope_sum(
         &self,
         outputs: &[f32; ENVELOPE_COUNT],
@@ -58,7 +58,7 @@ impl EnvelopeConfig {
     pub fn validate(&self) -> Result<(), EnvParamError> {
         self.params.iter().try_for_each(EnvParam::validate)?;
         for destination in DestinationId::ALL {
-            let metadata = DESTINATION_METADATA[destination.index()];
+            let metadata = destination.metadata();
             let (min_amount, max_amount) = metadata.amount_range;
             for operator in 0..OPERATOR_COUNT {
                 for envelope in 0..ENVELOPE_COUNT {
@@ -80,16 +80,22 @@ impl EnvelopeConfig {
     }
 
     /// Whether an envelope has a nonzero assignment to any supported destination.
+    #[inline]
     pub fn uses_envelope(&self, envelope: usize) -> bool {
-        (0..OPERATOR_COUNT).any(|operator| {
-            DestinationId::ALL.into_iter().any(|destination| {
-                destination.metadata().supports_envelope
+        for operator in 0..OPERATOR_COUNT {
+            for destination in DestinationId::ALL {
+                if destination.metadata().supports_envelope
                     && self.amount(envelope, operator, destination) != 0.0
-            })
-        })
+                {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Whether any envelope assignment targets a pitch-coordinate destination.
+    #[inline]
     pub fn has_pitch_modulation(&self) -> bool {
         [
             DestinationId::Tune,

@@ -12,6 +12,7 @@ pub struct SpiralPoint {
 }
 
 /// Maps a pitch and octave blend to a point when its radius is nonnegative.
+#[inline]
 pub fn pitch_to_point(pitch: f32, octave_up: f32) -> Option<SpiralPoint> {
     if !pitch.is_finite() || !octave_up.is_finite() || !(0.0..=1.0).contains(&octave_up) {
         return None;
@@ -35,6 +36,7 @@ pub fn pitch_to_point(pitch: f32, octave_up: f32) -> Option<SpiralPoint> {
 ///
 /// The origin is the center pitch with zero blend. At a turn seam, zero
 /// blend is chosen over the coincident preceding turn's blend of one.
+#[inline]
 pub fn point_to_pitch(point: SpiralPoint) -> Option<(f32, f32)> {
     if !point.x.is_finite() || !point.y.is_finite() {
         return None;

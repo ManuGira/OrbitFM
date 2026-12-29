@@ -59,6 +59,7 @@ struct VoiceSettings<'a> {
     octave_ups: [f32; OPERATOR_COUNT],
     routing_matrix: &'a OperatorRoutingMatrix,
     envelope_config: &'a EnvelopeConfig,
+    used_envelopes: [bool; ENVELOPE_COUNT],
     pitch_config: &'a OperatorPitchConfig,
     reference_order: &'a [usize; OPERATOR_COUNT],
     has_tune_assignments: bool,
@@ -106,21 +107,21 @@ impl Voice {
         self.base_operator_pitches = operator_pitches;
     }
 
-    fn release(&mut self, config: &EnvelopeConfig) {
+    fn release(&mut self, used_envelopes: &[bool; ENVELOPE_COUNT]) {
         self.held = false;
         for envelope in &mut self.envelopes {
             envelope.note_off();
         }
-        self.retire_if_finished(config);
+        self.retire_if_finished(used_envelopes);
     }
 
     // A released voice ends once every envelope an operator currently uses has finished.
-    fn retire_if_finished(&mut self, config: &EnvelopeConfig) {
+    fn retire_if_finished(&mut self, used_envelopes: &[bool; ENVELOPE_COUNT]) {
         if self.held {
             return;
         }
         let finished = (0..ENVELOPE_COUNT)
-            .all(|index| !config.uses_envelope(index) || self.envelopes[index].is_released());
+            .all(|index| !used_envelopes[index] || self.envelopes[index].is_released());
         if finished {
             self.note = None;
             self.previous_modulator_signals = [0.0; OPERATOR_COUNT];
@@ -217,8 +218,7 @@ impl Voice {
                         }
                     };
                     self.effective_octave_ups[index] = octave_up;
-                    sine.set_octave_up(octave_up);
-                    sine.next_sample()
+                    sine.next_blended_sample(octave_up)
                 }
                 #[cfg(test)]
                 Generator::Pulse(pulse) => {
@@ -269,9 +269,13 @@ impl Voice {
         }
         self.previous_modulator_signals = current_modulator_signals;
         let sample = sum_carriers(&carrier_signals) * self.velocity_gain * self.fade_gain;
-        self.retire_if_finished(settings.envelope_config);
+        self.retire_if_finished(&settings.used_envelopes);
         sample
     }
+}
+
+fn envelope_usage_mask(config: &EnvelopeConfig) -> [bool; ENVELOPE_COUNT] {
+    std::array::from_fn(|envelope| config.uses_envelope(envelope))
 }
 
 #[inline]
@@ -341,6 +345,7 @@ pub struct SynthEngine {
     modulator_amplitudes: [f32; OPERATOR_COUNT],
     octave_ups: [f32; OPERATOR_COUNT],
     routing_matrix: OperatorRoutingMatrix,
+    used_envelopes: [bool; ENVELOPE_COUNT],
     // Voice indices in allocation order, oldest first.
     order: [usize; VOICE_CAPACITY],
     last_started_voice: Option<usize>,
@@ -353,6 +358,8 @@ pub struct SynthEngine {
 
 impl Default for SynthEngine {
     fn default() -> Self {
+        let envelope_config = EnvelopeConfig::default();
+        let used_envelopes = envelope_usage_mask(&envelope_config);
         Self {
             voices: [Voice::default(); VOICE_CAPACITY],
             pitch_config: OperatorPitchConfig::default(),
@@ -361,7 +368,8 @@ impl Default for SynthEngine {
             reference_order: std::array::from_fn(|index| index),
             has_tune_assignments: false,
             has_tune_routes: false,
-            envelope_config: EnvelopeConfig::default(),
+            envelope_config,
+            used_envelopes,
             modulator_amplitudes: [0.0; OPERATOR_COUNT],
             octave_ups: DEFAULT_OCTAVE_UPS,
             routing_matrix: OperatorRoutingMatrix::default(),
@@ -470,6 +478,7 @@ impl SynthEngine {
         self.has_tune_assignments = false;
         self.has_tune_routes = false;
         self.envelope_config = EnvelopeConfig::default();
+        self.used_envelopes = envelope_usage_mask(&self.envelope_config);
         self.modulator_amplitudes = [0.0; OPERATOR_COUNT];
         self.octave_ups = DEFAULT_OCTAVE_UPS;
         self.routing_matrix = OperatorRoutingMatrix::default();
@@ -572,7 +581,7 @@ impl SynthEngine {
                         }
                     }
                 }) {
-                    self.voices[index].release(&self.envelope_config);
+                    self.voices[index].release(&self.used_envelopes);
                 }
             }
             _ => {}
@@ -587,6 +596,7 @@ impl SynthEngine {
             octave_ups: self.octave_ups,
             routing_matrix: &self.routing_matrix,
             envelope_config: &self.envelope_config,
+            used_envelopes: self.used_envelopes,
             pitch_config: &self.pitch_config,
             reference_order: &self.reference_order,
             has_tune_assignments: self.has_tune_assignments || self.has_tune_routes,
@@ -601,7 +611,10 @@ impl SynthEngine {
     /// block boundary; running envelopes continue without retriggering.
     pub fn set_envelope_config(&mut self, config: EnvelopeConfig) -> Result<(), EnvParamError> {
         config.validate()?;
-        self.has_tune_assignments = config.has_pitch_modulation();
+        let used_envelopes = envelope_usage_mask(&config);
+        let has_pitch = config.has_pitch_modulation();
+        self.used_envelopes = used_envelopes;
+        self.has_tune_assignments = has_pitch;
         self.envelope_config = config;
         Ok(())
     }
@@ -2280,26 +2293,31 @@ mod tests {
     fn invalid_envelope_configuration_preserves_the_previous_one() {
         let mut engine = SynthEngine::default();
         let previous = engine.envelope_config;
+        let previous_used_envelopes = engine.used_envelopes;
         let mut invalid = EnvelopeConfig::default();
         invalid.set_amount(0, 0, DestinationId::Carrier, 1.1);
 
         assert!(engine.set_envelope_config(invalid).is_err());
         assert_eq!(engine.envelope_config, previous);
+        assert_eq!(engine.used_envelopes, previous_used_envelopes);
 
         invalid = previous;
         invalid.set_amount(1, 1, DestinationId::Modulator, -64.1);
         assert!(engine.set_envelope_config(invalid).is_err());
         assert_eq!(engine.envelope_config, previous);
+        assert_eq!(engine.used_envelopes, previous_used_envelopes);
 
         invalid = previous;
         invalid.set_amount(1, 1, DestinationId::Tune, f32::NAN);
         assert!(engine.set_envelope_config(invalid).is_err());
         assert_eq!(engine.envelope_config, previous);
+        assert_eq!(engine.used_envelopes, previous_used_envelopes);
 
         invalid = previous;
         invalid.set_amount(0, 2, DestinationId::Octave, 1.01);
         assert!(engine.set_envelope_config(invalid).is_err());
         assert_eq!(engine.envelope_config, previous);
+        assert_eq!(engine.used_envelopes, previous_used_envelopes);
     }
 
     #[test]

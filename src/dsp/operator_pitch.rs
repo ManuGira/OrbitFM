@@ -159,6 +159,7 @@ impl OperatorPitchConfig {
         self.resolve_modulated(midi_pitch, [0.0; OPERATOR_COUNT], [0.0; OPERATOR_COUNT])
     }
 
+    #[inline]
     pub fn resolve_modulated(
         &self,
         midi_pitch: f32,
@@ -169,6 +170,7 @@ impl OperatorPitchConfig {
         self.resolve_modulated_with_order(midi_pitch, first_modulation, second_modulation, &order)
     }
 
+    #[inline]
     pub(crate) fn resolve_modulated_with_order(
         &self,
         midi_pitch: f32,

@@ -164,7 +164,7 @@ pub enum DestinationProcessing {
 
 impl DestinationProcessing {
     /// Applies scalar destination processing after its modulation sum.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn apply_scalar(self, host_base: Option<f32>, modulation_sum: f32) -> f32 {
         match (self, host_base) {
             // Blend destinations combine base and modulation, then clamp.

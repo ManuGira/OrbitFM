@@ -13,6 +13,9 @@ pub(crate) trait OperatorGenerator:
     sealed::Sealed + Copy + std::fmt::Debug + Default
 {
     fn reset(&mut self, sample_rate_hz: f32);
+    // Voice uses the octave-aware inherent method for Sine; keep this default
+    // contract for generic generator consumers and validate it in unit tests.
+    #[allow(dead_code)]
     fn next_sample(&mut self) -> f32;
 }
 
@@ -25,12 +28,12 @@ pub(crate) trait PitchedOperatorGenerator: OperatorGenerator {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct SineGenerator {
     oscillator: SineOscillator,
-    octave_up: f32,
 }
 
 impl SineGenerator {
-    pub(crate) fn set_octave_up(&mut self, octave_up: f32) {
-        self.octave_up = octave_up;
+    #[inline]
+    pub(crate) fn next_blended_sample(&mut self, octave_up: f32) -> f32 {
+        self.oscillator.next_sample(octave_up)
     }
 
     #[cfg(test)]
@@ -44,11 +47,11 @@ impl sealed::Sealed for SineGenerator {}
 impl OperatorGenerator for SineGenerator {
     fn reset(&mut self, sample_rate_hz: f32) {
         self.oscillator.reset(sample_rate_hz);
-        self.octave_up = 0.0;
     }
 
+    /// The trait default emits the lower output; Voice passes its blend directly.
     fn next_sample(&mut self) -> f32 {
-        self.oscillator.next_sample(self.octave_up)
+        self.oscillator.next_sample(0.0)
     }
 }
 
@@ -193,23 +196,23 @@ mod tests {
                 generator.set_frequency(frequency);
                 oscillator.set_frequency(frequency);
             }
-            if sample == 0 || sample == 2_500 || sample == 7_000 {
-                let octave_up = match sample {
-                    0 => 0.0,
-                    2_500 => 0.375,
-                    _ => 1.0,
-                };
-                generator.set_octave_up(octave_up);
-            }
+            let octave_up = match sample {
+                0..=2_499 => 0.0,
+                2_500..=6_999 => 0.375,
+                _ => 1.0,
+            };
             assert_eq!(
-                generator.next_sample(),
-                oscillator.next_sample(match sample {
-                    0..=2_499 => 0.0,
-                    2_500..=6_999 => 0.375,
-                    _ => 1.0,
-                }),
+                generator.next_blended_sample(octave_up),
+                oscillator.next_sample(octave_up),
                 "sample {sample}"
             );
+            let trait_sample = OperatorGenerator::next_sample(&mut generator);
+            assert_eq!(
+                trait_sample,
+                oscillator.next_sample(0.0),
+                "trait sample {sample}"
+            );
+            assert!(trait_sample.is_finite());
         }
     }
 

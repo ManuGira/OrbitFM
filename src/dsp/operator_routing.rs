@@ -1,4 +1,4 @@
-use super::destination::{DESTINATION_METADATA, DestinationId};
+use super::destination::DestinationId;
 use super::operator_pitch::OPERATOR_COUNT;
 use crate::spiral::SPIRAL_MAX_RADIUS;
 
@@ -12,7 +12,7 @@ pub const MAX_OCTAVE_AMOUNT: f32 = 1.0;
 pub const MAX_XY_AMOUNT: f32 = 2.0 * SPIRAL_MAX_RADIUS;
 
 /// Folds source signals in index order from `0.0` using their matching amounts.
-#[inline]
+#[inline(always)]
 pub(crate) fn weighted_sum<const N: usize>(signals: &[f32; N], amounts: &[f32; N]) -> f32 {
     let mut sum = 0.0;
     for index in 0..N {
@@ -55,7 +55,7 @@ impl OperatorRoutingMatrix {
         self.routes[operator][destination.index()][source] = amount;
     }
 
-    #[inline]
+    #[inline(always)]
     pub(crate) fn route_sum(
         &self,
         previous: &[f32; OPERATOR_COUNT],
@@ -66,6 +66,7 @@ impl OperatorRoutingMatrix {
     }
 
     /// Whether any operator route targets a pitch-coordinate destination.
+    #[inline]
     pub fn has_pitch_modulation(&self) -> bool {
         for operator in 0..OPERATOR_COUNT {
             for destination in [
@@ -86,7 +87,7 @@ impl OperatorRoutingMatrix {
 
     pub fn validate(&self) -> Result<(), OperatorRoutingError> {
         for destination in DestinationId::ALL {
-            let metadata = DESTINATION_METADATA[destination.index()];
+            let metadata = destination.metadata();
             let (min_amount, max_amount) = metadata.amount_range;
             for source in 0..OPERATOR_COUNT {
                 for operator in 0..OPERATOR_COUNT {

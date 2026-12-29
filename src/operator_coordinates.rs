@@ -34,6 +34,7 @@ impl CoordinateMode {
     /// adds the summed modulation, which is already in destination units
     /// (semitones for Tune and X/Y, blend units for Octave). Modulation is not
     /// clipped to the base knob range.
+    #[inline]
     pub fn slot_values(
         self,
         positions: [f32; 2],
@@ -73,6 +74,7 @@ impl CoordinateMode {
     /// center (negative radius at blend 0) has no spiral point and is
     /// rejected with `UnmappableReference`. No display-range or disk clamp
     /// is applied.
+    #[inline]
     pub fn resolve(
         self,
         positions: [f32; 2],
