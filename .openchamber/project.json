@@ -6,6 +6,30 @@
       "name": "RUN standalone sequencer",
       "command": "cargo truce run --debug --features debug-sequencer",
       "icon": "play"
+    },
+    {
+      "id": "7b4d2c18-6f3a-4e9b-9c1d-2a8f5e6b7c01",
+      "name": "BENCH quick-report",
+      "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/bench.ps1 -Mode Quick",
+      "icon": "play"
+    },
+    {
+      "id": "7b4d2c18-6f3a-4e9b-9c1d-2a8f5e6b7c02",
+      "name": "BENCH compare-vs-develop",
+      "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/bench.ps1 -Mode Compare",
+      "icon": "play"
+    },
+    {
+      "id": "7b4d2c18-6f3a-4e9b-9c1d-2a8f5e6b7c03",
+      "name": "BENCH record-develop-reference",
+      "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/bench.ps1 -Mode Record",
+      "icon": "play"
+    },
+    {
+      "id": "7b4d2c18-6f3a-4e9b-9c1d-2a8f5e6b7c04",
+      "name": "BENCH history-trend",
+      "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/bench.ps1 -Mode History",
+      "icon": "play"
     }
   ]
 }

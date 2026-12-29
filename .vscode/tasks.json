@@ -20,6 +20,78 @@
             "inAgents": true
         },
         {
+            "label": "BENCH quick-report",
+            "type": "process",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}\\scripts\\bench.ps1",
+                "-Mode",
+                "Quick"
+            ],
+            "inAgents": true,
+            "presentation": {
+                "reveal": "always"
+            }
+        },
+        {
+            "label": "BENCH compare-vs-develop",
+            "type": "process",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}\\scripts\\bench.ps1",
+                "-Mode",
+                "Compare"
+            ],
+            "inAgents": true,
+            "presentation": {
+                "reveal": "always"
+            }
+        },
+        {
+            "label": "BENCH record-develop-reference",
+            "type": "process",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}\\scripts\\bench.ps1",
+                "-Mode",
+                "Record"
+            ],
+            "inAgents": true,
+            "presentation": {
+                "reveal": "always"
+            }
+        },
+        {
+            "label": "BENCH history-trend",
+            "type": "process",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}\\scripts\\bench.ps1",
+                "-Mode",
+                "History"
+            ],
+            "inAgents": true,
+            "presentation": {
+                "reveal": "always"
+            }
+        },
+        {
             "label": "RUN knob-playground",
             "type": "shell",
             "command": "cargo run --locked --bin knob-playground",
