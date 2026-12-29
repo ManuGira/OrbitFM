@@ -21,6 +21,10 @@ this machine:
 & $env:ComSpec /c 'call "D:\ProgramFiles\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 && cargo truce doctor'
 ```
 
+For Visual Studio 2026 Build Tools (or newer) installed on C:, use
+`C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\Common7\Tools\VsDevCmd.bat`
+instead and verify `cargo truce doctor` in that shell.
+
 To keep build artifacts off the system drive, point Cargo's target directory to
 D: in that same shell:
 
@@ -45,29 +49,70 @@ The project enables CLAP, VST3, and standalone in its default Cargo features.
 
 ## Operator extensibility
 
-Today each voice owns four sine oscillators in `src/engine/mod.rs`. Modulation
-destinations are explicitly represented in `src/dsp/operator_routing.rs` and
-`src/dsp/envelope_config.rs`; host parameter declarations and block-boundary
-bindings live in `src/plugin/`, and matrix and assignment bindings in
-`src/gui/`. The current two-coordinate processing and fixed GUI columns are
-specific to the sine operator, not a generic operator interface.
+Increment 12 establishes the current extensibility boundaries without changing
+the four-operator sine sound:
 
-When developing the planned extensibility refactor, follow the acceptance
-criteria in [ROADMAP.md](./ROADMAP.md) and the capabilities in
-[FEATURE_REQUESTS.md](./FEATURE_REQUESTS.md). Preserve destination-unit host
-parameters and their editor ranges, independent assignments and assigned-zero
-flags, per-voice modulation, one-sample feedback, and allocation-free audio
-processing. Keep the existing sine behavior and automation intact in the
-refactor; do not implement a new generator as part of it.
+- **Operator generation:** `Generator` in `src/dsp/generator.rs` is a bounded
+  enum stored inline in each `Voice.generators` array
+  (`src/engine/mod.rs`). Audio dispatch uses static `match` arms, not `Box`,
+  `dyn`, or per-sample heap allocation. `OperatorGenerator` defines the common
+  raw-signal/reset contract; `PitchedOperatorGenerator` is an opt-in capability,
+  so a future unpitched kind would not be required to expose pitch.
+  `SineGenerator` wraps `SineOscillator` in `src/dsp/oscillator.rs`, which
+  remains unchanged. Unit tests in `src/` exercise test-only `Generator::Pulse`
+  and `DestinationId::PulseWidth`; integration tests under `tests/` compile
+  without `cfg(test)` and cannot use those variants.
+- **Destinations and kind metadata:** `DestinationId` in
+  `src/dsp/destination.rs` uses `#[repr(u8)]` with stable production
+  discriminants `Carrier = 0` through `Y = 5`; append identities, never
+  reorder them. `DestinationMetadata` describes labels, unit, assignment range
+  and editor step, optional base-control metadata, the
+  `supports_envelope`/`supports_operator` source flags, mode applicability,
+  destination processing, and the validation error name. `HOST_DESTINATIONS`
+  always contains the six host-backed identities; `ALL` and `COUNT` cover every
+  identity compiled into that build. `OperatorKind` in
+  `src/dsp/operator_kind.rs` declares each kind's active destinations, pitch
+  destinations, and matrix destinations for a mode.
+- **Routing and assignment sums:** `OperatorRoutingMatrix` and `EnvelopeConfig`
+  keep destination-major amounts behind typed `amount`/`set_amount` accessors.
+  The order is `(source operator, destination operator, DestinationId)` for
+  routing and `(envelope, destination operator, DestinationId)` for envelope
+  assignments. Both use the shared sequential `weighted_sum` fold. Coordinate
+  contributions retain the separate `route_sum + envelope_sum` grouping for
+  bit-exact floating-point behavior. Inactive-mode amounts remain stored but
+  are not summed; `uses_envelope` checks all destinations when determining
+  whether a release tail keeps a voice alive.
+- **Host parameter bindings:** `src/plugin/bindings.rs` provides the shared
+  `amount_param`, `amount_param_ref`, and `base_param` mappings used by the
+  block-boundary readers and editor. Each host `FloatParam::read()` remains
+  once per parameter per sub-block. With Truce 6.3, `#[param]` IDs are derived
+  from field identifiers using FNV-1a masked to 24 bits, and
+  `OrbitFmParamsParamId` follows those field names. Array fields and
+  field-position macros are not supported, and `#[nested]` changes parameter
+  ID membership. Therefore the 205 flat `#[param]` declarations remain
+  explicit and verbatim; tests check metadata against host ranges, units,
+  defaults, and representative golden IDs.
+- **Assignment flags:** `AssignmentFlags` in `src/plugin/parameters.rs` is one
+  inline packed store behind the persisted
+  `assignment_flags: Mutex<AssignmentFlags>` field. Its release capacity is
+  `ModulationSource::COUNT * OPERATOR_COUNT * DestinationId::COUNT` (192
+  bits), replacing three `u64` masks and the operator-flag 64-bit limit. Its
+  `StateField` codec writes a `u32` word count followed by little-endian words,
+  tolerates shorter or longer word lists, and rejects truncated data.
+  Assignment flags are GUI-only: `is_assigned` is a flag or a nonzero amount;
+  DSP does not read flags. This pre-release refactor does not migrate the old
+  flag keys: old assigned-zero marks load unassigned, while nonzero amounts
+  still appear assigned. The 205 host parameter IDs, values, automation, and
+  state round-tripping remain preserved.
 
-Prefer bounded typed destination identities and shared metadata over
-duplicating destination-specific routing and UI mappings. A bounded internal
-slot can be an implementation detail, but must not cause unrelated
-destinations to share a host parameter whose range, units, or meaning change
-with the active kind. Inspect the project's installed Truce APIs before
-choosing how to declare or generate static host parameters; macros are an
-option, not a required design. Decide semantics for an unpitched operator only
-when that kind is specified.
+Before proposing another kind, first agree on its signal and control contracts,
+pitch-reference and spiral behavior if unpitched, source compatibility, state
+switching, and host parameters as described in [ROADMAP.md](./ROADMAP.md).
+Never reuse an existing host parameter for a destination with different units
+or meaning. Add host `#[param]` fields only for genuinely new controls, and
+keep generation, routing, and output mixing separate. Follow
+[FEATURE_REQUESTS.md](./FEATURE_REQUESTS.md); validate each implementation
+increment with formatting, Clippy, tests, and `rt-paranoid`.
 
 ## Continuous integration
 

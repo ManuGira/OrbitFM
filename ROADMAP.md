@@ -61,10 +61,12 @@ any finite Tune value or reference-relative X/Y result.
 
 ## Next priority
 
-Increment 12 is the next planned development increment: prepare operator
-generation and modulation destinations for additional kinds while preserving
-the current sine instrument. Additional kinds themselves remain out of scope
-until their behavior is specified.
+Increment 12's extensible-operator and modulation-destination foundation is
+implemented without changing the four-operator sine sound. The next development
+increment must be separately agreed before implementation: no additional
+operator kind is approved or committed. First specify its signal and control
+contract, pitch-reference and spiral behavior if unpitched, source compatibility,
+state switching, and host parameters (see §12).
 
 ## Signal-flow model
 
@@ -77,7 +79,7 @@ other signal flows; the detailed diagram labels the independent paths.
 %%{init: {'themeVariables': {'fontSize': '18px'}, 'themeCSS': '.nodeLabel, .edgeLabel { font-weight: bold; }'}}%%
 flowchart TB
     operatorInputs["Pitch, envelope, coordinate, and amplitude inputs"] --> inputSplit(( ))
-    previousModulators["Previous-sample modulator signals"] --> routingMix["Routing matrix and per-destination coordinate-slot sums"]
+    previousModulators["Previous-sample modulator signals"] --> routingMix["Routing matrix and per-destination sums"]
     routingControls["Routing matrix controls"] --> routingMix
     routingMix -->|"slot offsets in destination units"| op1["Operator 1"]
     routingMix -->|"slot offsets in destination units"| op2["Operator 2"]
@@ -221,6 +223,11 @@ resolved blend; in Tune/Octave mode, the Tune slot supplies semitone
 offset and the Octave slot supplies the clamped blend. A reference below the
 spiral center cannot be mapped for X/Y and is rejected (or, if only per-voice
 modulation causes it, the voice holds its last pitches).
+
+These paired pitch coordinates describe the current sine kind's pitch
+resolution, not a universal destination limit. Routing and assignment storage
+is keyed by destination identity, and each operator kind declares its own
+active destinations.
 
 Every operator-to-operator route, including self-feedback, reads the source
 operator's previous-sample `modulator_signal`. This gives every route the same
@@ -382,10 +389,11 @@ envelope amplitude assignments.
 **Acceptance criteria**
 
 - Any operator can route to any operator, including itself; route amounts for
-  the selected coordinate slots are finite floats in destination units
+  the current sine kind's selected pitch-coordinate destinations are finite
+  floats in destination units
   (Tune -128..=128 semitones, Octave -1..=1, X/Y -532..=532 semitones).
 - `modulator_signal = raw_signal * modulator_level`; each destination's
-  coordinate-slot offsets are separate sums of incoming previous-sample
+  active pitch-coordinate offsets are separate sums of incoming previous-sample
   modulator signals multiplied by route amounts in destination units, applied
   directly (no further scaling).
 - All routes use exactly one sample of delay, permitting arbitrary cycles and
@@ -714,15 +722,12 @@ base_pitch = reference_pitch + tune_pitch
 
 ### 12. Extensible operators and modulation destinations
 
-**Status: Planned; next priority.**
+**Status: Implemented; final validation in progress.**
 
-The current voice owns concrete sine oscillators, and the routing, envelope,
-host-parameter, assignment-flag, and editor mappings name the existing
-destinations directly. The two coordinate slots describe the current sine
-operator's modes; they are not a general limit on future kinds. Refactor the
-existing sine path into focused, bounded operator and destination contracts
-before adding a new kind. No wavetable, noise, new operator selection, or
-other new sound is included in this increment.
+The four-operator sine path now uses bounded generation and destination
+contracts. Its Tune/Octave and X/Y pairs remain the sine kind's active pitch
+coordinates, not a limit on the destination model. No user-facing additional
+kind, wavetable, noise generator, or new sound is included in this increment.
 
 **Acceptance criteria**
 
@@ -764,6 +769,31 @@ other new sound is included in this increment.
   real-time allocation guard under polyphonic load. Confirm existing sine
   renders and one-sample feedback remain unchanged; investigate regressions
   rather than silently accepting changed sound.
+
+#### Increment 12 implementation summary
+
+- `Generator` is a bounded enum with inline voice state and static dispatch;
+  `OperatorGenerator` defines the common signal/reset contract and
+  `PitchedOperatorGenerator` makes pitch an opt-in capability.
+- `DestinationId` and `DestinationMetadata` provide stable production
+  destination identities and shared metadata; `OperatorKind` declares each
+  kind's active, pitch, and matrix destinations.
+- `OperatorRoutingMatrix` and `EnvelopeConfig` use destination-major amounts
+  and typed accessors with a shared `weighted_sum`; coordinate contributions
+  preserve the `route_sum + envelope_sum` floating-point grouping.
+- `AssignmentFlags` is a 192-bit inline release store replacing three `u64`
+  masks. The pre-release state key change is flags-only: old flag keys are not
+  migrated, so old assigned-zero marks load unassigned. Host parameter IDs,
+  values, automation, and parameter state remain preserved.
+- `src/plugin/bindings.rs` is the shared host amount/base mapping for block
+  readers and editor bindings; destination-driven matrix and assignment
+  controls retain the existing 96-knob matrix.
+- Unit tests exercise test-only `Generator::Pulse` and
+  `DestinationId::PulseWidth` without host parameters or GUI presence, plus
+  round-tripping 80 supported operator assignment flags.
+- `tests/baseline_golden.rs` and
+  `tests/fixtures/baseline_c8e1fec.txt` pin the bit-exact sine behavior
+  captured from `c8e1fec`.
 
 When a second operator kind is later proposed, first agree on its signal and
 control contracts, pitch-reference and spiral behavior if unpitched, source
