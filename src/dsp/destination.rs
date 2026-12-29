@@ -58,10 +58,12 @@ impl DestinationId {
         Self::Y,
     ];
 
+    #[inline]
     pub const fn index(self) -> usize {
         self as usize
     }
 
+    #[inline]
     pub const fn from_index(index: usize) -> Option<Self> {
         match index {
             0 => Some(Self::Carrier),
@@ -76,8 +78,9 @@ impl DestinationId {
         }
     }
 
-    pub const fn metadata(self) -> DestinationMetadata {
-        DESTINATION_METADATA[self.index()]
+    #[inline]
+    pub fn metadata(self) -> &'static DestinationMetadata {
+        &DESTINATION_METADATA[self.index()]
     }
 }
 
@@ -113,7 +116,7 @@ impl ModulationSource {
     }
 
     /// Whether this valid source kind can modulate the specified destination.
-    pub const fn supports(self, destination: DestinationId) -> bool {
+    pub fn supports(self, destination: DestinationId) -> bool {
         if self.slot_index().is_none() {
             return false;
         }
@@ -314,11 +317,11 @@ const HOST_DESTINATION_METADATA: [DestinationMetadata; 6] = [
 ];
 
 #[cfg(not(test))]
-pub const DESTINATION_METADATA: [DestinationMetadata; DestinationId::COUNT] =
+pub static DESTINATION_METADATA: [DestinationMetadata; DestinationId::COUNT] =
     HOST_DESTINATION_METADATA;
 
 #[cfg(test)]
-pub const DESTINATION_METADATA: [DestinationMetadata; DestinationId::COUNT] = [
+pub static DESTINATION_METADATA: [DestinationMetadata; DestinationId::COUNT] = [
     HOST_DESTINATION_METADATA[0],
     HOST_DESTINATION_METADATA[1],
     HOST_DESTINATION_METADATA[2],
@@ -374,7 +377,7 @@ mod tests {
         for (index, id) in DestinationId::ALL.into_iter().enumerate() {
             let metadata = id.metadata();
             assert_eq!(metadata.id, id);
-            assert_eq!(DESTINATION_METADATA[id.index()], metadata);
+            assert_eq!(&DESTINATION_METADATA[id.index()], metadata);
             assert_eq!(
                 (metadata.matrix_label, metadata.panel_label),
                 expected[index]

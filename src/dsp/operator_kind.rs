@@ -2,28 +2,6 @@ use crate::operator_coordinates::CoordinateMode;
 
 use super::destination::DestinationId;
 
-pub(crate) const TUNE_OCTAVE_DESTINATIONS: &[DestinationId] = &[
-    DestinationId::Tune,
-    DestinationId::Octave,
-    DestinationId::Carrier,
-    DestinationId::Modulator,
-];
-
-pub(crate) const XY_DESTINATIONS: &[DestinationId] = &[
-    DestinationId::X,
-    DestinationId::Y,
-    DestinationId::Carrier,
-    DestinationId::Modulator,
-];
-
-#[cfg(test)]
-pub(crate) const PULSE_DESTINATIONS: &[DestinationId] = &[
-    DestinationId::Tune,
-    DestinationId::PulseWidth,
-    DestinationId::Carrier,
-    DestinationId::Modulator,
-];
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OperatorKind {
     Sine,
@@ -32,19 +10,11 @@ pub(crate) enum OperatorKind {
 }
 
 impl OperatorKind {
-    pub(crate) const fn destinations(self, mode: CoordinateMode) -> &'static [DestinationId] {
-        match (self, mode) {
-            (Self::Sine, CoordinateMode::TuneOctave) => TUNE_OCTAVE_DESTINATIONS,
-            (Self::Sine, CoordinateMode::Xy) => XY_DESTINATIONS,
-            #[cfg(test)]
-            (Self::Pulse, _) => PULSE_DESTINATIONS,
-        }
-    }
-
     /// Pitch coordinate destinations for kinds whose signal has pitch.
     ///
     /// `None` is reserved for a future unpitched kind; none is implemented in
     /// this increment.
+    #[inline]
     pub(crate) const fn pitch_destinations(
         self,
         mode: CoordinateMode,

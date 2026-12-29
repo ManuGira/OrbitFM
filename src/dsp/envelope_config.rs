@@ -43,6 +43,7 @@ impl EnvelopeConfig {
         self.assignments[operator][destination.index()][envelope] = amount;
     }
 
+    #[inline]
     pub(crate) fn envelope_sum(
         &self,
         outputs: &[f32; ENVELOPE_COUNT],

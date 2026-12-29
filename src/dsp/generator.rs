@@ -154,6 +154,7 @@ impl OperatorGenerator for Generator {
 }
 
 impl Generator {
+    #[inline]
     pub(crate) fn kind(&self) -> OperatorKind {
         match self {
             Self::Sine(_) => OperatorKind::Sine,

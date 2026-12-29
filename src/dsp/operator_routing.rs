@@ -53,6 +53,7 @@ impl OperatorRoutingMatrix {
         self.routes[operator][destination.index()][source] = amount;
     }
 
+    #[inline]
     pub(crate) fn route_sum(
         &self,
         previous: &[f32; OPERATOR_COUNT],
