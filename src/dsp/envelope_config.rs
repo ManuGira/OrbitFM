@@ -28,11 +28,13 @@ impl Default for EnvelopeConfig {
 
 impl EnvelopeConfig {
     /// Gets the amount from `envelope` to `operator` for `destination`.
+    #[inline]
     pub fn amount(&self, envelope: usize, operator: usize, destination: DestinationId) -> f32 {
         self.assignments[operator][destination.index()][envelope]
     }
 
     /// Sets the amount from `envelope` to `operator` for `destination`.
+    #[inline]
     pub fn set_amount(
         &mut self,
         envelope: usize,

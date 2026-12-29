@@ -143,35 +143,37 @@ impl Voice {
             *output = envelope.output();
         }
         let previous_modulator_signals = self.previous_modulator_signals;
-        let mut first_modulation = [0.0; OPERATOR_COUNT];
-        let mut second_modulation = [0.0; OPERATOR_COUNT];
-        let mut pitch_slots = [false; OPERATOR_COUNT];
-        for index in 0..OPERATOR_COUNT {
-            let mode = settings.pitch_config.operators[index].coordinate_mode;
-            let kind = self.generators[index].kind();
-            let pitch_dests = kind.pitch_destinations(mode);
-            if let Some([first, second]) = pitch_dests {
-                first_modulation[index] = source_modulation_sum(
-                    settings.routing_matrix,
-                    settings.envelope_config,
-                    &previous_modulator_signals,
-                    &envelope_outputs,
-                    index,
-                    first,
-                );
-                second_modulation[index] = source_modulation_sum(
-                    settings.routing_matrix,
-                    settings.envelope_config,
-                    &previous_modulator_signals,
-                    &envelope_outputs,
-                    index,
-                    second,
-                );
-                pitch_slots[index] = true;
-            }
-        }
+        let pitch_dests: [Option<[DestinationId; 2]>; OPERATOR_COUNT] =
+            std::array::from_fn(|index| {
+                let mode = settings.pitch_config.operators[index].coordinate_mode;
+                self.generators[index].kind().pitch_destinations(mode)
+            });
+        let modulations: [(f32, f32); OPERATOR_COUNT] =
+            std::array::from_fn(|index| match pitch_dests[index] {
+                Some([first, second]) => (
+                    source_modulation_sum(
+                        settings.routing_matrix,
+                        settings.envelope_config,
+                        &previous_modulator_signals,
+                        &envelope_outputs,
+                        index,
+                        first,
+                    ),
+                    source_modulation_sum(
+                        settings.routing_matrix,
+                        settings.envelope_config,
+                        &previous_modulator_signals,
+                        &envelope_outputs,
+                        index,
+                        second,
+                    ),
+                ),
+                None => (0.0, 0.0),
+            });
         // Recompute once after removing the last coordinate assignment, then reuse static pitches.
         if settings.has_tune_assignments || self.pitch_modulated {
+            let first_modulation = modulations.map(|(first, _)| first);
+            let second_modulation = modulations.map(|(_, second)| second);
             // The host pitch_config graph is shared by pitched operators, keeping Operator
             // references dependency-ordered. Unpitched membership rules belong to that kind's
             // ROADMAP §12 contract; only pitched kinds receive graph states.
@@ -181,7 +183,15 @@ impl Voice {
                 second_modulation,
                 settings.reference_order,
             ) {
-                apply_pitched_graph_states(&mut self.operator_pitches, pitches, &pitch_slots);
+                let mut pitch_slots = [false; OPERATOR_COUNT];
+                for (index, slot) in pitch_slots.iter_mut().enumerate() {
+                    *slot = pitch_dests[index].is_some();
+                }
+                if pitch_slots == [true; OPERATOR_COUNT] {
+                    self.operator_pitches = pitches;
+                } else {
+                    apply_pitched_graph_states(&mut self.operator_pitches, pitches, &pitch_slots);
+                }
             }
             self.pitch_modulated = settings.has_tune_assignments;
         }
@@ -192,16 +202,14 @@ impl Voice {
             let raw_signal = match &mut self.generators[index] {
                 Generator::Sine(sine) => {
                     let result_pitch = self.operator_pitches[index].base_pitch;
-                    self.coordinate_modulations[index] =
-                        (first_modulation[index], second_modulation[index]);
+                    self.coordinate_modulations[index] = modulations[index];
                     self.operator_pitches[index].result_pitch = result_pitch;
                     drive_pitched(sine, &mut self.operator_pitches[index], result_pitch);
                     let octave_up = match mode {
                         crate::operator_coordinates::CoordinateMode::TuneOctave => {
-                            // The second Tune/Octave pitch destination is already the Octave sum.
                             DestinationId::Octave.metadata().processing.apply_scalar(
                                 Some(settings.octave_ups[index]),
-                                second_modulation[index],
+                                modulations[index].1,
                             )
                         }
                         crate::operator_coordinates::CoordinateMode::Xy => {
@@ -215,8 +223,7 @@ impl Voice {
                 #[cfg(test)]
                 Generator::Pulse(pulse) => {
                     let result_pitch = self.operator_pitches[index].base_pitch;
-                    self.coordinate_modulations[index] =
-                        (first_modulation[index], second_modulation[index]);
+                    self.coordinate_modulations[index] = modulations[index];
                     self.operator_pitches[index].result_pitch = result_pitch;
                     drive_pitched(pulse, &mut self.operator_pitches[index], result_pitch);
                     self.effective_octave_ups[index] = 0.0;
@@ -267,7 +274,8 @@ impl Voice {
     }
 }
 
-pub(crate) fn apply_pitched_graph_states(
+#[inline]
+fn apply_pitched_graph_states(
     target: &mut [OperatorPitchState; OPERATOR_COUNT],
     resolved: [OperatorPitchState; OPERATOR_COUNT],
     pitch_slots: &[bool; OPERATOR_COUNT],

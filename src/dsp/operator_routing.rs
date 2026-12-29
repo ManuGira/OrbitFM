@@ -38,11 +38,13 @@ impl Default for OperatorRoutingMatrix {
 
 impl OperatorRoutingMatrix {
     /// Gets the amount from `source` to `operator` for `destination`.
+    #[inline]
     pub fn amount(&self, source: usize, operator: usize, destination: DestinationId) -> f32 {
         self.routes[operator][destination.index()][source]
     }
 
     /// Sets the amount from `source` to `operator` for `destination`.
+    #[inline]
     pub fn set_amount(
         &mut self,
         source: usize,
@@ -65,20 +67,21 @@ impl OperatorRoutingMatrix {
 
     /// Whether any operator route targets a pitch-coordinate destination.
     pub fn has_pitch_modulation(&self) -> bool {
-        [
-            DestinationId::Tune,
-            DestinationId::Octave,
-            DestinationId::X,
-            DestinationId::Y,
-        ]
-        .into_iter()
-        .any(|destination| {
-            self.routes.iter().any(|operator| {
-                operator[destination.index()]
-                    .iter()
-                    .any(|amount| *amount != 0.0)
-            })
-        })
+        for operator in 0..OPERATOR_COUNT {
+            for destination in [
+                DestinationId::Tune,
+                DestinationId::Octave,
+                DestinationId::X,
+                DestinationId::Y,
+            ] {
+                for source in 0..OPERATOR_COUNT {
+                    if self.amount(source, operator, destination) != 0.0 {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     pub fn validate(&self) -> Result<(), OperatorRoutingError> {

@@ -1,6 +1,8 @@
 use crate::dsp::destination::{DestinationId, ModulationSource};
 use crate::dsp::envelope::EnvParam;
-use crate::dsp::envelope_config::{ENVELOPE_COUNT, EnvelopeConfig};
+#[cfg(test)]
+use crate::dsp::envelope_config::ENVELOPE_COUNT;
+use crate::dsp::envelope_config::EnvelopeConfig;
 use crate::dsp::operator_pitch::OPERATOR_COUNT;
 use crate::dsp::operator_routing::OperatorRoutingMatrix;
 
@@ -11,6 +13,46 @@ use truce::prelude::FloatParam;
 macro_rules! grid {
     ($(($a:ident, $b:ident, $c:ident, $d:ident)),+ $(,)?) => {
         [$( [P::$a, P::$b, P::$c, P::$d] ),+]
+    };
+}
+
+macro_rules! set_envelope_amounts {
+    ($config:ident, $params:ident; $((
+        $envelope:literal,
+        $operator:literal,
+        $carrier:ident,
+        $modulator:ident,
+        $tune:ident,
+        $octave:ident,
+        $x:ident,
+        $y:ident
+    )),+ $(,)?) => {
+        $(
+            $config.set_amount($envelope, $operator, DestinationId::Carrier, $params.$carrier.read());
+            $config.set_amount($envelope, $operator, DestinationId::Modulator, $params.$modulator.read());
+            $config.set_amount($envelope, $operator, DestinationId::Tune, $params.$tune.read());
+            $config.set_amount($envelope, $operator, DestinationId::Octave, $params.$octave.read());
+            $config.set_amount($envelope, $operator, DestinationId::X, $params.$x.read());
+            $config.set_amount($envelope, $operator, DestinationId::Y, $params.$y.read());
+        )+
+    };
+}
+
+macro_rules! set_routing_amounts {
+    ($matrix:ident, $params:ident; $((
+        $source:literal,
+        $operator:literal,
+        $tune:ident,
+        $octave:ident,
+        $x:ident,
+        $y:ident
+    )),+ $(,)?) => {
+        $(
+            $matrix.set_amount($source, $operator, DestinationId::Tune, $params.$tune.read());
+            $matrix.set_amount($source, $operator, DestinationId::Octave, $params.$octave.read());
+            $matrix.set_amount($source, $operator, DestinationId::X, $params.$x.read());
+            $matrix.set_amount($source, $operator, DestinationId::Y, $params.$y.read());
+        )+
     };
 }
 
@@ -167,6 +209,7 @@ pub(crate) fn amount_param(
     table.get(source_index)?.get(operator).copied()
 }
 
+#[allow(dead_code)]
 pub(crate) fn amount_param_ref(
     params: &OrbitFmParams,
     source: ModulationSource,
@@ -412,36 +455,47 @@ pub(crate) fn envelope_config(params: &OrbitFmParams) -> EnvelopeConfig {
             &params.env3_release,
         ),
     ];
-    for envelope in 0..ENVELOPE_COUNT {
-        for operator in 0..OPERATOR_COUNT {
-            for destination in DestinationId::HOST_DESTINATIONS {
-                let source = ModulationSource::Envelope(envelope);
-                let amount = amount_param_ref(params, source, operator, destination)
-                    .expect("supported amount parameter")
-                    .read();
-                config.set_amount(envelope, operator, destination, amount);
-            }
-        }
-    }
+    set_envelope_amounts!(config, params;
+        (0, 0, env0_op0_carrier, env0_op0_modulator, env0_op0_tune, env0_op0_octave, env0_op0_x, env0_op0_y),
+        (0, 1, env0_op1_carrier, env0_op1_modulator, env0_op1_tune, env0_op1_octave, env0_op1_x, env0_op1_y),
+        (0, 2, env0_op2_carrier, env0_op2_modulator, env0_op2_tune, env0_op2_octave, env0_op2_x, env0_op2_y),
+        (0, 3, env0_op3_carrier, env0_op3_modulator, env0_op3_tune, env0_op3_octave, env0_op3_x, env0_op3_y),
+        (1, 0, env1_op0_carrier, env1_op0_modulator, env1_op0_tune, env1_op0_octave, env1_op0_x, env1_op0_y),
+        (1, 1, env1_op1_carrier, env1_op1_modulator, env1_op1_tune, env1_op1_octave, env1_op1_x, env1_op1_y),
+        (1, 2, env1_op2_carrier, env1_op2_modulator, env1_op2_tune, env1_op2_octave, env1_op2_x, env1_op2_y),
+        (1, 3, env1_op3_carrier, env1_op3_modulator, env1_op3_tune, env1_op3_octave, env1_op3_x, env1_op3_y),
+        (2, 0, env2_op0_carrier, env2_op0_modulator, env2_op0_tune, env2_op0_octave, env2_op0_x, env2_op0_y),
+        (2, 1, env2_op1_carrier, env2_op1_modulator, env2_op1_tune, env2_op1_octave, env2_op1_x, env2_op1_y),
+        (2, 2, env2_op2_carrier, env2_op2_modulator, env2_op2_tune, env2_op2_octave, env2_op2_x, env2_op2_y),
+        (2, 3, env2_op3_carrier, env2_op3_modulator, env2_op3_tune, env2_op3_octave, env2_op3_x, env2_op3_y),
+        (3, 0, env3_op0_carrier, env3_op0_modulator, env3_op0_tune, env3_op0_octave, env3_op0_x, env3_op0_y),
+        (3, 1, env3_op1_carrier, env3_op1_modulator, env3_op1_tune, env3_op1_octave, env3_op1_x, env3_op1_y),
+        (3, 2, env3_op2_carrier, env3_op2_modulator, env3_op2_tune, env3_op2_octave, env3_op2_x, env3_op2_y),
+        (3, 3, env3_op3_carrier, env3_op3_modulator, env3_op3_tune, env3_op3_octave, env3_op3_x, env3_op3_y),
+    );
     config
 }
 
 pub(crate) fn routing_matrix(params: &OrbitFmParams) -> OperatorRoutingMatrix {
     let mut matrix = OperatorRoutingMatrix::default();
-    for source in 0..OPERATOR_COUNT {
-        for operator in 0..OPERATOR_COUNT {
-            for destination in DestinationId::HOST_DESTINATIONS {
-                if let Some(param) = amount_param_ref(
-                    params,
-                    ModulationSource::Operator(source),
-                    operator,
-                    destination,
-                ) {
-                    matrix.set_amount(source, operator, destination, param.read());
-                }
-            }
-        }
-    }
+    set_routing_amounts!(matrix, params;
+        (0, 0, route_0_to_0_tune, route_0_to_0_octave, route_0_to_0_x, route_0_to_0_y),
+        (0, 1, route_0_to_1_tune, route_0_to_1_octave, route_0_to_1_x, route_0_to_1_y),
+        (0, 2, route_0_to_2_tune, route_0_to_2_octave, route_0_to_2_x, route_0_to_2_y),
+        (0, 3, route_0_to_3_tune, route_0_to_3_octave, route_0_to_3_x, route_0_to_3_y),
+        (1, 0, route_1_to_0_tune, route_1_to_0_octave, route_1_to_0_x, route_1_to_0_y),
+        (1, 1, route_1_to_1_tune, route_1_to_1_octave, route_1_to_1_x, route_1_to_1_y),
+        (1, 2, route_1_to_2_tune, route_1_to_2_octave, route_1_to_2_x, route_1_to_2_y),
+        (1, 3, route_1_to_3_tune, route_1_to_3_octave, route_1_to_3_x, route_1_to_3_y),
+        (2, 0, route_2_to_0_tune, route_2_to_0_octave, route_2_to_0_x, route_2_to_0_y),
+        (2, 1, route_2_to_1_tune, route_2_to_1_octave, route_2_to_1_x, route_2_to_1_y),
+        (2, 2, route_2_to_2_tune, route_2_to_2_octave, route_2_to_2_x, route_2_to_2_y),
+        (2, 3, route_2_to_3_tune, route_2_to_3_octave, route_2_to_3_x, route_2_to_3_y),
+        (3, 0, route_3_to_0_tune, route_3_to_0_octave, route_3_to_0_x, route_3_to_0_y),
+        (3, 1, route_3_to_1_tune, route_3_to_1_octave, route_3_to_1_x, route_3_to_1_y),
+        (3, 2, route_3_to_2_tune, route_3_to_2_octave, route_3_to_2_x, route_3_to_2_y),
+        (3, 3, route_3_to_3_tune, route_3_to_3_octave, route_3_to_3_x, route_3_to_3_y),
+    );
     matrix
 }
 
@@ -569,5 +623,72 @@ mod tests {
         let routes = routing_matrix(&params);
         assert_eq!(envelopes.amount(3, 2, DestinationId::Y), -123.4);
         assert_eq!(routes.amount(1, 3, DestinationId::X), 210.0);
+    }
+
+    #[test]
+    fn straight_line_readers_match_all_amount_parameter_bindings() {
+        fn distinct_amount(
+            source: ModulationSource,
+            operator: usize,
+            destination: DestinationId,
+        ) -> f32 {
+            let source_slot = source.slot_index().unwrap();
+            let destination_count = DestinationId::HOST_DESTINATIONS.len();
+            let index = source_slot * OPERATOR_COUNT * destination_count
+                + operator * destination_count
+                + destination.index();
+            (index + 1) as f32 / 1_000.0
+        }
+
+        let params = OrbitFmParams::default();
+        for source in ModulationSource::ALL {
+            for operator in 0..OPERATOR_COUNT {
+                for destination in DestinationId::HOST_DESTINATIONS {
+                    if let Some(id) = amount_param(source, operator, destination) {
+                        param_ref_by_id(&params, id).set_value(distinct_amount(
+                            source,
+                            operator,
+                            destination,
+                        ) as f64);
+                    }
+                }
+            }
+        }
+
+        let envelopes = envelope_config(&params);
+        for envelope in 0..ENVELOPE_COUNT {
+            for operator in 0..OPERATOR_COUNT {
+                for destination in DestinationId::HOST_DESTINATIONS {
+                    assert_eq!(
+                        envelopes.amount(envelope, operator, destination),
+                        distinct_amount(
+                            ModulationSource::Envelope(envelope),
+                            operator,
+                            destination
+                        ),
+                        "envelope {envelope}, operator {operator}, destination {destination:?}"
+                    );
+                }
+            }
+        }
+
+        let routing = routing_matrix(&params);
+        for source in 0..OPERATOR_COUNT {
+            for operator in 0..OPERATOR_COUNT {
+                for destination in DestinationId::HOST_DESTINATIONS {
+                    let modulator = ModulationSource::Operator(source);
+                    let expected = if amount_param(modulator, operator, destination).is_some() {
+                        distinct_amount(modulator, operator, destination)
+                    } else {
+                        0.0
+                    };
+                    assert_eq!(
+                        routing.amount(source, operator, destination),
+                        expected,
+                        "source {source}, operator {operator}, destination {destination:?}"
+                    );
+                }
+            }
+        }
     }
 }
