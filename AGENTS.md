@@ -187,9 +187,16 @@ candidate on the same machine, toolchain, target-cpu, and pinned logical
 processor. CI deliberately does not run wall-clock benchmarks or block PRs on
 GitHub-hosted VM timings.
 
-- **Run A/B before handoff or PR review** for changes touching `src/dsp/`,
+- **Ask before running A/B.** For changes touching `src/dsp/`,
   `src/engine/`, `src/plugin/` (DSP, voice allocation, or parameter processing),
-  or audio-thread code in `src/visualization.rs`:
+  or audio-thread code in `src/visualization.rs`, tell the user while planning
+  or implementing that performance may be affected and ask whether to run the
+  benchmark comparison when implementation finishes, for example:
+  "As this implementation touches DSP and/or audio-thread code, the
+  performance may be affected. Should I run the benchmark comparison when
+  implementation is finished?" Do not run `scripts/bench.ps1` without explicit
+  user approval (or a direct request to run it). If approved, run before
+  handoff or PR review:
 
   ```powershell
   # Compare merge-base of origin/develop and current worktree (includes uncommitted edits, marked dirty=1).
@@ -199,7 +206,9 @@ GitHub-hosted VM timings.
   Include the Markdown summary table and memory/allocation results in the
   handoff or PR description. Run alongside `cargo test --locked` and
   `cargo test --locked --features rt-paranoid` (`perf-bench` itself also fails
-  non-zero on callback heap allocations).
+  non-zero on callback heap allocations). If the user declines, note
+  `A/B benchmark skipped (declined by user)` and still complete the normal
+  tests and checks.
 
 - **Interpret verdicts honestly:** `Improved` / `Regressed` exceed both the
   relative threshold and the paired noise band; `Inconclusive` exceeds the
@@ -213,9 +222,9 @@ GitHub-hosted VM timings.
 - **Skip rule:** pure GUI widget styling/layout edits without audio-thread
   changes, docs-only edits, and non-DSP test/script changes may skip A/B with an
   explicit note `A/B benchmark skipped (no audio-thread changes)`. Changes that
-  alter benchmark scenarios themselves should run A/B with `-OverlayHarness`
-  (same harness on base and candidate) to separate DSP cost changes from
-  workload changes.
+  alter benchmark scenarios themselves should ask for A/B and, when approved,
+  run with `-OverlayHarness` (same harness on base and candidate) to separate
+  DSP cost changes from workload changes.
 
 - **Reference trend history on `develop`:** after merging on a clean `develop`
   checkout on a consistent reference machine, append a reference run with

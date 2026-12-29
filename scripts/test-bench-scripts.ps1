@@ -70,6 +70,12 @@ try {
         Assert-Equal 0 $nonAscii "$psFile must contain only ASCII characters for PS 5.1 compatibility"
     }
 
+    # Snapshot extraction decision helper (prevents unnecessary source touches / rebuilds).
+    Assert-True (Test-BenchSnapshotNeedsExtract '' 'k1' $false) 'missing Cargo.toml forces snapshot extract'
+    Assert-True (Test-BenchSnapshotNeedsExtract '' 'k1' $true) 'empty stored key forces snapshot extract'
+    Assert-True (-not (Test-BenchSnapshotNeedsExtract 'k1' 'k1' $true)) 'unchanged snapshot key skips extract'
+    Assert-True (Test-BenchSnapshotNeedsExtract 'k1' 'k2' $true) 'changed base key forces snapshot extract'
+
     # 1. Percentile, median, and stats math.
     Assert-Near 0.0 (Get-BenchPercentile @() 0.5) 1e-12 'empty percentile returns 0'
     Assert-Near 5.0 (Get-BenchPercentile @(5.0) 0.99) 1e-12 'single element percentile'
