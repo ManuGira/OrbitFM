@@ -182,6 +182,7 @@ impl Voice {
                 f32::from(note.pitch),
                 first_modulation,
                 second_modulation,
+                &self.base_operator_pitches,
                 settings.reference_order,
             ) {
                 let mut pitch_slots = [false; OPERATOR_COUNT];
@@ -202,9 +203,8 @@ impl Voice {
             let mode = settings.pitch_config.operators[index].coordinate_mode;
             let raw_signal = match &mut self.generators[index] {
                 Generator::Sine(sine) => {
-                    let result_pitch = self.operator_pitches[index].base_pitch;
+                    let result_pitch = self.operator_pitches[index].result_pitch;
                     self.coordinate_modulations[index] = modulations[index];
-                    self.operator_pitches[index].result_pitch = result_pitch;
                     drive_pitched(sine, &mut self.operator_pitches[index], result_pitch);
                     let octave_up = match mode {
                         crate::operator_coordinates::CoordinateMode::TuneOctave => {
@@ -222,9 +222,8 @@ impl Voice {
                 }
                 #[cfg(test)]
                 Generator::Pulse(pulse) => {
-                    let result_pitch = self.operator_pitches[index].base_pitch;
+                    let result_pitch = self.operator_pitches[index].result_pitch;
                     self.coordinate_modulations[index] = modulations[index];
-                    self.operator_pitches[index].result_pitch = result_pitch;
                     drive_pitched(pulse, &mut self.operator_pitches[index], result_pitch);
                     self.effective_octave_ups[index] = 0.0;
                     let pulse_width_sum = source_modulation_sum(
@@ -308,9 +307,9 @@ fn source_modulation_sum(
 fn drive_pitched<G: PitchedOperatorGenerator>(
     generator: &mut G,
     pitch: &mut OperatorPitchState,
-    base_pitch: f32,
+    result_pitch: f32,
 ) {
-    generator.set_frequency(pitch_to_frequency(base_pitch));
+    generator.set_frequency(pitch_to_frequency(result_pitch));
     pitch.frequency_hz = generator.frequency_hz();
 }
 
@@ -434,7 +433,7 @@ impl SynthEngine {
             frame.octave_ups = self.voices[index].effective_octave_ups;
             frame.base_pitches = self.voices[index]
                 .base_operator_pitches
-                .map(|pitch| pitch.result_pitch);
+                .map(|pitch| pitch.base_pitch);
             frame.base_octave_ups = std::array::from_fn(|operator| {
                 match self.pitch_config.operators[operator].coordinate_mode {
                     crate::operator_coordinates::CoordinateMode::TuneOctave => {
@@ -1226,7 +1225,7 @@ mod tests {
         );
         assert_eq!(
             frame.base_pitches[0],
-            engine.voices[1].base_operator_pitches[0].result_pitch
+            engine.voices[1].base_operator_pitches[0].base_pitch
         );
         assert_eq!(frame.modulator_modulations[0], 0.5);
         assert_eq!(
@@ -1411,7 +1410,7 @@ mod tests {
     }
 
     #[test]
-    fn xy_follows_per_voice_modulated_references_and_holds_when_unmappable() {
+    fn xy_operator_reference_uses_knob_pitch_per_voice_not_source_envelope_tune() {
         use crate::operator_coordinates::CoordinateMode;
 
         let mut engine = SynthEngine::default();
@@ -1428,33 +1427,50 @@ mod tests {
         engine.next_sample();
         for (voice, midi) in [(0, 60.0), (1, 72.0)] {
             let pitches = engine.voices[voice].operator_pitches;
-            assert!((pitches[0].base_pitch - (midi + 32.0)).abs() < 1e-3);
-            let reference = crate::spiral::pitch_to_point(pitches[0].base_pitch, 0.0).unwrap();
+            assert_eq!(pitches[0].base_pitch, midi);
+            assert!((pitches[0].result_pitch - (midi + 32.0)).abs() < 1e-3);
+            // Op 1's reference is op 0's empty-circle pitch (midi), not midi + 32.
+            let reference = crate::spiral::pitch_to_point(midi, 0.0).unwrap();
             let point =
-                crate::spiral::pitch_to_point(pitches[1].base_pitch, pitches[1].octave_up).unwrap();
+                crate::spiral::pitch_to_point(pitches[1].result_pitch, pitches[1].octave_up)
+                    .unwrap();
             assert!((point.x - reference.x - 10.0).abs() < 1e-3);
             assert!((point.y - reference.y).abs() < 1e-3);
             assert_eq!(
                 engine.voices[voice].effective_octave_ups[1],
                 pitches[1].octave_up
             );
+            assert_eq!(
+                engine.voices[voice].base_operator_pitches[0].base_pitch,
+                pitches[0].base_pitch
+            );
         }
+    }
 
-        // A modulated reference below the spiral center cannot be mapped:
-        // the voice keeps its last resolved pitches instead of inventing one.
-        config.set_amount(0, 0, DestinationId::Tune, -128.0);
-        engine.set_envelope_config(config).unwrap();
+    #[test]
+    fn voice_holds_last_resolved_pitches_when_modulated_resolution_fails() {
+        use crate::operator_coordinates::CoordinateMode;
+
+        let mut engine = audible_engine(0.01);
+        let mut pitch = OperatorPitchConfig::default();
+        pitch.operators[1].reference = PitchReference::Operator(0);
+        pitch.operators[1].coordinate_mode = CoordinateMode::Xy;
+        engine.set_pitch_config(pitch).unwrap();
+        engine.handle_event(&note_on(0, 0, 60, 127));
+        for _ in 0..32 {
+            engine.next_sample();
+        }
         let held = engine.voices[0].operator_pitches;
-        engine.next_sample();
-        assert_eq!(
-            engine.voices[0].operator_pitches[0].base_pitch,
-            held[0].base_pitch
-        );
-        assert_eq!(
-            engine.voices[0].operator_pitches[1].base_pitch,
-            held[1].base_pitch
-        );
+
+        // Bypass host range validation to simulate a non-finite runtime input;
+        // resolve_modulated_with_order must fail and keep last resolved pitches.
+        let mut routes = OperatorRoutingMatrix::default();
+        routes.set_amount(0, 1, DestinationId::X, f32::INFINITY);
+        engine.routing_matrix = routes;
+        engine.has_tune_routes = true;
+
         assert!(engine.next_sample().is_finite());
+        assert_eq!(engine.voices[0].operator_pitches, held);
     }
 
     #[test]
@@ -1838,7 +1854,7 @@ mod tests {
     }
 
     #[test]
-    fn operator_references_inherit_routed_tune() {
+    fn operator_references_use_knob_pitch_not_source_routed_tune() {
         let mut engine = audible_engine(0.005);
         let mut pitch_config = OperatorPitchConfig::default();
         pitch_config.operators[0].reference = PitchReference::Operator(1);
@@ -1851,13 +1867,20 @@ mod tests {
 
         engine.next_sample();
 
+        assert_eq!(engine.voices[0].operator_pitches[1].base_pitch, 69.0);
         assert_eq!(engine.voices[0].operator_pitches[1].result_pitch, 75.0);
-        assert_eq!(engine.voices[0].operator_pitches[0].base_pitch, 75.0);
-        assert_eq!(engine.voices[0].operator_pitches[0].result_pitch, 75.0);
+        assert_eq!(engine.voices[0].operator_pitches[0].base_pitch, 69.0);
+        assert_eq!(engine.voices[0].operator_pitches[0].result_pitch, 69.0);
+
+        let snapshot = PitchSnapshot::default();
+        engine.publish_pitch_snapshot(&snapshot);
+        let frame = snapshot.read_latest().unwrap();
+        assert_eq!(frame.result_pitches[0], [69.0, 75.0, 69.0, 69.0]);
+        assert_eq!(frame.base_pitches, [69.0; 4]);
     }
 
     #[test]
-    fn operator_routes_sum_before_octave_clamp_and_tune_propagates() {
+    fn operator_routes_sum_before_octave_clamp_and_stay_local() {
         let mut engine = audible_engine(0.005);
         let mut config = constant_envelope_config(0.005);
         config.set_amount(0, 1, DestinationId::Octave, 1.0);
@@ -1873,8 +1896,9 @@ mod tests {
         engine.handle_event(&note_on(0, 0, 69, 127));
         engine.voices[0].previous_modulator_signals[2] = 1.0;
         engine.next_sample();
-        assert_eq!(engine.voices[0].operator_pitches[1].base_pitch, 57.0);
-        assert_eq!(engine.voices[0].operator_pitches[0].result_pitch, 57.0);
+        assert_eq!(engine.voices[0].operator_pitches[1].base_pitch, 69.0);
+        assert_eq!(engine.voices[0].operator_pitches[1].result_pitch, 57.0);
+        assert_eq!(engine.voices[0].operator_pitches[0].result_pitch, 69.0);
         assert_eq!(engine.voices[0].effective_octave_ups[1], 0.75);
 
         engine.voices[0].previous_modulator_signals[2] = -1.0;
@@ -2388,7 +2412,7 @@ mod tests {
     }
 
     #[test]
-    fn envelope_tune_propagates_through_reversed_reference_chain_per_voice() {
+    fn envelope_tune_stays_local_in_reversed_reference_chain_per_voice() {
         let mut engine = SynthEngine::default();
         let mut pitch = OperatorPitchConfig::default();
         pitch.operators[0].reference = PitchReference::Operator(1);
@@ -2410,9 +2434,18 @@ mod tests {
         for (voice, midi) in [(0, 60.0), (1, 72.0)] {
             let level = engine.voices[voice].envelopes[0].output();
             let pitches = engine.voices[voice].operator_pitches;
-            assert!((pitches[2].base_pitch - (midi + 12.0 * level)).abs() < 1e-4);
-            assert!((pitches[1].base_pitch - (midi + 8.0 * level - 1.0)).abs() < 1e-4);
-            assert!((pitches[0].result_pitch - (midi + 8.0 * level + 1.0)).abs() < 1e-4);
+            assert!((pitches[2].base_pitch - midi).abs() < 1e-4);
+            assert!((pitches[2].result_pitch - (midi + 12.0 * level)).abs() < 1e-4);
+            assert!((pitches[1].base_pitch - (midi - 1.0)).abs() < 1e-4);
+            assert!((pitches[1].result_pitch - (midi - 1.0 - 4.0 * level)).abs() < 1e-4);
+            assert!((pitches[0].base_pitch - (midi + 1.0)).abs() < 1e-4);
+            assert!((pitches[0].result_pitch - (midi + 1.0)).abs() < 1e-4);
+            assert_eq!(
+                engine.voices[voice]
+                    .base_operator_pitches
+                    .map(|p| p.base_pitch),
+                pitches.map(|p| p.base_pitch)
+            );
         }
         assert!(engine.voices[0].envelopes[0].output() > engine.voices[1].envelopes[0].output());
         for operator in 0..OPERATOR_COUNT {
