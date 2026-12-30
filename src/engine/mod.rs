@@ -1,8 +1,10 @@
 use truce::prelude::{AudioConfig, EventBody};
 
 use crate::dsp::{
+    destination::DestinationId,
     envelope::{EnvParamError, EnvelopeState},
     envelope_config::{ENVELOPE_COUNT, EnvelopeConfig},
+    generator::{Generator, OperatorGenerator, PitchedOperatorGenerator},
     operator_pitch::{
         OPERATOR_COUNT, OperatorPitchConfig, OperatorPitchState, PitchConfigError, PitchReference,
     },
@@ -11,7 +13,6 @@ use crate::dsp::{
         OperatorRoutingMatrix, modulator_signal,
     },
     operator_signal::{carrier_signal, sum_carriers},
-    oscillator::SineOscillator,
     pitch::pitch_to_frequency,
 };
 use crate::visualization::{PitchSnapshot, PitchSnapshotFrame};
@@ -32,7 +33,7 @@ struct Note {
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Voice {
-    oscillators: [SineOscillator; OPERATOR_COUNT],
+    generators: [Generator; OPERATOR_COUNT],
     operator_pitches: [OperatorPitchState; OPERATOR_COUNT],
     base_operator_pitches: [OperatorPitchState; OPERATOR_COUNT],
     effective_octave_ups: [f32; OPERATOR_COUNT],
@@ -58,12 +59,19 @@ struct VoiceSettings<'a> {
     octave_ups: [f32; OPERATOR_COUNT],
     routing_matrix: &'a OperatorRoutingMatrix,
     envelope_config: &'a EnvelopeConfig,
+    used_envelopes: [bool; ENVELOPE_COUNT],
     pitch_config: &'a OperatorPitchConfig,
     reference_order: &'a [usize; OPERATOR_COUNT],
     has_tune_assignments: bool,
 }
 
 impl Voice {
+    #[cfg(test)]
+    fn phase(&self, operator: usize) -> f32 {
+        assert!(operator < OPERATOR_COUNT, "operator index out of range");
+        self.generators[operator].phase()
+    }
+
     fn start(
         &mut self,
         note: Note,
@@ -72,8 +80,8 @@ impl Voice {
         operator_pitches: [OperatorPitchState; OPERATOR_COUNT],
         octave_ups: [f32; OPERATOR_COUNT],
     ) {
-        for oscillator in &mut self.oscillators {
-            oscillator.reset(sample_rate_hz);
+        for generator in &mut self.generators {
+            generator.reset(sample_rate_hz);
         }
         self.previous_modulator_signals = [0.0; OPERATOR_COUNT];
         self.set_operator_pitches(operator_pitches);
@@ -91,29 +99,29 @@ impl Voice {
     }
 
     fn set_operator_pitches(&mut self, mut operator_pitches: [OperatorPitchState; OPERATOR_COUNT]) {
-        for (oscillator, pitch) in self.oscillators.iter_mut().zip(operator_pitches.iter_mut()) {
-            oscillator.set_frequency(pitch.frequency_hz);
-            pitch.frequency_hz = oscillator.frequency_hz();
+        for (generator, pitch) in self.generators.iter_mut().zip(operator_pitches.iter_mut()) {
+            let frequency_hz = pitch.frequency_hz;
+            set_generator_frequency(generator, pitch, frequency_hz);
         }
         self.operator_pitches = operator_pitches;
         self.base_operator_pitches = operator_pitches;
     }
 
-    fn release(&mut self, config: &EnvelopeConfig) {
+    fn release(&mut self, used_envelopes: &[bool; ENVELOPE_COUNT]) {
         self.held = false;
         for envelope in &mut self.envelopes {
             envelope.note_off();
         }
-        self.retire_if_finished(config);
+        self.retire_if_finished(used_envelopes);
     }
 
     // A released voice ends once every envelope an operator currently uses has finished.
-    fn retire_if_finished(&mut self, config: &EnvelopeConfig) {
+    fn retire_if_finished(&mut self, used_envelopes: &[bool; ENVELOPE_COUNT]) {
         if self.held {
             return;
         }
         let finished = (0..ENVELOPE_COUNT)
-            .all(|index| !config.uses_envelope(index) || self.envelopes[index].is_released());
+            .all(|index| !used_envelopes[index] || self.envelopes[index].is_released());
         if finished {
             self.note = None;
             self.previous_modulator_signals = [0.0; OPERATOR_COUNT];
@@ -136,64 +144,124 @@ impl Voice {
             *output = envelope.output();
         }
         let previous_modulator_signals = self.previous_modulator_signals;
-        // Route and envelope amounts are in destination units; the destination
-        // operator's coordinate mode selects the Tune/Octave or X/Y amounts.
-        let modulations: [(f32, f32); OPERATOR_COUNT] = std::array::from_fn(|index| {
-            let mode = settings.pitch_config.operators[index].coordinate_mode;
-            let (route_first, route_second) =
-                settings
-                    .routing_matrix
-                    .modulation(&previous_modulator_signals, index, mode);
-            (
-                route_first
-                    + settings
-                        .envelope_config
-                        .first_offset(index, mode, envelope_outputs),
-                route_second
-                    + settings
-                        .envelope_config
-                        .second_offset(index, mode, envelope_outputs),
-            )
-        });
+        let pitch_dests: [Option<[DestinationId; 2]>; OPERATOR_COUNT] =
+            std::array::from_fn(|index| {
+                let mode = settings.pitch_config.operators[index].coordinate_mode;
+                self.generators[index].kind().pitch_destinations(mode)
+            });
+        let modulations: [(f32, f32); OPERATOR_COUNT] =
+            std::array::from_fn(|index| match pitch_dests[index] {
+                Some([first, second]) => (
+                    source_modulation_sum(
+                        settings.routing_matrix,
+                        settings.envelope_config,
+                        &previous_modulator_signals,
+                        &envelope_outputs,
+                        index,
+                        first,
+                    ),
+                    source_modulation_sum(
+                        settings.routing_matrix,
+                        settings.envelope_config,
+                        &previous_modulator_signals,
+                        &envelope_outputs,
+                        index,
+                        second,
+                    ),
+                ),
+                None => (0.0, 0.0),
+            });
         // Recompute once after removing the last coordinate assignment, then reuse static pitches.
         if settings.has_tune_assignments || self.pitch_modulated {
             let first_modulation = modulations.map(|(first, _)| first);
             let second_modulation = modulations.map(|(_, second)| second);
+            // The host pitch_config graph is shared by pitched operators, keeping Operator
+            // references dependency-ordered. Unpitched membership rules belong to that kind's
+            // ROADMAP §12 contract; only pitched kinds receive graph states.
             if let Ok(pitches) = settings.pitch_config.resolve_modulated_with_order(
                 f32::from(note.pitch),
                 first_modulation,
                 second_modulation,
                 settings.reference_order,
             ) {
-                self.operator_pitches = pitches;
+                let mut pitch_slots = [false; OPERATOR_COUNT];
+                for (index, slot) in pitch_slots.iter_mut().enumerate() {
+                    *slot = pitch_dests[index].is_some();
+                }
+                if pitch_slots == [true; OPERATOR_COUNT] {
+                    self.operator_pitches = pitches;
+                } else {
+                    apply_pitched_graph_states(&mut self.operator_pitches, pitches, &pitch_slots);
+                }
             }
             self.pitch_modulated = settings.has_tune_assignments;
         }
         let mut carrier_signals = [0.0; OPERATOR_COUNT];
         let mut current_modulator_signals = [0.0; OPERATOR_COUNT];
-        for (index, oscillator) in self.oscillators.iter_mut().enumerate() {
-            self.coordinate_modulations[index] = modulations[index];
-            let result_pitch = self.operator_pitches[index].base_pitch;
-            self.operator_pitches[index].result_pitch = result_pitch;
-            let frequency_hz = pitch_to_frequency(result_pitch);
-            oscillator.set_frequency(frequency_hz);
-            self.operator_pitches[index].frequency_hz = oscillator.frequency_hz();
-            let octave_up = match settings.pitch_config.operators[index].coordinate_mode {
-                crate::operator_coordinates::CoordinateMode::TuneOctave => {
-                    (settings.octave_ups[index] + modulations[index].1).clamp(0.0, 1.0)
+        for index in 0..OPERATOR_COUNT {
+            let mode = settings.pitch_config.operators[index].coordinate_mode;
+            let raw_signal = match &mut self.generators[index] {
+                Generator::Sine(sine) => {
+                    let result_pitch = self.operator_pitches[index].base_pitch;
+                    self.coordinate_modulations[index] = modulations[index];
+                    self.operator_pitches[index].result_pitch = result_pitch;
+                    drive_pitched(sine, &mut self.operator_pitches[index], result_pitch);
+                    let octave_up = match mode {
+                        crate::operator_coordinates::CoordinateMode::TuneOctave => {
+                            DestinationId::Octave.metadata().processing.apply_scalar(
+                                Some(settings.octave_ups[index]),
+                                modulations[index].1,
+                            )
+                        }
+                        crate::operator_coordinates::CoordinateMode::Xy => {
+                            self.operator_pitches[index].octave_up
+                        }
+                    };
+                    self.effective_octave_ups[index] = octave_up;
+                    sine.next_blended_sample(octave_up)
                 }
-                crate::operator_coordinates::CoordinateMode::Xy => {
-                    self.operator_pitches[index].octave_up
+                #[cfg(test)]
+                Generator::Pulse(pulse) => {
+                    let result_pitch = self.operator_pitches[index].base_pitch;
+                    self.coordinate_modulations[index] = modulations[index];
+                    self.operator_pitches[index].result_pitch = result_pitch;
+                    drive_pitched(pulse, &mut self.operator_pitches[index], result_pitch);
+                    self.effective_octave_ups[index] = 0.0;
+                    let pulse_width_sum = source_modulation_sum(
+                        settings.routing_matrix,
+                        settings.envelope_config,
+                        &previous_modulator_signals,
+                        &envelope_outputs,
+                        index,
+                        DestinationId::PulseWidth,
+                    );
+                    let duty = DestinationId::PulseWidth
+                        .metadata()
+                        .processing
+                        .apply_scalar(None, pulse_width_sum);
+                    pulse.set_duty(duty);
+                    pulse.next_sample()
                 }
             };
-            self.effective_octave_ups[index] = octave_up;
-            let raw_signal = oscillator.next_sample(octave_up);
             self.raw_signals[index] = raw_signal;
-            let (carrier_level, modulator_level) = settings.envelope_config.levels(
+            let carrier_sum = settings.envelope_config.envelope_sum(
+                &envelope_outputs,
                 index,
-                envelope_outputs,
-                settings.modulator_amplitudes[index],
+                DestinationId::Carrier,
             );
+            let modulator_sum = settings.envelope_config.envelope_sum(
+                &envelope_outputs,
+                index,
+                DestinationId::Modulator,
+            );
+            let carrier_level = DestinationId::Carrier
+                .metadata()
+                .processing
+                .apply_scalar(None, carrier_sum);
+            let modulator_level = DestinationId::Modulator
+                .metadata()
+                .processing
+                .apply_scalar(Some(settings.modulator_amplitudes[index]), modulator_sum);
             carrier_signals[index] = carrier_signal(raw_signal, carrier_level);
             current_modulator_signals[index] = modulator_signal(raw_signal, modulator_level);
             self.modulator_modulations[index] =
@@ -201,8 +269,66 @@ impl Voice {
         }
         self.previous_modulator_signals = current_modulator_signals;
         let sample = sum_carriers(&carrier_signals) * self.velocity_gain * self.fade_gain;
-        self.retire_if_finished(settings.envelope_config);
+        self.retire_if_finished(&settings.used_envelopes);
         sample
+    }
+}
+
+fn envelope_usage_mask(config: &EnvelopeConfig) -> [bool; ENVELOPE_COUNT] {
+    std::array::from_fn(|envelope| config.uses_envelope(envelope))
+}
+
+#[inline]
+fn apply_pitched_graph_states(
+    target: &mut [OperatorPitchState; OPERATOR_COUNT],
+    resolved: [OperatorPitchState; OPERATOR_COUNT],
+    pitch_slots: &[bool; OPERATOR_COUNT],
+) {
+    for (index, pitch) in resolved.into_iter().enumerate() {
+        if pitch_slots[index] {
+            target[index] = pitch;
+        }
+    }
+}
+
+#[inline(always)]
+fn source_modulation_sum(
+    routing: &OperatorRoutingMatrix,
+    envelopes: &EnvelopeConfig,
+    previous: &[f32; OPERATOR_COUNT],
+    envelope_outputs: &[f32; ENVELOPE_COUNT],
+    operator: usize,
+    destination: DestinationId,
+) -> f32 {
+    routing.route_sum(previous, operator, destination)
+        + envelopes.envelope_sum(envelope_outputs, operator, destination)
+}
+
+#[inline]
+fn drive_pitched<G: PitchedOperatorGenerator>(
+    generator: &mut G,
+    pitch: &mut OperatorPitchState,
+    base_pitch: f32,
+) {
+    generator.set_frequency(pitch_to_frequency(base_pitch));
+    pitch.frequency_hz = generator.frequency_hz();
+}
+
+fn set_generator_frequency(
+    generator: &mut Generator,
+    pitch: &mut OperatorPitchState,
+    frequency_hz: f32,
+) {
+    match generator {
+        Generator::Sine(sine) => {
+            sine.set_frequency(frequency_hz);
+            pitch.frequency_hz = sine.frequency_hz();
+        }
+        #[cfg(test)]
+        Generator::Pulse(pulse) => {
+            pulse.set_frequency(frequency_hz);
+            pitch.frequency_hz = pulse.frequency_hz();
+        }
     }
 }
 
@@ -219,6 +345,7 @@ pub struct SynthEngine {
     modulator_amplitudes: [f32; OPERATOR_COUNT],
     octave_ups: [f32; OPERATOR_COUNT],
     routing_matrix: OperatorRoutingMatrix,
+    used_envelopes: [bool; ENVELOPE_COUNT],
     // Voice indices in allocation order, oldest first.
     order: [usize; VOICE_CAPACITY],
     last_started_voice: Option<usize>,
@@ -231,6 +358,8 @@ pub struct SynthEngine {
 
 impl Default for SynthEngine {
     fn default() -> Self {
+        let envelope_config = EnvelopeConfig::default();
+        let used_envelopes = envelope_usage_mask(&envelope_config);
         Self {
             voices: [Voice::default(); VOICE_CAPACITY],
             pitch_config: OperatorPitchConfig::default(),
@@ -239,7 +368,8 @@ impl Default for SynthEngine {
             reference_order: std::array::from_fn(|index| index),
             has_tune_assignments: false,
             has_tune_routes: false,
-            envelope_config: EnvelopeConfig::default(),
+            envelope_config,
+            used_envelopes,
             modulator_amplitudes: [0.0; OPERATOR_COUNT],
             octave_ups: DEFAULT_OCTAVE_UPS,
             routing_matrix: OperatorRoutingMatrix::default(),
@@ -329,6 +459,15 @@ impl SynthEngine {
         snapshot.publish(&frame);
     }
 
+    /// Selects one generator kind for this operator across the preallocated voice pool.
+    #[cfg(test)]
+    pub(crate) fn set_generator(&mut self, operator: usize, generator: Generator) {
+        assert!(operator < OPERATOR_COUNT, "operator index out of range");
+        for voice in &mut self.voices {
+            voice.generators[operator] = generator;
+        }
+    }
+
     pub fn reset(&mut self, config: &AudioConfig) {
         self.sample_rate_hz = (config.sample_rate as f32).max(1.0);
         self.voices = [Voice::default(); VOICE_CAPACITY];
@@ -339,6 +478,7 @@ impl SynthEngine {
         self.has_tune_assignments = false;
         self.has_tune_routes = false;
         self.envelope_config = EnvelopeConfig::default();
+        self.used_envelopes = envelope_usage_mask(&self.envelope_config);
         self.modulator_amplitudes = [0.0; OPERATOR_COUNT];
         self.octave_ups = DEFAULT_OCTAVE_UPS;
         self.routing_matrix = OperatorRoutingMatrix::default();
@@ -441,7 +581,7 @@ impl SynthEngine {
                         }
                     }
                 }) {
-                    self.voices[index].release(&self.envelope_config);
+                    self.voices[index].release(&self.used_envelopes);
                 }
             }
             _ => {}
@@ -456,6 +596,7 @@ impl SynthEngine {
             octave_ups: self.octave_ups,
             routing_matrix: &self.routing_matrix,
             envelope_config: &self.envelope_config,
+            used_envelopes: self.used_envelopes,
             pitch_config: &self.pitch_config,
             reference_order: &self.reference_order,
             has_tune_assignments: self.has_tune_assignments || self.has_tune_routes,
@@ -470,14 +611,10 @@ impl SynthEngine {
     /// block boundary; running envelopes continue without retriggering.
     pub fn set_envelope_config(&mut self, config: EnvelopeConfig) -> Result<(), EnvParamError> {
         config.validate()?;
-        self.has_tune_assignments = config
-            .tune_assignments
-            .iter()
-            .flatten()
-            .chain(config.octave_assignments.iter().flatten())
-            .chain(config.x_assignments.iter().flatten())
-            .chain(config.y_assignments.iter().flatten())
-            .any(|amount| *amount != 0.0);
+        let used_envelopes = envelope_usage_mask(&config);
+        let has_pitch = config.has_pitch_modulation();
+        self.used_envelopes = used_envelopes;
+        self.has_tune_assignments = has_pitch;
         self.envelope_config = config;
         Ok(())
     }
@@ -522,14 +659,7 @@ impl SynthEngine {
         routing_matrix: OperatorRoutingMatrix,
     ) -> Result<(), OperatorRoutingError> {
         routing_matrix.validate()?;
-        self.has_tune_routes = routing_matrix
-            .tune
-            .iter()
-            .flatten()
-            .chain(routing_matrix.octave.iter().flatten())
-            .chain(routing_matrix.x.iter().flatten())
-            .chain(routing_matrix.y.iter().flatten())
-            .any(|amount| *amount != 0.0);
+        self.has_tune_routes = routing_matrix.has_pitch_modulation();
         self.routing_matrix = routing_matrix;
         Ok(())
     }
@@ -614,13 +744,52 @@ pub enum OctaveUpError {
 mod tests {
     use super::{
         AudioConfig, ENVELOPE_COUNT, EnvelopeConfig, EventBody, ModulatorAmplitudeError, Note,
-        OPERATOR_COUNT, OctaveUpError, OperatorPitchConfig, OperatorRoutingError,
-        OperatorRoutingMatrix, PitchConfigError, SynthEngine, VOICE_CAPACITY,
+        OPERATOR_COUNT, OctaveUpError, OperatorPitchConfig, OperatorPitchState,
+        OperatorRoutingError, OperatorRoutingMatrix, PitchConfigError, SynthEngine, VOICE_CAPACITY,
+        apply_pitched_graph_states,
     };
+    use crate::dsp::destination::DestinationId;
     use crate::dsp::envelope::EnvParam;
+    use crate::dsp::generator::{Generator, PulseGenerator};
+    use crate::dsp::operator_kind::OperatorKind;
     use crate::dsp::operator_pitch::PitchReference;
     use crate::dsp::pitch::pitch_to_frequency;
+    use crate::operator_coordinates::CoordinateMode;
     use crate::visualization::{PitchSnapshot, PitchSnapshotFrame};
+
+    #[test]
+    fn non_pitch_kinds_do_not_receive_graph_pitch_states() {
+        let sentinel: [OperatorPitchState; OPERATOR_COUNT] =
+            std::array::from_fn(|index| OperatorPitchState {
+                base_pitch: index as f32 + 10.0,
+                result_pitch: index as f32 + 20.0,
+                frequency_hz: index as f32 + 30.0,
+                octave_up: index as f32 / 10.0,
+            });
+        let resolved: [OperatorPitchState; OPERATOR_COUNT] =
+            std::array::from_fn(|index| OperatorPitchState {
+                base_pitch: index as f32 + 100.0,
+                result_pitch: index as f32 + 200.0,
+                frequency_hz: index as f32 + 300.0,
+                octave_up: index as f32 / 5.0,
+            });
+        let mut target = sentinel;
+        let pitch_slots = [true, true, false, true];
+        apply_pitched_graph_states(&mut target, resolved, &pitch_slots);
+
+        assert_eq!(target[0], resolved[0]);
+        assert_eq!(target[1], resolved[1]);
+        assert_eq!(target[2], sentinel[2]);
+        assert_eq!(target[3], resolved[3]);
+        assert_eq!(
+            OperatorKind::Sine.pitch_destinations(CoordinateMode::TuneOctave),
+            Some([DestinationId::Tune, DestinationId::Octave])
+        );
+        assert_eq!(
+            OperatorKind::Sine.pitch_destinations(CoordinateMode::Xy),
+            Some([DestinationId::X, DestinationId::Y])
+        );
+    }
 
     fn note_on(group: u8, channel: u8, note: u8, velocity: u8) -> EventBody {
         EventBody::NoteOn {
@@ -647,17 +816,9 @@ mod tests {
             sustain: 1.0,
             release_s,
         };
-        EnvelopeConfig {
-            params: [param; ENVELOPE_COUNT],
-            carrier_assignments: [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0; ENVELOPE_COUNT],
-                [0.0; ENVELOPE_COUNT],
-                [0.0; ENVELOPE_COUNT],
-            ],
-            modulator_assignments: [[0.0; ENVELOPE_COUNT]; 4],
-            ..EnvelopeConfig::default()
-        }
+        let mut config = EnvelopeConfig::default();
+        config.params = [param; ENVELOPE_COUNT];
+        config
     }
 
     fn audible_engine(release_s: f32) -> SynthEngine {
@@ -666,6 +827,138 @@ mod tests {
             .set_envelope_config(constant_envelope_config(release_s))
             .unwrap();
         engine
+    }
+
+    #[test]
+    fn pulse_generator_receives_pitch_and_pulse_width_destinations_through_the_voice() {
+        fn render_pulse(pulse_width_amount: f32) -> (f32, bool) {
+            let mut engine = audible_engine(0.005);
+            engine.set_generator(2, Generator::Pulse(PulseGenerator::default()));
+            let mut envelopes = constant_envelope_config(0.005);
+            envelopes.set_amount(0, 2, DestinationId::Carrier, 1.0);
+            envelopes.set_amount(0, 2, DestinationId::PulseWidth, pulse_width_amount);
+            engine.set_envelope_config(envelopes).unwrap();
+            engine
+                .set_modulator_amplitudes([1.0, 0.0, 0.0, 0.0])
+                .unwrap();
+            let mut routing = OperatorRoutingMatrix::default();
+            routing.set_amount(0, 2, DestinationId::PulseWidth, 0.25);
+            routing.set_amount(0, 2, DestinationId::Tune, 12.0);
+            engine.set_routing_matrix(routing).unwrap();
+            engine.handle_event(&note_on(0, 0, 69, 127));
+
+            let mut high_samples = 0;
+            let mut pitch_was_modulated = false;
+            for _ in 0..4_096 {
+                engine.next_sample();
+                let raw = engine.scope_raw_signals()[2];
+                assert!(raw == -1.0 || raw == 1.0, "pulse raw sample {raw}");
+                high_samples += usize::from(raw == 1.0);
+                pitch_was_modulated |= engine.voices[0].operator_pitches[2].result_pitch != 69.0;
+            }
+            (high_samples as f32 / 4_096.0, pitch_was_modulated)
+        }
+
+        let (low_duty_fraction, pitch_was_modulated) = render_pulse(0.25);
+        let (high_duty_fraction, _) = render_pulse(0.75);
+        assert!(
+            pitch_was_modulated,
+            "Tune route must change Pulse frequency"
+        );
+        assert!(
+            high_duty_fraction > low_duty_fraction + 0.3,
+            "duty fractions {low_duty_fraction} and {high_duty_fraction}"
+        );
+
+        let mut with_pulse_width_route = audible_engine(0.005);
+        let mut without_pulse_width_route = audible_engine(0.005);
+        let mut route = OperatorRoutingMatrix::default();
+        route.set_amount(0, 0, DestinationId::PulseWidth, 1.0);
+        with_pulse_width_route.set_routing_matrix(route).unwrap();
+        for engine in [&mut with_pulse_width_route, &mut without_pulse_width_route] {
+            engine.handle_event(&note_on(0, 0, 69, 127));
+        }
+        for _ in 0..512 {
+            assert_eq!(
+                with_pulse_width_route.next_sample(),
+                without_pulse_width_route.next_sample()
+            );
+        }
+    }
+
+    #[test]
+    fn pulse_width_amounts_clamp_duty_to_zero_and_one() {
+        for (amount, expected) in [(-1.0, -1.0), (1.0, 1.0)] {
+            let mut engine = audible_engine(0.005);
+            engine.set_generator(2, Generator::Pulse(PulseGenerator::default()));
+            let mut envelopes = constant_envelope_config(0.005);
+            envelopes.set_amount(0, 2, DestinationId::Carrier, 1.0);
+            envelopes.set_amount(0, 2, DestinationId::PulseWidth, amount);
+            envelopes.set_amount(1, 2, DestinationId::PulseWidth, amount);
+            engine.set_envelope_config(envelopes).unwrap();
+            engine.handle_event(&note_on(0, 0, 69, 127));
+            for _ in 0..256 {
+                engine.next_sample();
+                assert_eq!(engine.scope_raw_signals()[2], expected);
+            }
+        }
+    }
+
+    #[test]
+    fn generator_lifecycle_and_one_sample_feedback_hold_for_pulse() {
+        let mut feedback = audible_engine(0.005);
+        feedback.set_generator(2, Generator::Pulse(PulseGenerator::default()));
+        let mut envelopes = constant_envelope_config(0.005);
+        envelopes.set_amount(0, 2, DestinationId::Carrier, 1.0);
+        envelopes.set_amount(0, 2, DestinationId::PulseWidth, 0.5);
+        feedback.set_envelope_config(envelopes).unwrap();
+        feedback
+            .set_modulator_amplitudes([0.0, 0.0, 1.0, 0.0])
+            .unwrap();
+        let mut self_route = OperatorRoutingMatrix::default();
+        self_route.set_amount(2, 2, DestinationId::Tune, 12.0);
+        feedback.set_routing_matrix(self_route).unwrap();
+        feedback.handle_event(&note_on(0, 0, 69, 127));
+        feedback.next_sample();
+        assert_eq!(feedback.scope_raw_signals()[2], 1.0);
+        assert_eq!(feedback.voices[0].operator_pitches[2].result_pitch, 69.0);
+        let phase_before_config = feedback.voices[0].phase(2);
+        assert_ne!(phase_before_config, 0.0);
+
+        let mut pitch = OperatorPitchConfig::default();
+        pitch.operators[2].tune_pitch = 1.0;
+        feedback.set_pitch_config(pitch).unwrap();
+        assert_eq!(feedback.voices[0].phase(2), phase_before_config);
+        feedback.next_sample();
+        assert_eq!(feedback.voices[0].operator_pitches[2].result_pitch, 82.0);
+
+        let mut stealing = audible_engine(0.005);
+        stealing.set_generator(2, Generator::Pulse(PulseGenerator::default()));
+        let mut steal_envelopes = constant_envelope_config(0.005);
+        steal_envelopes.set_amount(0, 2, DestinationId::Carrier, 1.0);
+        steal_envelopes.set_amount(0, 2, DestinationId::PulseWidth, 0.5);
+        stealing.set_envelope_config(steal_envelopes).unwrap();
+        for note in 0..VOICE_CAPACITY as u8 {
+            stealing.handle_event(&note_on(0, 0, note + 40, 127));
+        }
+        for _ in 0..32 {
+            stealing.next_sample();
+        }
+        let victim = stealing.order[0];
+        assert_ne!(stealing.voices[victim].phase(2), 0.0);
+        stealing.handle_event(&note_on(0, 0, 100, 127));
+        assert_eq!(stealing.voices[victim].phase(2), 0.0);
+
+        stealing.reset(&AudioConfig::new(48_000.0, 64));
+        assert!(
+            stealing
+                .voices
+                .iter()
+                .all(|voice| matches!(voice.generators[2], Generator::Sine(_)))
+        );
+        assert_eq!(stealing.pitch_config, OperatorPitchConfig::default());
+        assert_eq!(stealing.envelope_config, EnvelopeConfig::default());
+        assert_eq!(stealing.routing_matrix, OperatorRoutingMatrix::default());
     }
 
     #[cfg(debug_assertions)]
@@ -783,7 +1076,7 @@ mod tests {
             })
         );
         assert_eq!(engine.voices[3].fade_gain, 0.0);
-        assert_eq!(engine.voices[3].oscillators[0].phase(), 0.0);
+        assert_eq!(engine.voices[3].phase(0), 0.0);
         assert_eq!(engine.voices[3].previous_modulator_signals, [0.0; 4]);
         engine.handle_event(&note_on(0, 0, 101, 127));
         assert_eq!(engine.voices[5].note.unwrap().pitch, 101);
@@ -906,13 +1199,13 @@ mod tests {
     fn pitch_snapshots_follow_modulation_voice_lifecycle_and_reset() {
         let mut engine = audible_engine(0.001);
         let mut config = constant_envelope_config(0.001);
-        config.modulator_assignments[0][0] = 0.5;
+        config.set_amount(0, 0, DestinationId::Modulator, 0.5);
         engine.set_envelope_config(config).unwrap();
         engine
             .set_modulator_amplitudes([1.0, 0.0, 0.0, 0.0])
             .unwrap();
         let mut routes = OperatorRoutingMatrix::default();
-        routes.tune[0][0] = 0.5;
+        routes.set_amount(0, 0, DestinationId::Tune, 0.5);
         engine.set_routing_matrix(routes).unwrap();
         engine.handle_event(&note_on(0, 0, 60, 127));
         engine.handle_event(&note_on(0, 0, 67, 127));
@@ -1128,7 +1421,7 @@ mod tests {
         pitch.operators[1].xy_positions = [0.5 + 10.0 / 532.0, 0.5];
         engine.set_pitch_config(pitch).unwrap();
         let mut config = constant_envelope_config(0.01);
-        config.tune_assignments[0][0] = 32.0;
+        config.set_amount(0, 0, DestinationId::Tune, 32.0);
         engine.set_envelope_config(config).unwrap();
         engine.handle_event(&note_on(0, 0, 60, 127));
         engine.handle_event(&note_on(0, 0, 72, 127));
@@ -1149,7 +1442,7 @@ mod tests {
 
         // A modulated reference below the spiral center cannot be mapped:
         // the voice keeps its last resolved pitches instead of inventing one.
-        config.tune_assignments[0][0] = -128.0;
+        config.set_amount(0, 0, DestinationId::Tune, -128.0);
         engine.set_envelope_config(config).unwrap();
         let held = engine.voices[0].operator_pitches;
         engine.next_sample();
@@ -1170,16 +1463,16 @@ mod tests {
 
         let mut engine = audible_engine(0.005);
         let mut envelopes = constant_envelope_config(0.005);
-        envelopes.tune_assignments[1][0] = 5.0;
-        envelopes.octave_assignments[2][0] = 0.25;
-        envelopes.x_assignments[1][0] = 20.0;
-        envelopes.y_assignments[2][0] = -30.0;
+        envelopes.set_amount(0, 1, DestinationId::Tune, 5.0);
+        envelopes.set_amount(0, 2, DestinationId::Octave, 0.25);
+        envelopes.set_amount(0, 1, DestinationId::X, 20.0);
+        envelopes.set_amount(0, 2, DestinationId::Y, -30.0);
         engine.set_envelope_config(envelopes).unwrap();
         let mut routing = OperatorRoutingMatrix::default();
-        routing.tune[0][1] = 12.0;
-        routing.octave[0][2] = 0.5;
-        routing.x[0][1] = 10.0;
-        routing.y[0][2] = 15.0;
+        routing.set_amount(0, 1, DestinationId::Tune, 12.0);
+        routing.set_amount(0, 2, DestinationId::Octave, 0.5);
+        routing.set_amount(0, 1, DestinationId::X, 10.0);
+        routing.set_amount(0, 2, DestinationId::Y, 15.0);
         engine.set_routing_matrix(routing).unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
 
@@ -1250,7 +1543,7 @@ mod tests {
         engine.next_sample();
         engine.voices[0].previous_modulator_signals = [1.0, -2.0, 3.0, -4.0];
         let phases: [f32; OPERATOR_COUNT] =
-            std::array::from_fn(|index| engine.voices[0].oscillators[index].phase());
+            std::array::from_fn(|index| engine.voices[0].phase(index));
         let history = engine.voices[0].previous_modulator_signals;
 
         let mut config = OperatorPitchConfig::default();
@@ -1258,17 +1551,23 @@ mod tests {
         config.operators[0].tune_pitch = 4.0;
         engine.set_pitch_config(config).unwrap();
         let mut envelopes = engine.envelope_config;
-        envelopes.carrier_assignments[0] = [0.75, 0.5, 0.0, 0.0];
+        envelopes.set_amount(0, 0, DestinationId::Carrier, 0.75);
+        envelopes.set_amount(1, 0, DestinationId::Carrier, 0.5);
         engine.set_envelope_config(envelopes).unwrap();
 
         assert_eq!(engine.voices[0].operator_pitches[0].base_pitch, 64.0);
         assert_eq!(
-            std::array::from_fn(|index| engine.voices[0].oscillators[index].phase()),
+            std::array::from_fn(|index| engine.voices[0].phase(index)),
             phases
         );
         assert_eq!(engine.voices[0].previous_modulator_signals, history);
         assert_eq!(
-            engine.envelope_config.carrier_assignments[0],
+            [
+                engine.envelope_config.amount(0, 0, DestinationId::Carrier),
+                engine.envelope_config.amount(1, 0, DestinationId::Carrier),
+                engine.envelope_config.amount(2, 0, DestinationId::Carrier),
+                engine.envelope_config.amount(3, 0, DestinationId::Carrier),
+            ],
             [0.75, 0.5, 0.0, 0.0]
         );
     }
@@ -1278,9 +1577,9 @@ mod tests {
         let mut engine = audible_engine(0.005);
         engine.handle_event(&note_on(0, 0, 69, 127));
         let mut routing = OperatorRoutingMatrix::default();
-        routing.tune[0][1] = 0.5;
-        routing.tune[0][2] = 0.5;
-        routing.tune[1][2] = 0.25;
+        routing.set_amount(0, 1, DestinationId::Tune, 0.5);
+        routing.set_amount(0, 2, DestinationId::Tune, 0.5);
+        routing.set_amount(1, 2, DestinationId::Tune, 0.25);
         engine.set_routing_matrix(routing).unwrap();
         engine.voices[0].previous_modulator_signals = [6.0, -4.0, 0.0, 0.0];
 
@@ -1300,7 +1599,7 @@ mod tests {
             .unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
         let mut routing = OperatorRoutingMatrix::default();
-        routing.tune[0][1] = 0.5;
+        routing.set_amount(0, 1, DestinationId::Tune, 0.5);
         engine.set_routing_matrix(routing).unwrap();
         engine
             .set_modulator_amplitudes([0.0, 0.5, -1.0, 1.0])
@@ -1308,7 +1607,7 @@ mod tests {
         let previous_routing = engine.routing_matrix;
         let previous_amplitudes = engine.modulator_amplitudes;
 
-        routing.tune[3][2] = f32::INFINITY;
+        routing.set_amount(3, 2, DestinationId::Tune, f32::INFINITY);
         assert_eq!(
             engine.set_routing_matrix(routing),
             Err(OperatorRoutingError::NonFinite {
@@ -1316,7 +1615,7 @@ mod tests {
                 destination: 2
             })
         );
-        routing.tune[3][2] = 128.01;
+        routing.set_amount(3, 2, DestinationId::Tune, 128.01);
         assert_eq!(
             engine.set_routing_matrix(routing),
             Err(OperatorRoutingError::OutOfRange {
@@ -1325,8 +1624,8 @@ mod tests {
             })
         );
         routing = previous_routing;
-        routing.tune[0][1] = -128.0;
-        routing.octave[1][3] = 1.01;
+        routing.set_amount(0, 1, DestinationId::Tune, -128.0);
+        routing.set_amount(1, 3, DestinationId::Octave, 1.01);
         assert_eq!(
             engine.set_routing_matrix(routing),
             Err(OperatorRoutingError::OutOfRange {
@@ -1335,7 +1634,7 @@ mod tests {
             })
         );
         assert_eq!(engine.routing_matrix, previous_routing);
-        routing.octave[1][3] = f32::NAN;
+        routing.set_amount(1, 3, DestinationId::Octave, f32::NAN);
         assert_eq!(
             engine.set_routing_matrix(routing),
             Err(OperatorRoutingError::NonFinite {
@@ -1363,18 +1662,155 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_operator_routes_are_rejected_atomically_without_muting() {
+        let mut engine = audible_engine(0.005);
+        let mut valid = OperatorRoutingMatrix::default();
+        valid.set_amount(0, 0, DestinationId::Tune, 0.25);
+        engine.set_routing_matrix(valid).unwrap();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+
+        for destination in [DestinationId::Carrier, DestinationId::Modulator] {
+            let mut invalid = valid;
+            invalid.set_amount(2, 1, destination, 0.5);
+            assert_eq!(
+                engine.set_routing_matrix(invalid),
+                Err(OperatorRoutingError::UnsupportedDestination {
+                    source: 2,
+                    operator: 1
+                })
+            );
+            assert_eq!(engine.routing_matrix, valid);
+        }
+
+        let mut zero_level_route = valid;
+        zero_level_route.set_amount(2, 1, DestinationId::Carrier, -0.0);
+        assert_eq!(engine.set_routing_matrix(zero_level_route), Ok(()));
+        assert!(
+            engine
+                .routing_matrix
+                .amount(2, 1, DestinationId::Carrier)
+                .is_sign_negative()
+        );
+        for _ in 0..8 {
+            let sample = engine.next_sample();
+            assert!(sample.is_finite());
+            if sample.abs() > 0.01 {
+                return;
+            }
+        }
+        panic!("valid routing should continue producing audible samples");
+    }
+
+    #[test]
+    fn inactive_xy_amounts_do_not_sum_in_tune_mode_but_are_recalled_and_keep_release() {
+        use crate::operator_coordinates::CoordinateMode;
+
+        let mut zero_xy = audible_engine(0.001);
+        let mut active_xy = audible_engine(0.001);
+        let mut zero_config = constant_envelope_config(0.001);
+        let mut active_config = zero_config;
+        zero_config.params[2].release_s = 0.02;
+        active_config.params[2].release_s = 0.02;
+        active_config.set_amount(2, 0, DestinationId::X, 20.0);
+        active_config.set_amount(2, 0, DestinationId::Y, -30.0);
+        zero_xy.set_envelope_config(zero_config).unwrap();
+        active_xy.set_envelope_config(active_config).unwrap();
+
+        let mut routes = OperatorRoutingMatrix::default();
+        routes.set_amount(0, 0, DestinationId::X, 12.0);
+        routes.set_amount(1, 0, DestinationId::Y, 8.0);
+        zero_xy
+            .set_routing_matrix(OperatorRoutingMatrix::default())
+            .unwrap();
+        active_xy.set_routing_matrix(routes).unwrap();
+        zero_xy
+            .set_modulator_amplitudes([1.0; OPERATOR_COUNT])
+            .unwrap();
+        active_xy
+            .set_modulator_amplitudes([1.0; OPERATOR_COUNT])
+            .unwrap();
+        zero_xy.handle_event(&note_on(0, 0, 69, 127));
+        active_xy.handle_event(&note_on(0, 0, 69, 127));
+
+        for _ in 0..64 {
+            assert_eq!(
+                zero_xy.next_sample().to_bits(),
+                active_xy.next_sample().to_bits()
+            );
+        }
+        assert_eq!(
+            active_xy.envelope_config.amount(2, 0, DestinationId::X),
+            20.0
+        );
+        assert_eq!(
+            active_xy.envelope_config.amount(2, 0, DestinationId::Y),
+            -30.0
+        );
+        assert!(active_xy.envelope_config.uses_envelope(2));
+
+        zero_xy.handle_event(&note_off(0, 0, 69));
+        active_xy.handle_event(&note_off(0, 0, 69));
+        for _ in 0..100 {
+            zero_xy.next_sample();
+            active_xy.next_sample();
+        }
+        assert!(zero_xy.voices[0].note.is_none());
+        assert!(active_xy.voices[0].note.is_some());
+
+        let mut pitch = OperatorPitchConfig::default();
+        pitch.operators[0].coordinate_mode = CoordinateMode::Xy;
+        active_xy.set_pitch_config(pitch).unwrap();
+        active_xy.next_sample();
+        assert_ne!(active_xy.voices[0].coordinate_modulations[0].0, 0.0);
+        assert_ne!(active_xy.voices[0].coordinate_modulations[0].1, 0.0);
+    }
+
+    #[test]
+    fn route_and_envelope_sources_sum_independently_for_one_destination() {
+        let mut engine = audible_engine(0.005);
+        let mut config = constant_envelope_config(0.005);
+        config.set_amount(0, 0, DestinationId::Tune, 3.0);
+        config.set_amount(1, 0, DestinationId::Tune, -1.0);
+        engine.set_envelope_config(config).unwrap();
+        let mut routes = OperatorRoutingMatrix::default();
+        routes.set_amount(0, 0, DestinationId::Tune, 0.5);
+        routes.set_amount(1, 0, DestinationId::Tune, 0.25);
+        engine.set_routing_matrix(routes).unwrap();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+        engine.voices[0].previous_modulator_signals = [6.0, -4.0, 0.0, 0.0];
+
+        engine.next_sample();
+
+        let route_sum =
+            engine
+                .routing_matrix
+                .route_sum(&[6.0, -4.0, 0.0, 0.0], 0, DestinationId::Tune);
+        let envelope_outputs =
+            std::array::from_fn(|index| engine.voices[0].envelopes[index].output());
+        let envelope_sum =
+            engine
+                .envelope_config
+                .envelope_sum(&envelope_outputs, 0, DestinationId::Tune);
+        assert_eq!(route_sum, 2.0);
+        assert_eq!(envelope_sum, 2.0);
+        assert_eq!(route_sum + envelope_sum, 4.0);
+        assert_eq!(engine.voices[0].coordinate_modulations[0].0, 4.0);
+        assert_eq!(engine.voices[0].operator_pitches[0].result_pitch, 73.0);
+    }
+
+    #[test]
     fn self_feedback_and_cycles_use_exactly_one_sample_of_history() {
         let mut engine = audible_engine(0.005);
         let mut envelopes = constant_envelope_config(0.005);
-        envelopes.carrier_assignments[1][0] = 1.0;
+        envelopes.set_amount(0, 1, DestinationId::Carrier, 1.0);
         engine.set_envelope_config(envelopes).unwrap();
         engine
             .set_modulator_amplitudes([1.0, 1.0, 0.0, 0.0])
             .unwrap();
         let mut routing = OperatorRoutingMatrix::default();
-        routing.tune[0][0] = 1.0;
-        routing.tune[0][1] = 1.0;
-        routing.tune[1][0] = 1.0;
+        routing.set_amount(0, 0, DestinationId::Tune, 1.0);
+        routing.set_amount(0, 1, DestinationId::Tune, 1.0);
+        routing.set_amount(1, 0, DestinationId::Tune, 1.0);
         engine.set_routing_matrix(routing).unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
 
@@ -1408,7 +1844,7 @@ mod tests {
         pitch_config.operators[0].reference = PitchReference::Operator(1);
         engine.set_pitch_config(pitch_config).unwrap();
         let mut routing = OperatorRoutingMatrix::default();
-        routing.tune[2][1] = 1.0;
+        routing.set_amount(2, 1, DestinationId::Tune, 1.0);
         engine.set_routing_matrix(routing).unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
         engine.voices[0].previous_modulator_signals[2] = 6.0;
@@ -1424,15 +1860,15 @@ mod tests {
     fn operator_routes_sum_before_octave_clamp_and_tune_propagates() {
         let mut engine = audible_engine(0.005);
         let mut config = constant_envelope_config(0.005);
-        config.octave_assignments[1][0] = 1.0;
+        config.set_amount(0, 1, DestinationId::Octave, 1.0);
         engine.set_envelope_config(config).unwrap();
         engine.set_octave_ups([0.0, 0.75, 0.0, 0.0]).unwrap();
         let mut pitch = OperatorPitchConfig::default();
         pitch.operators[0].reference = PitchReference::Operator(1);
         engine.set_pitch_config(pitch).unwrap();
         let mut routing = OperatorRoutingMatrix::default();
-        routing.tune[2][1] = -12.0;
-        routing.octave[2][1] = -1.0;
+        routing.set_amount(2, 1, DestinationId::Tune, -12.0);
+        routing.set_amount(2, 1, DestinationId::Octave, -1.0);
         engine.set_routing_matrix(routing).unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
         engine.voices[0].previous_modulator_signals[2] = 1.0;
@@ -1444,7 +1880,7 @@ mod tests {
         engine.voices[0].previous_modulator_signals[2] = -1.0;
         engine.next_sample();
         assert_eq!(engine.voices[0].effective_octave_ups[1], 1.0);
-        config.octave_assignments[1][0] = -1.0;
+        config.set_amount(0, 1, DestinationId::Octave, -1.0);
         engine.set_envelope_config(config).unwrap();
         engine.voices[0].previous_modulator_signals[2] = 1.0;
         engine.next_sample();
@@ -1462,7 +1898,7 @@ mod tests {
         let mut engine = audible_engine(0.005);
         engine.set_modulator_amplitudes([1.0; 4]).unwrap();
         let mut routing = OperatorRoutingMatrix::default();
-        routing.tune[0][0] = 1.0;
+        routing.set_amount(0, 0, DestinationId::Tune, 1.0);
         engine.set_routing_matrix(routing).unwrap();
         engine.handle_event(&note_on(0, 0, 60, 127));
         engine.handle_event(&note_on(0, 0, 72, 127));
@@ -1477,7 +1913,7 @@ mod tests {
         engine.voices[1].previous_modulator_signals[0] = 2.0;
         let previous_history = engine.voices[0].previous_modulator_signals;
         engine.set_modulator_amplitudes([0.5; 4]).unwrap();
-        routing.tune[0][0] = 0.5;
+        routing.set_amount(0, 0, DestinationId::Tune, 0.5);
         engine.set_routing_matrix(routing).unwrap();
         assert_eq!(
             engine.voices[0].previous_modulator_signals,
@@ -1531,11 +1967,11 @@ mod tests {
         engine.handle_event(&note_on(0, 0, 69, 127));
         engine.next_sample();
         engine.voices[0].previous_modulator_signals = [1.0, -2.0, 3.0, -4.0];
-        let phase_before = engine.voices[0].oscillators[0].phase();
+        let phase_before = engine.voices[0].phase(0);
 
         engine.set_octave_ups([0.25, 0.5, 0.75, 1.0]).unwrap();
         assert_eq!(engine.octave_ups, [0.25, 0.5, 0.75, 1.0]);
-        assert_eq!(engine.voices[0].oscillators[0].phase(), phase_before);
+        assert_eq!(engine.voices[0].phase(0), phase_before);
         assert_eq!(
             engine.voices[0].previous_modulator_signals,
             [1.0, -2.0, 3.0, -4.0]
@@ -1560,7 +1996,7 @@ mod tests {
             .set_envelope_config(constant_envelope_config(0.005))
             .unwrap();
         let mut envelopes = engine.envelope_config;
-        envelopes.carrier_assignments[1][0] = 1.0;
+        envelopes.set_amount(0, 1, DestinationId::Carrier, 1.0);
         engine.set_envelope_config(envelopes).unwrap();
         let mut pitch_config = OperatorPitchConfig::default();
         pitch_config.operators[1].reference = PitchReference::Constant60;
@@ -1576,8 +2012,8 @@ mod tests {
             engine.next_sample();
         }
         engine.handle_event(&note_on(0, 0, 72, 127));
-        assert_ne!(engine.voices[0].oscillators[0].phase(), 0.0);
-        assert_eq!(engine.voices[1].oscillators[0].phase(), 0.0);
+        assert_ne!(engine.voices[0].phase(0), 0.0);
+        assert_eq!(engine.voices[1].phase(0), 0.0);
     }
 
     #[test]
@@ -1588,7 +2024,7 @@ mod tests {
             .unwrap();
         engine.set_octave_ups([0.5, 0.0, 0.0, 0.0]).unwrap();
         let mut routing = OperatorRoutingMatrix::default();
-        routing.tune[0][0] = 1.0;
+        routing.set_amount(0, 0, DestinationId::Tune, 1.0);
         engine.set_routing_matrix(routing).unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
         engine.next_sample();
@@ -1597,14 +2033,14 @@ mod tests {
         let lower_phase = std::f32::consts::TAU * 440.0 / engine.sample_rate_hz;
         let blended_modulator = 1.0 * (0.5 * (lower_phase.sin() + (2.0 * lower_phase).sin()));
         assert!((engine.voices[0].previous_modulator_signals[0] - blended_modulator).abs() < 1e-5);
-        let phase_before_pitch_change = engine.voices[0].oscillators[0].phase();
+        let phase_before_pitch_change = engine.voices[0].phase(0);
         engine.next_sample();
 
         let result_pitch = 69.0 + blended_modulator;
         let modulated_frequency = pitch_to_frequency(result_pitch);
         assert!((engine.voices[0].operator_pitches[0].result_pitch - result_pitch).abs() < 1e-6);
         assert!(
-            (engine.voices[0].oscillators[0].phase()
+            (engine.voices[0].phase(0)
                 - (phase_before_pitch_change + modulated_frequency / engine.sample_rate_hz))
                 .abs()
                 < 1e-6
@@ -1618,7 +2054,7 @@ mod tests {
         let mut engine = audible_engine(0.005);
         engine.set_pitch_config(config).unwrap();
         let mut envelopes = engine.envelope_config;
-        envelopes.carrier_assignments[1][0] = 1.0;
+        envelopes.set_amount(0, 1, DestinationId::Carrier, 1.0);
         engine.set_envelope_config(envelopes).unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
 
@@ -1639,7 +2075,11 @@ mod tests {
     fn unassigned_operator_has_zero_amplitude() {
         let mut engine = SynthEngine::default();
         let mut config = engine.envelope_config;
-        config.carrier_assignments = [[0.0; ENVELOPE_COUNT]; 4];
+        for operator in 0..OPERATOR_COUNT {
+            for envelope in 0..ENVELOPE_COUNT {
+                config.set_amount(envelope, operator, DestinationId::Carrier, 0.0);
+            }
+        }
         engine.set_envelope_config(config).unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
 
@@ -1667,8 +2107,12 @@ mod tests {
             sustain: 1.0,
             release_s: 0.01,
         };
-        config.carrier_assignments = [[0.0; ENVELOPE_COUNT]; OPERATOR_COUNT];
-        config.carrier_assignments[0][3] = 1.0;
+        for operator in 0..OPERATOR_COUNT {
+            for envelope in 0..ENVELOPE_COUNT {
+                config.set_amount(envelope, operator, DestinationId::Carrier, 0.0);
+            }
+        }
+        config.set_amount(3, 0, DestinationId::Carrier, 1.0);
         engine.set_envelope_config(config).unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
 
@@ -1701,7 +2145,12 @@ mod tests {
             sustain: 0.25,
             release_s: 0.01,
         };
-        config.carrier_assignments = assignments.map(|[first, second]| [first, second, 0.0, 0.0]);
+        for (operator, [first, second]) in assignments.into_iter().enumerate() {
+            config.set_amount(0, operator, DestinationId::Carrier, first);
+            config.set_amount(1, operator, DestinationId::Carrier, second);
+            config.set_amount(2, operator, DestinationId::Carrier, 0.0);
+            config.set_amount(3, operator, DestinationId::Carrier, 0.0);
+        }
         config
     }
 
@@ -1779,7 +2228,7 @@ mod tests {
         let level = engine.voices[0].envelopes[0].output();
         assert!((level - 0.5).abs() < 1e-3);
 
-        config.carrier_assignments[0] = [1.0, 0.0, 0.0, 0.0];
+        config.set_amount(0, 0, DestinationId::Carrier, 1.0);
         engine.set_envelope_config(config).unwrap();
         engine.next_sample();
         assert!(engine.voices[0].envelopes[0].output() > level);
@@ -1807,7 +2256,7 @@ mod tests {
         let mut engine = SynthEngine::default();
         let mut config = constant_envelope_config(0.005);
         config.params[0].attack_s = 1.0;
-        config.modulator_assignments[0][0] = 1.0;
+        config.set_amount(0, 0, DestinationId::Modulator, 1.0);
         engine.set_envelope_config(config).unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
         for _ in 0..22_050 {
@@ -1844,35 +2293,42 @@ mod tests {
     fn invalid_envelope_configuration_preserves_the_previous_one() {
         let mut engine = SynthEngine::default();
         let previous = engine.envelope_config;
+        let previous_used_envelopes = engine.used_envelopes;
         let mut invalid = EnvelopeConfig::default();
-        invalid.carrier_assignments[0][0] = 1.1;
+        invalid.set_amount(0, 0, DestinationId::Carrier, 1.1);
 
         assert!(engine.set_envelope_config(invalid).is_err());
         assert_eq!(engine.envelope_config, previous);
-
-        invalid = previous;
-        invalid.modulator_assignments[1][1] = -64.1;
-        assert!(engine.set_envelope_config(invalid).is_err());
-        assert_eq!(engine.envelope_config, previous);
+        assert_eq!(engine.used_envelopes, previous_used_envelopes);
 
         invalid = previous;
-        invalid.tune_assignments[1][1] = f32::NAN;
+        invalid.set_amount(1, 1, DestinationId::Modulator, -64.1);
         assert!(engine.set_envelope_config(invalid).is_err());
         assert_eq!(engine.envelope_config, previous);
+        assert_eq!(engine.used_envelopes, previous_used_envelopes);
 
         invalid = previous;
-        invalid.octave_assignments[2][0] = 1.01;
+        invalid.set_amount(1, 1, DestinationId::Tune, f32::NAN);
         assert!(engine.set_envelope_config(invalid).is_err());
         assert_eq!(engine.envelope_config, previous);
+        assert_eq!(engine.used_envelopes, previous_used_envelopes);
+
+        invalid = previous;
+        invalid.set_amount(0, 2, DestinationId::Octave, 1.01);
+        assert!(engine.set_envelope_config(invalid).is_err());
+        assert_eq!(engine.envelope_config, previous);
+        assert_eq!(engine.used_envelopes, previous_used_envelopes);
     }
 
     #[test]
     fn independent_paths_use_raw_signal_and_unclamped_envelope_sums() {
         let mut engine = SynthEngine::default();
         let mut config = constant_envelope_config(0.005);
-        config.carrier_assignments[0] = [-1.0, -1.0, 0.0, 0.0];
-        config.modulator_assignments[0] = [1.0, 1.0, 0.0, 0.0];
-        config.modulator_assignments[1] = [-1.0, 0.0, 0.0, 0.0];
+        config.set_amount(0, 0, DestinationId::Carrier, -1.0);
+        config.set_amount(1, 0, DestinationId::Carrier, -1.0);
+        config.set_amount(0, 0, DestinationId::Modulator, 1.0);
+        config.set_amount(1, 0, DestinationId::Modulator, 1.0);
+        config.set_amount(0, 1, DestinationId::Modulator, -1.0);
         engine.set_envelope_config(config).unwrap();
         engine
             .set_modulator_amplitudes([1.0, 0.0, 0.0, 0.0])
@@ -1891,7 +2347,7 @@ mod tests {
     fn modulator_only_assignment_keeps_released_voice_until_its_tail_finishes() {
         let mut engine = SynthEngine::default();
         let mut config = envelope_config([[0.0; 2]; 4]);
-        config.modulator_assignments[1][0] = 1.0;
+        config.set_amount(0, 1, DestinationId::Modulator, 1.0);
         engine.set_envelope_config(config).unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
         for _ in 0..100 {
@@ -1913,7 +2369,7 @@ mod tests {
     fn carrier_and_modulator_tails_both_control_voice_retirement() {
         let mut engine = SynthEngine::default();
         let mut config = envelope_config([[0.0, 1.0], [0.0; 2], [0.0; 2], [0.0; 2]]);
-        config.modulator_assignments[1][0] = 1.0;
+        config.set_amount(0, 1, DestinationId::Modulator, 1.0);
         engine.set_envelope_config(config).unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
         for _ in 0..100 {
@@ -1942,8 +2398,8 @@ mod tests {
         engine.set_pitch_config(pitch).unwrap();
         let mut config = constant_envelope_config(0.01);
         config.params[0].attack_s = 0.1;
-        config.tune_assignments[2][0] = 12.0;
-        config.tune_assignments[1][0] = -4.0;
+        config.set_amount(0, 2, DestinationId::Tune, 12.0);
+        config.set_amount(0, 1, DestinationId::Tune, -4.0);
         engine.set_envelope_config(config).unwrap();
         engine.handle_event(&note_on(0, 0, 60, 127));
         for _ in 0..100 {
@@ -1959,11 +2415,15 @@ mod tests {
             assert!((pitches[0].result_pitch - (midi + 8.0 * level + 1.0)).abs() < 1e-4);
         }
         assert!(engine.voices[0].envelopes[0].output() > engine.voices[1].envelopes[0].output());
-        config.tune_assignments = [[0.0; ENVELOPE_COUNT]; 4];
-        let phase = engine.voices[0].oscillators[0].phase();
+        for operator in 0..OPERATOR_COUNT {
+            for envelope in 0..ENVELOPE_COUNT {
+                config.set_amount(envelope, operator, DestinationId::Tune, 0.0);
+            }
+        }
+        let phase = engine.voices[0].phase(0);
         let history = engine.voices[0].previous_modulator_signals;
         engine.set_envelope_config(config).unwrap();
-        assert_eq!(phase, engine.voices[0].oscillators[0].phase());
+        assert_eq!(phase, engine.voices[0].phase(0));
         assert_eq!(history, engine.voices[0].previous_modulator_signals);
         engine.next_sample();
         assert_eq!(engine.voices[0].operator_pitches[0].base_pitch, 61.0);
@@ -1975,12 +2435,16 @@ mod tests {
             let mut engine = SynthEngine::default();
             engine.set_octave_ups([0.25, 0.0, 0.0, 0.0]).unwrap();
             let mut config = constant_envelope_config(0.01);
-            config.carrier_assignments = [[0.0; ENVELOPE_COUNT]; 4];
+            for operator in 0..OPERATOR_COUNT {
+                for envelope in 0..ENVELOPE_COUNT {
+                    config.set_amount(envelope, operator, DestinationId::Carrier, 0.0);
+                }
+            }
             config.params[0].attack_s = 0.01;
             if tune_only {
-                config.tune_assignments[0][0] = 12.0;
+                config.set_amount(0, 0, DestinationId::Tune, 12.0);
             } else {
-                config.octave_assignments[0][0] = 1.0;
+                config.set_amount(0, 0, DestinationId::Octave, 1.0);
             }
             engine.set_envelope_config(config).unwrap();
             engine.handle_event(&note_on(0, 0, 60, 127));
@@ -2023,7 +2487,7 @@ mod tests {
     fn octave_envelope_changes_the_oscillator_crossfade() {
         let mut engine = SynthEngine::default();
         let mut config = constant_envelope_config(0.01);
-        config.octave_assignments[0][0] = 1.0;
+        config.set_amount(0, 0, DestinationId::Octave, 1.0);
         engine.set_envelope_config(config).unwrap();
         engine.handle_event(&note_on(0, 0, 69, 127));
         assert_eq!(engine.next_sample(), 0.0);
@@ -2035,17 +2499,22 @@ mod tests {
     fn extreme_modulation_with_feedback_remains_finite() {
         let mut engine = SynthEngine::default();
         let mut config = constant_envelope_config(0.005);
-        config.carrier_assignments = [[1.0, 1.0, 0.0, 0.0]; 4];
-        config.modulator_assignments = [[1.0, 1.0, 0.0, 0.0]; 4];
+        for operator in 0..OPERATOR_COUNT {
+            for envelope in 0..2 {
+                config.set_amount(envelope, operator, DestinationId::Carrier, 1.0);
+                config.set_amount(envelope, operator, DestinationId::Modulator, 1.0);
+            }
+        }
         engine.set_envelope_config(config).unwrap();
         engine.set_modulator_amplitudes([1.0; 4]).unwrap();
-        engine
-            .set_routing_matrix(OperatorRoutingMatrix {
-                tune: [[1.0; 4]; 4],
-                octave: [[1.0; 4]; 4],
-                ..OperatorRoutingMatrix::default()
-            })
-            .unwrap();
+        let mut routing = OperatorRoutingMatrix::default();
+        for source in 0..OPERATOR_COUNT {
+            for operator in 0..OPERATOR_COUNT {
+                routing.set_amount(source, operator, DestinationId::Tune, 1.0);
+                routing.set_amount(source, operator, DestinationId::Octave, 1.0);
+            }
+        }
+        engine.set_routing_matrix(routing).unwrap();
         engine.handle_event(&note_on(0, 0, 127, 127));
         for _ in 0..10_000 {
             assert!(engine.next_sample().is_finite());

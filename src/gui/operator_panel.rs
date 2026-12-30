@@ -1,6 +1,7 @@
 use super::{Ctx, MainKnobRange, assignment, operator_knob};
+use crate::dsp::destination::DestinationId;
 use crate::operator_coordinates::CoordinateMode;
-use crate::plugin::{OperatorPitchReference, OrbitFmParamsParamId as P};
+use crate::plugin::{OperatorPitchReference, OrbitFmParamsParamId as P, bindings};
 use truce::prelude::*;
 
 fn selected_reference_index(
@@ -150,15 +151,17 @@ pub(super) fn operator_panel(
     ids: [P; 7],
     frame: &crate::visualization::PitchSnapshotFrame,
 ) {
-    let [
-        reference,
-        coordinate_mode,
-        modulator,
-        tune,
-        octave,
-        xy_x,
-        xy_y,
-    ] = ids;
+    let [reference, coordinate_mode, ..] = ids;
+    let modulator = bindings::base_param(operator, DestinationId::Modulator)
+        .expect("modulator destination has a base control");
+    let tune = bindings::base_param(operator, DestinationId::Tune)
+        .expect("Tune destination has a base control");
+    let octave = bindings::base_param(operator, DestinationId::Octave)
+        .expect("Octave destination has a base control");
+    let xy_x =
+        bindings::base_param(operator, DestinationId::X).expect("X destination has a base control");
+    let xy_y =
+        bindings::base_param(operator, DestinationId::Y).expect("Y destination has a base control");
     let stroke = if assignment::is_operator_highlighted(ui.ctx(), operator) {
         egui::Stroke::new(2.0_f32, assignment::operator_color(operator))
     } else {
@@ -178,12 +181,32 @@ pub(super) fn operator_panel(
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let coordinate_knobs = match mode {
                         CoordinateMode::TuneOctave => [
-                            (tune, "Tune", MainKnobRange::Pitch, assignment::TUNE),
-                            (octave, "Octave", MainKnobRange::Unit, assignment::OCTAVE),
+                            (
+                                tune,
+                                DestinationId::Tune.metadata().panel_label,
+                                MainKnobRange::Pitch,
+                                DestinationId::Tune,
+                            ),
+                            (
+                                octave,
+                                DestinationId::Octave.metadata().panel_label,
+                                MainKnobRange::Unit,
+                                DestinationId::Octave,
+                            ),
                         ],
                         CoordinateMode::Xy => [
-                            (xy_x, "X", MainKnobRange::Coordinate, assignment::TUNE),
-                            (xy_y, "Y", MainKnobRange::Coordinate, assignment::OCTAVE),
+                            (
+                                xy_x,
+                                DestinationId::X.metadata().panel_label,
+                                MainKnobRange::Coordinate,
+                                DestinationId::X,
+                            ),
+                            (
+                                xy_y,
+                                DestinationId::Y.metadata().panel_label,
+                                MainKnobRange::Coordinate,
+                                DestinationId::Y,
+                            ),
                         ],
                     };
                     let knobs = [
@@ -191,9 +214,9 @@ pub(super) fn operator_panel(
                         coordinate_knobs[1],
                         (
                             modulator,
-                            "Mod",
+                            DestinationId::Modulator.metadata().panel_label,
                             MainKnobRange::Bipolar,
-                            assignment::MODULATOR,
+                            DestinationId::Modulator,
                         ),
                     ];
                     for (id, label, range, destination) in knobs {
@@ -204,13 +227,15 @@ pub(super) fn operator_panel(
                         let offset = frame.displayed_voice.and_then(|_| {
                             assignment::target_has_assignment(state, target).then(|| {
                                 match destination {
-                                    assignment::TUNE => {
+                                    DestinationId::Tune | DestinationId::X => {
                                         frame.first_coordinate_modulations[operator]
                                     }
-                                    assignment::OCTAVE => {
+                                    DestinationId::Octave | DestinationId::Y => {
                                         frame.second_coordinate_modulations[operator]
                                     }
-                                    assignment::MODULATOR => frame.modulator_modulations[operator],
+                                    DestinationId::Modulator => {
+                                        frame.modulator_modulations[operator]
+                                    }
                                     _ => 0.0,
                                 }
                             })

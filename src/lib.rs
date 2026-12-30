@@ -36,6 +36,7 @@ mod tests {
         OperatorCoordinateMode, OperatorPitchReference, OrbitFm, OrbitFmParams,
         OrbitFmParamsParamId as P,
     };
+    use crate::dsp::destination::{DestinationId, ModulationSource};
     use truce::params::FloatParamReadF32;
     use truce::prelude::PluginExport;
     use truce::prelude::{Event, EventBody, EventList};
@@ -972,13 +973,24 @@ mod tests {
                     params.route_1_to_0_y.set_value(xy_amount);
                 }
             }
-            // Tune/Octave flags use destinations 2 and 3; X/Y use 4 and 5.
+            let tune_octave_destination = [DestinationId::Tune, DestinationId::Octave][slot];
+            let xy_destination = [DestinationId::X, DestinationId::Y][slot];
             if envelope {
-                params.set_assignment_flag(0, 0, 2 + slot, true);
-                params.set_assignment_flag(0, 0, 4 + slot, true);
+                params.set_assignment_flag(
+                    ModulationSource::Envelope(0),
+                    0,
+                    tune_octave_destination,
+                    true,
+                );
+                params.set_assignment_flag(ModulationSource::Envelope(0), 0, xy_destination, true);
             } else {
-                params.set_operator_assignment_flag(1, 0, slot, true);
-                params.set_operator_assignment_flag(1, 0, 2 + slot, true);
+                params.set_assignment_flag(
+                    ModulationSource::Operator(1),
+                    0,
+                    tune_octave_destination,
+                    true,
+                );
+                params.set_assignment_flag(ModulationSource::Operator(1), 0, xy_destination, true);
             }
             let mut runner = BlockRunner::<OrbitFm>::new(&params).sample_rate(48_000.0);
             let mut events = EventList::with_capacity(1);
@@ -1041,11 +1053,27 @@ mod tests {
                     "envelope={envelope}, second_slot={second_slot}, xy={xy}"
                 );
                 if envelope {
-                    assert!(params.assignment_flag(0, 0, 2 + slot));
-                    assert!(params.assignment_flag(0, 0, 4 + slot));
+                    assert!(params.assignment_flag(
+                        ModulationSource::Envelope(0),
+                        0,
+                        tune_octave_destination
+                    ));
+                    assert!(params.assignment_flag(
+                        ModulationSource::Envelope(0),
+                        0,
+                        xy_destination
+                    ));
                 } else {
-                    assert!(params.operator_assignment_flag(1, 0, slot));
-                    assert!(params.operator_assignment_flag(1, 0, 2 + slot));
+                    assert!(params.assignment_flag(
+                        ModulationSource::Operator(1),
+                        0,
+                        tune_octave_destination
+                    ));
+                    assert!(params.assignment_flag(
+                        ModulationSource::Operator(1),
+                        0,
+                        xy_destination
+                    ));
                 }
             }
         }
@@ -1651,17 +1679,84 @@ mod tests {
         source.params().route_0_to_3_y.set_value(-532.0);
         source.params().env2_op1_x.set_value(123.5);
         source.params().env3_op0_y.set_value(-400.25);
-        source.params().set_operator_assignment_flag(3, 3, 1, true);
-        source.params().set_operator_assignment_flag(0, 1, 0, true);
-        source.params().set_operator_assignment_flag(0, 1, 1, true);
-        source.params().set_operator_assignment_flag(2, 1, 2, true);
-        source.params().set_operator_assignment_flag(0, 3, 3, true);
-        source.params().set_assignment_flag(0, 0, 0, true);
-        source.params().set_assignment_flag(0, 1, 0, true);
-        source.params().set_assignment_flag(0, 1, 1, true);
-        source.params().set_assignment_flag(3, 3, 0, true);
-        source.params().set_assignment_flag(2, 1, 4, true);
-        source.params().set_assignment_flag(3, 0, 5, true);
+        source.params().set_assignment_flag(
+            ModulationSource::Operator(3),
+            3,
+            DestinationId::Octave,
+            true,
+        );
+        source.params().set_assignment_flag(
+            ModulationSource::Operator(0),
+            1,
+            DestinationId::Tune,
+            true,
+        );
+        source.params().set_assignment_flag(
+            ModulationSource::Operator(0),
+            1,
+            DestinationId::Octave,
+            true,
+        );
+        source.params().set_assignment_flag(
+            ModulationSource::Operator(2),
+            1,
+            DestinationId::X,
+            true,
+        );
+        source.params().set_assignment_flag(
+            ModulationSource::Operator(0),
+            3,
+            DestinationId::Y,
+            true,
+        );
+        source.params().set_assignment_flag(
+            ModulationSource::Operator(1),
+            2,
+            DestinationId::X,
+            true,
+        );
+        source.params().set_assignment_flag(
+            ModulationSource::Operator(1),
+            2,
+            DestinationId::Y,
+            true,
+        );
+        source.params().set_assignment_flag(
+            ModulationSource::Envelope(0),
+            0,
+            DestinationId::Carrier,
+            true,
+        );
+        source.params().set_assignment_flag(
+            ModulationSource::Envelope(0),
+            1,
+            DestinationId::Carrier,
+            true,
+        );
+        source.params().set_assignment_flag(
+            ModulationSource::Envelope(0),
+            1,
+            DestinationId::Modulator,
+            true,
+        );
+        source.params().set_assignment_flag(
+            ModulationSource::Envelope(3),
+            3,
+            DestinationId::Carrier,
+            true,
+        );
+        source.params().set_assignment_flag(
+            ModulationSource::Envelope(2),
+            1,
+            DestinationId::X,
+            true,
+        );
+        source.params().set_assignment_flag(
+            ModulationSource::Envelope(3),
+            0,
+            DestinationId::Y,
+            true,
+        );
         let state = truce::core::state::snapshot_plugin(&source);
 
         let mut restored = Plugin::create();
@@ -1717,20 +1812,105 @@ mod tests {
         assert_eq!(restored.params().env3_op0_y.read(), -400.25);
         assert_eq!(restored.params().route_2_to_1_tune.read(), 0.0);
         assert_eq!(restored.params().env2_op1_tune.read(), 0.0);
-        assert!(restored.params().operator_assignment_flag(3, 3, 1));
-        assert!(restored.params().operator_assignment_flag(0, 1, 0));
-        assert!(restored.params().operator_assignment_flag(0, 1, 1));
-        assert!(restored.params().operator_assignment_flag(2, 1, 2));
-        assert!(restored.params().operator_assignment_flag(0, 3, 3));
-        assert!(!restored.params().operator_assignment_flag(2, 1, 0));
-        assert!(!restored.params().operator_assignment_flag(3, 3, 0));
-        assert!(restored.params().assignment_flag(0, 0, 0));
-        assert!(restored.params().assignment_flag(0, 1, 0));
-        assert!(restored.params().assignment_flag(0, 1, 1));
-        assert!(restored.params().assignment_flag(3, 3, 0));
-        assert!(restored.params().assignment_flag(2, 1, 4));
-        assert!(restored.params().assignment_flag(3, 0, 5));
-        assert!(!restored.params().assignment_flag(2, 1, 2));
-        assert!(!restored.params().assignment_flag(3, 0, 3));
+        assert!(restored.params().assignment_flag(
+            ModulationSource::Operator(3),
+            3,
+            DestinationId::Octave
+        ));
+        assert!(restored.params().assignment_flag(
+            ModulationSource::Operator(0),
+            1,
+            DestinationId::Tune
+        ));
+        assert!(restored.params().assignment_flag(
+            ModulationSource::Operator(0),
+            1,
+            DestinationId::Octave
+        ));
+        assert!(restored.params().assignment_flag(
+            ModulationSource::Operator(2),
+            1,
+            DestinationId::X
+        ));
+        assert!(restored.params().assignment_flag(
+            ModulationSource::Operator(0),
+            3,
+            DestinationId::Y
+        ));
+        assert!(restored.params().assignment_flag(
+            ModulationSource::Operator(1),
+            2,
+            DestinationId::X
+        ));
+        assert!(restored.params().assignment_flag(
+            ModulationSource::Operator(1),
+            2,
+            DestinationId::Y
+        ));
+        assert!(!restored.params().assignment_flag(
+            ModulationSource::Operator(2),
+            1,
+            DestinationId::Tune
+        ));
+        assert!(!restored.params().assignment_flag(
+            ModulationSource::Operator(3),
+            3,
+            DestinationId::Tune
+        ));
+        assert!(!restored.params().assignment_flag(
+            ModulationSource::Operator(2),
+            1,
+            DestinationId::Octave
+        ));
+        assert!(!restored.params().assignment_flag(
+            ModulationSource::Operator(2),
+            0,
+            DestinationId::X
+        ));
+        assert!(!restored.params().assignment_flag(
+            ModulationSource::Operator(2),
+            0,
+            DestinationId::Y
+        ));
+        assert!(restored.params().assignment_flag(
+            ModulationSource::Envelope(0),
+            0,
+            DestinationId::Carrier
+        ));
+        assert!(restored.params().assignment_flag(
+            ModulationSource::Envelope(0),
+            1,
+            DestinationId::Carrier
+        ));
+        assert!(restored.params().assignment_flag(
+            ModulationSource::Envelope(0),
+            1,
+            DestinationId::Modulator
+        ));
+        assert!(restored.params().assignment_flag(
+            ModulationSource::Envelope(3),
+            3,
+            DestinationId::Carrier
+        ));
+        assert!(restored.params().assignment_flag(
+            ModulationSource::Envelope(2),
+            1,
+            DestinationId::X
+        ));
+        assert!(restored.params().assignment_flag(
+            ModulationSource::Envelope(3),
+            0,
+            DestinationId::Y
+        ));
+        assert!(!restored.params().assignment_flag(
+            ModulationSource::Envelope(2),
+            1,
+            DestinationId::Tune
+        ));
+        assert!(!restored.params().assignment_flag(
+            ModulationSource::Envelope(3),
+            0,
+            DestinationId::Octave
+        ));
     }
 }

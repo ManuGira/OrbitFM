@@ -4,6 +4,10 @@ use truce::params::ParamRange;
 use truce::prelude::*;
 use truce_egui::EguiEditor;
 
+use crate::dsp::{
+    destination::{DestinationId, ModulationSource},
+    operator_kind::OperatorKind,
+};
 use crate::plugin::{OrbitFmParams, OrbitFmParamsParamId as P};
 use crate::visualization::PitchSnapshot;
 use crate::{dsp::operator_pitch::PitchConfigError, plugin::operator_pitch_config};
@@ -116,267 +120,27 @@ static TUNE_AMOUNT_SCALE: LazyLock<widgets::StepScale> =
     LazyLock::new(|| linear_step_scale(&TUNE_AMOUNT_VALUES, -128.0, 128.0));
 static XY_AMOUNT_SCALE: LazyLock<widgets::StepScale> =
     LazyLock::new(|| linear_step_scale(&XY_AMOUNT_VALUES, -532.0, 532.0));
-const MODULATION_ROWS: [(&str, [Option<P>; 16]); 8] = [
-    (
-        "Op 0",
-        [
-            None,
-            None,
-            Some(P::Route0To0Tune),
-            Some(P::Route0To0Octave),
-            None,
-            None,
-            Some(P::Route0To1Tune),
-            Some(P::Route0To1Octave),
-            None,
-            None,
-            Some(P::Route0To2Tune),
-            Some(P::Route0To2Octave),
-            None,
-            None,
-            Some(P::Route0To3Tune),
-            Some(P::Route0To3Octave),
-        ],
-    ),
-    (
-        "Op 1",
-        [
-            None,
-            None,
-            Some(P::Route1To0Tune),
-            Some(P::Route1To0Octave),
-            None,
-            None,
-            Some(P::Route1To1Tune),
-            Some(P::Route1To1Octave),
-            None,
-            None,
-            Some(P::Route1To2Tune),
-            Some(P::Route1To2Octave),
-            None,
-            None,
-            Some(P::Route1To3Tune),
-            Some(P::Route1To3Octave),
-        ],
-    ),
-    (
-        "Op 2",
-        [
-            None,
-            None,
-            Some(P::Route2To0Tune),
-            Some(P::Route2To0Octave),
-            None,
-            None,
-            Some(P::Route2To1Tune),
-            Some(P::Route2To1Octave),
-            None,
-            None,
-            Some(P::Route2To2Tune),
-            Some(P::Route2To2Octave),
-            None,
-            None,
-            Some(P::Route2To3Tune),
-            Some(P::Route2To3Octave),
-        ],
-    ),
-    (
-        "Op 3",
-        [
-            None,
-            None,
-            Some(P::Route3To0Tune),
-            Some(P::Route3To0Octave),
-            None,
-            None,
-            Some(P::Route3To1Tune),
-            Some(P::Route3To1Octave),
-            None,
-            None,
-            Some(P::Route3To2Tune),
-            Some(P::Route3To2Octave),
-            None,
-            None,
-            Some(P::Route3To3Tune),
-            Some(P::Route3To3Octave),
-        ],
-    ),
-    (
-        "Env 0",
-        [
-            Some(P::Env0Op0Carrier),
-            Some(P::Env0Op0Modulator),
-            Some(P::Env0Op0Tune),
-            Some(P::Env0Op0Octave),
-            Some(P::Env0Op1Carrier),
-            Some(P::Env0Op1Modulator),
-            Some(P::Env0Op1Tune),
-            Some(P::Env0Op1Octave),
-            Some(P::Env0Op2Carrier),
-            Some(P::Env0Op2Modulator),
-            Some(P::Env0Op2Tune),
-            Some(P::Env0Op2Octave),
-            Some(P::Env0Op3Carrier),
-            Some(P::Env0Op3Modulator),
-            Some(P::Env0Op3Tune),
-            Some(P::Env0Op3Octave),
-        ],
-    ),
-    (
-        "Env 1",
-        [
-            Some(P::Env1Op0Carrier),
-            Some(P::Env1Op0Modulator),
-            Some(P::Env1Op0Tune),
-            Some(P::Env1Op0Octave),
-            Some(P::Env1Op1Carrier),
-            Some(P::Env1Op1Modulator),
-            Some(P::Env1Op1Tune),
-            Some(P::Env1Op1Octave),
-            Some(P::Env1Op2Carrier),
-            Some(P::Env1Op2Modulator),
-            Some(P::Env1Op2Tune),
-            Some(P::Env1Op2Octave),
-            Some(P::Env1Op3Carrier),
-            Some(P::Env1Op3Modulator),
-            Some(P::Env1Op3Tune),
-            Some(P::Env1Op3Octave),
-        ],
-    ),
-    (
-        "Env 2",
-        [
-            Some(P::Env2Op0Carrier),
-            Some(P::Env2Op0Modulator),
-            Some(P::Env2Op0Tune),
-            Some(P::Env2Op0Octave),
-            Some(P::Env2Op1Carrier),
-            Some(P::Env2Op1Modulator),
-            Some(P::Env2Op1Tune),
-            Some(P::Env2Op1Octave),
-            Some(P::Env2Op2Carrier),
-            Some(P::Env2Op2Modulator),
-            Some(P::Env2Op2Tune),
-            Some(P::Env2Op2Octave),
-            Some(P::Env2Op3Carrier),
-            Some(P::Env2Op3Modulator),
-            Some(P::Env2Op3Tune),
-            Some(P::Env2Op3Octave),
-        ],
-    ),
-    (
-        "Env 3",
-        [
-            Some(P::Env3Op0Carrier),
-            Some(P::Env3Op0Modulator),
-            Some(P::Env3Op0Tune),
-            Some(P::Env3Op0Octave),
-            Some(P::Env3Op1Carrier),
-            Some(P::Env3Op1Modulator),
-            Some(P::Env3Op1Tune),
-            Some(P::Env3Op1Octave),
-            Some(P::Env3Op2Carrier),
-            Some(P::Env3Op2Modulator),
-            Some(P::Env3Op2Tune),
-            Some(P::Env3Op2Octave),
-            Some(P::Env3Op3Carrier),
-            Some(P::Env3Op3Modulator),
-            Some(P::Env3Op3Tune),
-            Some(P::Env3Op3Octave),
-        ],
-    ),
-];
-
-/// X and Y amount parameters used instead of the Tune and Octave columns for an
-/// operator in X/Y mode, indexed by source row then destination operator.
-const XY_MODULATION_ROWS: [[(P, P); 4]; 8] = [
-    [
-        (P::Route0To0X, P::Route0To0Y),
-        (P::Route0To1X, P::Route0To1Y),
-        (P::Route0To2X, P::Route0To2Y),
-        (P::Route0To3X, P::Route0To3Y),
-    ],
-    [
-        (P::Route1To0X, P::Route1To0Y),
-        (P::Route1To1X, P::Route1To1Y),
-        (P::Route1To2X, P::Route1To2Y),
-        (P::Route1To3X, P::Route1To3Y),
-    ],
-    [
-        (P::Route2To0X, P::Route2To0Y),
-        (P::Route2To1X, P::Route2To1Y),
-        (P::Route2To2X, P::Route2To2Y),
-        (P::Route2To3X, P::Route2To3Y),
-    ],
-    [
-        (P::Route3To0X, P::Route3To0Y),
-        (P::Route3To1X, P::Route3To1Y),
-        (P::Route3To2X, P::Route3To2Y),
-        (P::Route3To3X, P::Route3To3Y),
-    ],
-    [
-        (P::Env0Op0X, P::Env0Op0Y),
-        (P::Env0Op1X, P::Env0Op1Y),
-        (P::Env0Op2X, P::Env0Op2Y),
-        (P::Env0Op3X, P::Env0Op3Y),
-    ],
-    [
-        (P::Env1Op0X, P::Env1Op0Y),
-        (P::Env1Op1X, P::Env1Op1Y),
-        (P::Env1Op2X, P::Env1Op2Y),
-        (P::Env1Op3X, P::Env1Op3Y),
-    ],
-    [
-        (P::Env2Op0X, P::Env2Op0Y),
-        (P::Env2Op1X, P::Env2Op1Y),
-        (P::Env2Op2X, P::Env2Op2Y),
-        (P::Env2Op3X, P::Env2Op3Y),
-    ],
-    [
-        (P::Env3Op0X, P::Env3Op0Y),
-        (P::Env3Op1X, P::Env3Op1Y),
-        (P::Env3Op2X, P::Env3Op2Y),
-        (P::Env3Op3X, P::Env3Op3Y),
-    ],
-];
-
-/// The parameter for a source row and destination operator column, where `slot`
-/// is carrier, modulator, first coordinate (Tune or X) or second (Octave or Y).
-fn modulation_param(
-    row: usize,
-    operator: usize,
-    slot: usize,
-    mode: crate::operator_coordinates::CoordinateMode,
-) -> Option<P> {
-    match (mode, slot) {
-        (crate::operator_coordinates::CoordinateMode::Xy, 2) => {
-            Some(XY_MODULATION_ROWS[row][operator].0)
-        }
-        (crate::operator_coordinates::CoordinateMode::Xy, 3) => {
-            Some(XY_MODULATION_ROWS[row][operator].1)
-        }
-        _ => MODULATION_ROWS[row].1[operator * 4 + slot],
-    }
-}
-
 /// Discrete values of a modulation amount knob, matching its host range.
 #[cfg(test)]
-fn amount_values(mode: crate::operator_coordinates::CoordinateMode, slot: usize) -> &'static [f64] {
-    match (mode, slot) {
-        (crate::operator_coordinates::CoordinateMode::TuneOctave, 2) => &TUNE_AMOUNT_VALUES,
-        (crate::operator_coordinates::CoordinateMode::Xy, 2 | 3) => &XY_AMOUNT_VALUES,
-        _ => &MATRIX_VALUES,
+fn amount_values(destination: DestinationId) -> &'static [f64] {
+    let metadata = destination.metadata();
+    if destination == DestinationId::Tune {
+        &TUNE_AMOUNT_VALUES
+    } else if metadata.amount_step == 0.1 && metadata.amount_range == (-532.0, 532.0) {
+        &XY_AMOUNT_VALUES
+    } else {
+        &MATRIX_VALUES
     }
 }
 
-fn amount_step_scale(
-    mode: crate::operator_coordinates::CoordinateMode,
-    slot: usize,
-) -> &'static widgets::StepScale {
-    match (mode, slot) {
-        (crate::operator_coordinates::CoordinateMode::TuneOctave, 2) => &TUNE_AMOUNT_SCALE,
-        (crate::operator_coordinates::CoordinateMode::Xy, 2 | 3) => &XY_AMOUNT_SCALE,
-        _ => &MATRIX_SCALE,
+fn amount_step_scale(destination: DestinationId) -> &'static widgets::StepScale {
+    let metadata = destination.metadata();
+    if destination == DestinationId::Tune {
+        &TUNE_AMOUNT_SCALE
+    } else if metadata.amount_step == 0.1 && metadata.amount_range == (-532.0, 532.0) {
+        &XY_AMOUNT_SCALE
+    } else {
+        &MATRIX_SCALE
     }
 }
 
@@ -443,13 +207,13 @@ fn main_knob_spec(
 /// Tune amounts in Tune/Octave mode.
 fn amount_knob_spec(
     ui: &egui::Ui,
-    mode: crate::operator_coordinates::CoordinateMode,
-    slot: usize,
+    destination: DestinationId,
     active_arc_color: egui::Color32,
 ) -> KnobSpec {
-    let step_scale = amount_step_scale(mode, slot);
-    let is_tune_amount =
-        mode == crate::operator_coordinates::CoordinateMode::TuneOctave && slot == assignment::TUNE;
+    let step_scale = amount_step_scale(destination);
+    let is_tune_amount = destination == DestinationId::Tune
+        && crate::plugin::bindings::base_param_unit(destination)
+            == truce::params::ParamUnit::Semitones;
     let mut style = knob_style(ui);
     style.active_arc_color = active_arc_color;
     if is_tune_amount {
@@ -579,25 +343,40 @@ fn modulation_matrix(ui: &mut egui::Ui, state: &Ctx) {
                     ui.label("Source");
                     for operator in 0..4 {
                         let mode = coordinate_mode(state, operator);
-                        let (first, second) = coordinate_labels(mode);
-                        ui.label(format!("Op {operator}\nCarrier"));
-                        ui.label(format!("Op {operator}\nMod"));
-                        ui.label(format!("Op {operator}\n{first}"));
-                        ui.label(format!("Op {operator}\n{second}"));
+                        for destination in OperatorKind::Sine.matrix_destinations(mode) {
+                            ui.label(format!(
+                                "Op {operator}\n{}",
+                                destination.metadata().matrix_label
+                            ));
+                        }
                     }
                     ui.end_row();
-                    for (row, (label, _)) in MODULATION_ROWS.iter().enumerate() {
-                        ui.label(*label);
+                    let sources = (0..4)
+                        .map(ModulationSource::Operator)
+                        .chain((0..4).map(ModulationSource::Envelope));
+                    for source in sources {
+                        let label = match source {
+                            ModulationSource::Operator(index) => format!("Op {index}"),
+                            ModulationSource::Envelope(index) => format!("Env {index}"),
+                        };
+                        ui.label(label);
                         for operator in 0..4 {
                             let mode = coordinate_mode(state, operator);
-                            for slot in 0..4 {
-                                if let Some(id) = modulation_param(row, operator, slot, mode) {
-                                    let active_color = if row < 4 {
-                                        assignment::operator_color(row)
-                                    } else {
-                                        assignment::envelope_color(row - 4)
+                            for destination in OperatorKind::Sine.matrix_destinations(mode) {
+                                if let Some(id) = crate::plugin::bindings::amount_param(
+                                    source,
+                                    operator,
+                                    destination,
+                                ) {
+                                    let active_color = match source {
+                                        ModulationSource::Operator(index) => {
+                                            assignment::operator_color(index)
+                                        }
+                                        ModulationSource::Envelope(index) => {
+                                            assignment::envelope_color(index)
+                                        }
                                     };
-                                    let spec = amount_knob_spec(ui, mode, slot, active_color);
+                                    let spec = amount_knob_spec(ui, destination, active_color);
                                     ui.add(
                                         widgets::Knob::new(state, id, spec.step_scale, spec.arcs())
                                             .style(spec.style),
@@ -628,15 +407,6 @@ fn coordinate_mode(state: &Ctx, operator: usize) -> crate::operator_coordinates:
         crate::plugin::OperatorCoordinateMode::Xy => {
             crate::operator_coordinates::CoordinateMode::Xy
         }
-    }
-}
-
-fn coordinate_labels(
-    mode: crate::operator_coordinates::CoordinateMode,
-) -> (&'static str, &'static str) {
-    match mode {
-        crate::operator_coordinates::CoordinateMode::TuneOctave => ("Tune", "Octave"),
-        crate::operator_coordinates::CoordinateMode::Xy => ("X (st)", "Y (st)"),
     }
 }
 
@@ -1334,8 +1104,6 @@ mod tests {
 
     #[test]
     fn knob_presets_apply_fractional_arc_only_to_pitch_and_tune_amounts() {
-        use crate::operator_coordinates::CoordinateMode;
-
         let context = egui::Context::default();
         let _output = context.run_ui(Default::default(), |ui| {
             let pitch = main_knob_spec(ui, MainKnobRange::Pitch, None);
@@ -1346,24 +1114,18 @@ mod tests {
             assert_eq!(unit.style.value_format, widgets::ValueFormat::Host);
 
             let tune_color = egui::Color32::RED;
-            let tune =
-                amount_knob_spec(ui, CoordinateMode::TuneOctave, assignment::TUNE, tune_color);
+            let tune = amount_knob_spec(ui, DestinationId::Tune, tune_color);
             assert_eq!(tune.arcs().len(), 2);
             assert_eq!(tune.style.value_format, widgets::ValueFormat::Decimals(2));
             assert_eq!(tune.style.active_arc_color, tune_color);
 
-            let octave = amount_knob_spec(
-                ui,
-                CoordinateMode::TuneOctave,
-                assignment::OCTAVE,
-                tune_color,
-            );
+            let octave = amount_knob_spec(ui, DestinationId::Octave, tune_color);
             assert_eq!(octave.arcs().len(), 1);
             assert_eq!(octave.style.value_format, widgets::ValueFormat::Host);
 
-            let xy_tune = amount_knob_spec(ui, CoordinateMode::Xy, assignment::TUNE, tune_color);
-            assert_eq!(xy_tune.arcs().len(), 1);
-            assert_eq!(xy_tune.style.value_format, widgets::ValueFormat::Host);
+            let xy_amount = amount_knob_spec(ui, DestinationId::X, tune_color);
+            assert_eq!(xy_amount.arcs().len(), 1);
+            assert_eq!(xy_amount.style.value_format, widgets::ValueFormat::Host);
         });
     }
 
@@ -1374,9 +1136,12 @@ mod tests {
         let context = egui::Context::default();
         let state = test_support::layout_test_context();
         state.params().tune_pitch_0.set_value(64.0);
-        state
-            .params()
-            .set_assignment_flag(0, 0, assignment::TUNE, true);
+        state.params().set_assignment_flag(
+            ModulationSource::Envelope(0),
+            0,
+            DestinationId::Tune,
+            true,
+        );
         state.params().pitch_snapshot.publish(&PitchSnapshotFrame {
             displayed_voice: Some(0),
             active_voices: [
@@ -1586,18 +1351,49 @@ mod tests {
                 P::Env3Op3Octave,
             ],
         ];
-        for (row, (_, cells)) in MODULATION_ROWS.iter().enumerate() {
+        for row in 0..8 {
+            let source = if row < 4 {
+                ModulationSource::Operator(row)
+            } else {
+                ModulationSource::Envelope(row - 4)
+            };
             for operator in 0..4 {
+                let destinations = OperatorKind::Sine
+                    .matrix_destinations(crate::operator_coordinates::CoordinateMode::TuneOctave);
                 if row < 4 {
-                    assert_eq!(cells[4 * operator], None);
-                    assert_eq!(cells[4 * operator + 1], None);
-                    assert_eq!(cells[4 * operator + 2], Some(routing[row][operator].0));
-                    assert_eq!(cells[4 * operator + 3], Some(routing[row][operator].1));
+                    assert_eq!(
+                        crate::plugin::bindings::amount_param(source, operator, destinations[0]),
+                        None
+                    );
+                    assert_eq!(
+                        crate::plugin::bindings::amount_param(source, operator, destinations[1]),
+                        None
+                    );
+                    assert_eq!(
+                        crate::plugin::bindings::amount_param(source, operator, destinations[2]),
+                        Some(routing[row][operator].0)
+                    );
+                    assert_eq!(
+                        crate::plugin::bindings::amount_param(source, operator, destinations[3]),
+                        Some(routing[row][operator].1)
+                    );
                 } else {
-                    assert_eq!(cells[4 * operator], Some(carriers[row - 4][operator]));
-                    assert_eq!(cells[4 * operator + 1], Some(modulators[row - 4][operator]));
-                    assert_eq!(cells[4 * operator + 2], Some(tunes[row - 4][operator]));
-                    assert_eq!(cells[4 * operator + 3], Some(octaves[row - 4][operator]));
+                    assert_eq!(
+                        crate::plugin::bindings::amount_param(source, operator, destinations[0]),
+                        Some(carriers[row - 4][operator])
+                    );
+                    assert_eq!(
+                        crate::plugin::bindings::amount_param(source, operator, destinations[1]),
+                        Some(modulators[row - 4][operator])
+                    );
+                    assert_eq!(
+                        crate::plugin::bindings::amount_param(source, operator, destinations[2]),
+                        Some(tunes[row - 4][operator])
+                    );
+                    assert_eq!(
+                        crate::plugin::bindings::amount_param(source, operator, destinations[3]),
+                        Some(octaves[row - 4][operator])
+                    );
                 }
             }
         }
@@ -1748,9 +1544,21 @@ mod tests {
             }
         }
 
-        let ids: Vec<_> = MODULATION_ROWS
-            .iter()
-            .flat_map(|(_, cells)| cells.iter().flatten().copied())
+        let ids: Vec<_> = (0..4)
+            .map(ModulationSource::Operator)
+            .chain((0..4).map(ModulationSource::Envelope))
+            .flat_map(|source| {
+                (0..4).flat_map(move |operator| {
+                    OperatorKind::Sine
+                        .matrix_destinations(
+                            crate::operator_coordinates::CoordinateMode::TuneOctave,
+                        )
+                        .into_iter()
+                        .filter_map(move |destination| {
+                            crate::plugin::bindings::amount_param(source, operator, destination)
+                        })
+                })
+            })
             .collect();
         let before: Vec<_> = ids.iter().map(|id| state.get_param(*id)).collect();
         drag_matrix_cell(&context, &state, egui::pos2(points[32].x, points[0].y));

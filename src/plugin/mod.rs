@@ -1,3 +1,4 @@
+pub(crate) mod bindings;
 mod parameters;
 
 #[cfg(all(debug_assertions, feature = "standalone", feature = "debug-sequencer"))]
@@ -14,7 +15,7 @@ use truce::prelude::{
     ProcessStatus,
 };
 
-use crate::dsp::{envelope::EnvParam, envelope_config::EnvelopeConfig};
+use crate::dsp::envelope_config::EnvelopeConfig;
 use crate::dsp::{
     operator_pitch::{OPERATOR_COUNT, OperatorPitchConfig, OperatorPitchSetting, PitchReference},
     operator_routing::OperatorRoutingMatrix,
@@ -26,308 +27,11 @@ use crate::spiral::SPIRAL_MAX_RADIUS;
 pub struct OrbitFm;
 
 fn envelope_config(params: &OrbitFmParams) -> EnvelopeConfig {
-    let param = |attack: &truce::prelude::FloatParam,
-                 decay: &truce::prelude::FloatParam,
-                 sustain: &truce::prelude::FloatParam,
-                 release: &truce::prelude::FloatParam| EnvParam {
-        attack_s: attack.read(),
-        decay_s: decay.read(),
-        sustain: sustain.read(),
-        release_s: release.read(),
-    };
-    EnvelopeConfig {
-        params: [
-            param(
-                &params.env0_attack,
-                &params.env0_decay,
-                &params.env0_sustain,
-                &params.env0_release,
-            ),
-            param(
-                &params.env1_attack,
-                &params.env1_decay,
-                &params.env1_sustain,
-                &params.env1_release,
-            ),
-            param(
-                &params.env2_attack,
-                &params.env2_decay,
-                &params.env2_sustain,
-                &params.env2_release,
-            ),
-            param(
-                &params.env3_attack,
-                &params.env3_decay,
-                &params.env3_sustain,
-                &params.env3_release,
-            ),
-        ],
-        carrier_assignments: [
-            [
-                params.env0_op0_carrier.read(),
-                params.env1_op0_carrier.read(),
-                params.env2_op0_carrier.read(),
-                params.env3_op0_carrier.read(),
-            ],
-            [
-                params.env0_op1_carrier.read(),
-                params.env1_op1_carrier.read(),
-                params.env2_op1_carrier.read(),
-                params.env3_op1_carrier.read(),
-            ],
-            [
-                params.env0_op2_carrier.read(),
-                params.env1_op2_carrier.read(),
-                params.env2_op2_carrier.read(),
-                params.env3_op2_carrier.read(),
-            ],
-            [
-                params.env0_op3_carrier.read(),
-                params.env1_op3_carrier.read(),
-                params.env2_op3_carrier.read(),
-                params.env3_op3_carrier.read(),
-            ],
-        ],
-        modulator_assignments: [
-            [
-                params.env0_op0_modulator.read(),
-                params.env1_op0_modulator.read(),
-                params.env2_op0_modulator.read(),
-                params.env3_op0_modulator.read(),
-            ],
-            [
-                params.env0_op1_modulator.read(),
-                params.env1_op1_modulator.read(),
-                params.env2_op1_modulator.read(),
-                params.env3_op1_modulator.read(),
-            ],
-            [
-                params.env0_op2_modulator.read(),
-                params.env1_op2_modulator.read(),
-                params.env2_op2_modulator.read(),
-                params.env3_op2_modulator.read(),
-            ],
-            [
-                params.env0_op3_modulator.read(),
-                params.env1_op3_modulator.read(),
-                params.env2_op3_modulator.read(),
-                params.env3_op3_modulator.read(),
-            ],
-        ],
-        tune_assignments: [
-            [
-                params.env0_op0_tune.read(),
-                params.env1_op0_tune.read(),
-                params.env2_op0_tune.read(),
-                params.env3_op0_tune.read(),
-            ],
-            [
-                params.env0_op1_tune.read(),
-                params.env1_op1_tune.read(),
-                params.env2_op1_tune.read(),
-                params.env3_op1_tune.read(),
-            ],
-            [
-                params.env0_op2_tune.read(),
-                params.env1_op2_tune.read(),
-                params.env2_op2_tune.read(),
-                params.env3_op2_tune.read(),
-            ],
-            [
-                params.env0_op3_tune.read(),
-                params.env1_op3_tune.read(),
-                params.env2_op3_tune.read(),
-                params.env3_op3_tune.read(),
-            ],
-        ],
-        octave_assignments: [
-            [
-                params.env0_op0_octave.read(),
-                params.env1_op0_octave.read(),
-                params.env2_op0_octave.read(),
-                params.env3_op0_octave.read(),
-            ],
-            [
-                params.env0_op1_octave.read(),
-                params.env1_op1_octave.read(),
-                params.env2_op1_octave.read(),
-                params.env3_op1_octave.read(),
-            ],
-            [
-                params.env0_op2_octave.read(),
-                params.env1_op2_octave.read(),
-                params.env2_op2_octave.read(),
-                params.env3_op2_octave.read(),
-            ],
-            [
-                params.env0_op3_octave.read(),
-                params.env1_op3_octave.read(),
-                params.env2_op3_octave.read(),
-                params.env3_op3_octave.read(),
-            ],
-        ],
-        x_assignments: [
-            [
-                params.env0_op0_x.read(),
-                params.env1_op0_x.read(),
-                params.env2_op0_x.read(),
-                params.env3_op0_x.read(),
-            ],
-            [
-                params.env0_op1_x.read(),
-                params.env1_op1_x.read(),
-                params.env2_op1_x.read(),
-                params.env3_op1_x.read(),
-            ],
-            [
-                params.env0_op2_x.read(),
-                params.env1_op2_x.read(),
-                params.env2_op2_x.read(),
-                params.env3_op2_x.read(),
-            ],
-            [
-                params.env0_op3_x.read(),
-                params.env1_op3_x.read(),
-                params.env2_op3_x.read(),
-                params.env3_op3_x.read(),
-            ],
-        ],
-        y_assignments: [
-            [
-                params.env0_op0_y.read(),
-                params.env1_op0_y.read(),
-                params.env2_op0_y.read(),
-                params.env3_op0_y.read(),
-            ],
-            [
-                params.env0_op1_y.read(),
-                params.env1_op1_y.read(),
-                params.env2_op1_y.read(),
-                params.env3_op1_y.read(),
-            ],
-            [
-                params.env0_op2_y.read(),
-                params.env1_op2_y.read(),
-                params.env2_op2_y.read(),
-                params.env3_op2_y.read(),
-            ],
-            [
-                params.env0_op3_y.read(),
-                params.env1_op3_y.read(),
-                params.env2_op3_y.read(),
-                params.env3_op3_y.read(),
-            ],
-        ],
-    }
+    bindings::envelope_config(params)
 }
 
 fn routing_matrix(params: &OrbitFmParams) -> OperatorRoutingMatrix {
-    OperatorRoutingMatrix {
-        x: [
-            [
-                params.route_0_to_0_x.read(),
-                params.route_0_to_1_x.read(),
-                params.route_0_to_2_x.read(),
-                params.route_0_to_3_x.read(),
-            ],
-            [
-                params.route_1_to_0_x.read(),
-                params.route_1_to_1_x.read(),
-                params.route_1_to_2_x.read(),
-                params.route_1_to_3_x.read(),
-            ],
-            [
-                params.route_2_to_0_x.read(),
-                params.route_2_to_1_x.read(),
-                params.route_2_to_2_x.read(),
-                params.route_2_to_3_x.read(),
-            ],
-            [
-                params.route_3_to_0_x.read(),
-                params.route_3_to_1_x.read(),
-                params.route_3_to_2_x.read(),
-                params.route_3_to_3_x.read(),
-            ],
-        ],
-        y: [
-            [
-                params.route_0_to_0_y.read(),
-                params.route_0_to_1_y.read(),
-                params.route_0_to_2_y.read(),
-                params.route_0_to_3_y.read(),
-            ],
-            [
-                params.route_1_to_0_y.read(),
-                params.route_1_to_1_y.read(),
-                params.route_1_to_2_y.read(),
-                params.route_1_to_3_y.read(),
-            ],
-            [
-                params.route_2_to_0_y.read(),
-                params.route_2_to_1_y.read(),
-                params.route_2_to_2_y.read(),
-                params.route_2_to_3_y.read(),
-            ],
-            [
-                params.route_3_to_0_y.read(),
-                params.route_3_to_1_y.read(),
-                params.route_3_to_2_y.read(),
-                params.route_3_to_3_y.read(),
-            ],
-        ],
-        tune: [
-            [
-                params.route_0_to_0_tune.read(),
-                params.route_0_to_1_tune.read(),
-                params.route_0_to_2_tune.read(),
-                params.route_0_to_3_tune.read(),
-            ],
-            [
-                params.route_1_to_0_tune.read(),
-                params.route_1_to_1_tune.read(),
-                params.route_1_to_2_tune.read(),
-                params.route_1_to_3_tune.read(),
-            ],
-            [
-                params.route_2_to_0_tune.read(),
-                params.route_2_to_1_tune.read(),
-                params.route_2_to_2_tune.read(),
-                params.route_2_to_3_tune.read(),
-            ],
-            [
-                params.route_3_to_0_tune.read(),
-                params.route_3_to_1_tune.read(),
-                params.route_3_to_2_tune.read(),
-                params.route_3_to_3_tune.read(),
-            ],
-        ],
-        octave: [
-            [
-                params.route_0_to_0_octave.read(),
-                params.route_0_to_1_octave.read(),
-                params.route_0_to_2_octave.read(),
-                params.route_0_to_3_octave.read(),
-            ],
-            [
-                params.route_1_to_0_octave.read(),
-                params.route_1_to_1_octave.read(),
-                params.route_1_to_2_octave.read(),
-                params.route_1_to_3_octave.read(),
-            ],
-            [
-                params.route_2_to_0_octave.read(),
-                params.route_2_to_1_octave.read(),
-                params.route_2_to_2_octave.read(),
-                params.route_2_to_3_octave.read(),
-            ],
-            [
-                params.route_3_to_0_octave.read(),
-                params.route_3_to_1_octave.read(),
-                params.route_3_to_2_octave.read(),
-                params.route_3_to_3_octave.read(),
-            ],
-        ],
-    }
+    bindings::routing_matrix(params)
 }
 
 fn modulator_amplitudes(params: &OrbitFmParams) -> [f32; OPERATOR_COUNT] {
@@ -481,6 +185,7 @@ impl PluginLogic for OrbitFm {
 #[cfg(test)]
 mod tests {
     use super::envelope_config;
+    use crate::dsp::destination::DestinationId;
     use crate::plugin::OrbitFmParams;
 
     #[test]
@@ -497,13 +202,13 @@ mod tests {
         let config = envelope_config(&params);
 
         assert_eq!(config.params[3].attack_s, 0.25);
-        assert_eq!(config.carrier_assignments[2][3], -0.5);
-        assert_eq!(config.modulator_assignments[1][3], 0.75);
-        assert_eq!(config.tune_assignments[0][3], 12.0);
-        assert_eq!(config.octave_assignments[3][3], -0.25);
-        assert_eq!(config.x_assignments[1][3], -300.5);
-        assert_eq!(config.y_assignments[2][2], 532.0);
-        assert_eq!(config.x_assignments[0][3], 0.0);
-        assert_eq!(config.tune_assignments[1][3], 0.0);
+        assert_eq!(config.amount(3, 2, DestinationId::Carrier), -0.5);
+        assert_eq!(config.amount(3, 1, DestinationId::Modulator), 0.75);
+        assert_eq!(config.amount(3, 0, DestinationId::Tune), 12.0);
+        assert_eq!(config.amount(3, 3, DestinationId::Octave), -0.25);
+        assert_eq!(config.amount(3, 1, DestinationId::X), -300.5);
+        assert_eq!(config.amount(2, 2, DestinationId::Y), 532.0);
+        assert_eq!(config.amount(3, 0, DestinationId::X), 0.0);
+        assert_eq!(config.amount(3, 1, DestinationId::Tune), 0.0);
     }
 }
