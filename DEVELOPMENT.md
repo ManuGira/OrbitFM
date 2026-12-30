@@ -336,12 +336,15 @@ Interpreting and comparing runs:
 recording `perf-bench` in PowerShell (works in both Windows PowerShell 5.1 and
 PowerShell 7; no external modules and no Python). Default `TargetCpu` is
 `x86-64-v3` to match `cargo truce build`; pass `-TargetCpu baseline` for baseline
-x86-64 builds. All builds share one Cargo target directory (`-TargetDir` if set,
-else `$env:CARGO_TARGET_DIR` if set in your shell, else the current worktree's
-`target/`). `RUSTFLAGS` and `CARGO_TARGET_DIR` are passed only to child cargo
-processes, so the calling shell's environment is never modified. To avoid
-PowerShell `-File` switch-argument quirks, omit a switch for false (for example
-do not pass `-OverlayHarness:$false` to `powershell.exe -File`).
+x86-64 builds. Benchmark builds use persistent per-side Cargo target directories
+under the target root: `<TargetRoot>/base` and `<TargetRoot>/candidate`.
+`-TargetDir` sets that root; otherwise the root is
+`$env:CARGO_TARGET_DIR\bench-targets` when `CARGO_TARGET_DIR` is set, or
+`<worktree>\target\bench-targets`. `RUSTFLAGS` and `CARGO_TARGET_DIR` are passed
+only to child cargo processes, so the calling shell's environment is never
+modified. To avoid PowerShell `-File` switch-argument quirks, omit a switch for
+false (for example do not pass `-OverlayHarness:$false` to
+`powershell.exe -File`).
 
 One-click tasks and OpenChamber actions mirror each other:
 
@@ -363,7 +366,8 @@ these scripts after approval, read the results, and report verdicts without
 editing source.
 
 ```powershell
-# Quick pinned report on the current worktree (about 15-30s once build caches are warm).
+# Quick report on the current worktree (about 15-30s once its candidate cache is warm;
+# the first build compiles dependencies into that cache).
 scripts/bench.ps1 -Mode Quick
 
 # Full pre-merge PR comparison: 8 interleaved AB/BA pairs on logical core 0.
@@ -401,18 +405,30 @@ How `Compare` works and where it stores files:
   what was extracted; when the base commit (and overlay harness content) have
   not changed, extraction is skipped entirely so file timestamps stay untouched
   and Cargo sees no source changes.
-- **Shared Cargo target cache:** base and candidate builds share **one Cargo
-  target directory** — `-TargetDir` if passed, else `$env:CARGO_TARGET_DIR` if
-  set in your shell, else the current worktree's own `target/` folder. Third-party
-  dependencies (`truce`, `wgpu`, `egui`, etc.) are compiled **once per worktree**
-  and shared by both builds (and match `cargo truce build` release dependencies
-  when `TargetCpu` is `x86-64-v3`). Only `orbit-fm` itself compiles separately for
-  base and candidate (it must, since that is the code under test). Builds run
-  **sequentially**: the base `perf-bench.exe` is copied into the run's `bin/`
-  folder before the candidate build starts, so both prebuilt executables exist
-  side by side when interleaved runs start. Legacy `target-base` and `target-head`
+- **Isolated Cargo target caches:** builds use persistent `<TargetRoot>/base`
+  and `<TargetRoot>/candidate` directories, where `-TargetDir` sets
+  `TargetRoot`; otherwise it is `$env:CARGO_TARGET_DIR\bench-targets` or
+  `<worktree>\target\bench-targets`. The directories are never shared between
+  different source trees: only the base snapshot is built in `base`, and only
+  the current worktree is built in `candidate`. This isolation prevents a
+  correctness bug where building base then candidate in one shared
+  `CARGO_TARGET_DIR` made Cargo treat the root `perf-bench` package unit as
+  `Fresh` after base overwrote `target/release/perf-bench.exe`, silently
+  reusing base's binary for candidate. Increment 12 confirmed identical
+  executable SHA256 hashes and base struct sizes in the candidate report.
+  Separate target directories make that Cargo collision impossible by
+  construction, and the script asserts that each reported executable is inside
+  its requested target directory.
+
+  On the first run, third-party dependencies compile once per side. Later runs
+  reuse each side's cache: an unchanged base snapshot is a Cargo `Fresh`
+  no-op, while candidate rebuilds only changed crate sources. `Quick` and
+  `Record` use the `candidate` cache for the current worktree. Builds remain
+  **sequential** and both executables are copied into the run's `bin/` folder
+  before warm-up and interleaved runs. Legacy `target-base` and `target-head`
   folders from earlier script versions are removed automatically inside the
-  marker-verified `-WorkDir` (your own worktree `target/` is never deleted).
+  marker-verified `-WorkDir`; the persistent per-side target directories are
+  not removed.
 - **Harness availability on base:** if the merge-base commit predates
   `perf-bench`, the script automatically overlays the candidate's benchmark
   harness onto base source so both sides still run the exact same scenarios and

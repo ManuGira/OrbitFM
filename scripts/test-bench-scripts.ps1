@@ -76,6 +76,40 @@ try {
     Assert-True (-not (Test-BenchSnapshotNeedsExtract 'k1' 'k1' $true)) 'unchanged snapshot key skips extract'
     Assert-True (Test-BenchSnapshotNeedsExtract 'k1' 'k2' $true) 'changed base key forces snapshot extract'
 
+    # Per-side Cargo target root resolution and path containment.
+    $repoPath = Join-Path $tempRoot 'repo'
+    $explicitTarget = Join-Path $tempRoot 'explicit-target'
+    $envTarget = Join-Path $tempRoot 'cargo-target'
+    $expectedExplicit = [System.IO.Path]::GetFullPath($explicitTarget)
+    Assert-Equal $expectedExplicit (Resolve-BenchTargetRoot $explicitTarget $envTarget $repoPath) 'explicit target root wins'
+    Assert-Equal ([System.IO.Path]::GetFullPath((Join-Path $envTarget 'bench-targets'))) `
+        (Resolve-BenchTargetRoot '' $envTarget $repoPath) 'environment target uses bench-targets subfolder'
+    Assert-Equal ([System.IO.Path]::GetFullPath((Join-Path $repoPath 'target\bench-targets'))) `
+        (Resolve-BenchTargetRoot '' '' $repoPath) 'default target root uses worktree target/bench-targets'
+    Assert-Equal ([System.IO.Path]::GetFullPath((Join-Path $envTarget 'bench-targets'))) `
+        (Resolve-BenchTargetRoot '   ' $envTarget $repoPath) 'whitespace target root is unset'
+
+    $targetRoot = Join-Path $tempRoot 'target-root'
+    $baseDir = Get-BenchSideTargetDir -TargetRoot $targetRoot -Side 'base'
+    $candDir = Get-BenchSideTargetDir -TargetRoot $targetRoot -Side 'candidate'
+    Assert-True ($baseDir -ne $candDir) 'base and candidate target directories differ'
+    Assert-True (Test-BenchPathUnderRoot -Path $baseDir -Root $targetRoot) 'base target directory is under target root'
+    Assert-True (Test-BenchPathUnderRoot -Path $candDir -Root $targetRoot) 'candidate target directory is under target root'
+    $badSideThrew = $false
+    try { $null = Get-BenchSideTargetDir -TargetRoot $targetRoot -Side 'head' } catch { $badSideThrew = $true }
+    Assert-True $badSideThrew 'invalid benchmark target side throws'
+
+    $pathRoot = Join-Path $tempRoot 'path-root'
+    $caseRoot = $pathRoot.ToUpperInvariant()
+    Assert-True (Test-BenchPathUnderRoot -Path (Join-Path $pathRoot 'x.exe') -Root $pathRoot) 'file directly under root is inside'
+    Assert-True (Test-BenchPathUnderRoot -Path (Join-Path $pathRoot 'nested\x.exe') -Root $pathRoot) 'nested file is inside root'
+    Assert-True (-not (Test-BenchPathUnderRoot -Path $pathRoot -Root $pathRoot)) 'root itself is not inside root'
+    Assert-True (-not (Test-BenchPathUnderRoot -Path ($pathRoot + '2\x.exe') -Root $pathRoot)) 'sibling prefix directory is not inside root'
+    Assert-True (Test-BenchPathUnderRoot -Path (Join-Path $caseRoot 'x.exe') -Root $pathRoot) 'path containment ignores case'
+    Assert-True (-not (Test-BenchPathUnderRoot -Path $null -Root $pathRoot)) 'null path is not inside root'
+    Assert-True (-not (Test-BenchPathUnderRoot -Path '' -Root $pathRoot)) 'empty path is not inside root'
+    Assert-True (-not (Test-BenchPathUnderRoot -Path (Join-Path $pathRoot 'x.exe') -Root '')) 'empty root matches no path'
+
     # 1. Percentile, median, and stats math.
     Assert-Near 0.0 (Get-BenchPercentile @() 0.5) 1e-12 'empty percentile returns 0'
     Assert-Near 5.0 (Get-BenchPercentile @(5.0) 0.99) 1e-12 'single element percentile'

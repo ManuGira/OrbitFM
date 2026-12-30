@@ -3,6 +3,52 @@
 # All numeric formatting/parsing uses InvariantCulture so French or other
 # comma-decimal locales cannot corrupt CSV values or Markdown tables.
 
+function Resolve-BenchTargetRoot {
+    param(
+        [string]$TargetDirParam,
+        [string]$EnvCargoTargetDir,
+        [string]$RepoRoot
+    )
+    $root = $TargetDirParam
+    if ([string]::IsNullOrWhiteSpace($root)) {
+        if (-not [string]::IsNullOrWhiteSpace($EnvCargoTargetDir)) {
+            $root = Join-Path $EnvCargoTargetDir 'bench-targets'
+        } else {
+            $root = Join-Path $RepoRoot 'target\bench-targets'
+        }
+    }
+    return [System.IO.Path]::GetFullPath($root)
+}
+
+function Get-BenchSideTargetDir {
+    param([string]$TargetRoot, [string]$Side)
+    if ($Side -ne 'base' -and $Side -ne 'candidate') {
+        throw "Invalid benchmark target side '$Side'; expected 'base' or 'candidate'."
+    }
+    return [System.IO.Path]::GetFullPath((Join-Path $TargetRoot $Side))
+}
+
+function Test-BenchPathUnderRoot {
+    param([string]$Path, [string]$Root)
+    if ([string]::IsNullOrWhiteSpace($Path) -or [string]::IsNullOrWhiteSpace($Root)) {
+        return $false
+    }
+    $fullPath = [System.IO.Path]::GetFullPath($Path)
+    $fullRoot = [System.IO.Path]::GetFullPath($Root)
+    if ($fullPath.Equals($fullRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $false
+    }
+    $rootTrimmed = $fullRoot.TrimEnd([char[]]@(
+        [System.IO.Path]::DirectorySeparatorChar,
+        [System.IO.Path]::AltDirectorySeparatorChar
+    ))
+    if ($rootTrimmed.Length -eq 0) {
+        $rootTrimmed = [string][System.IO.Path]::DirectorySeparatorChar
+    }
+    $rootPrefix = $rootTrimmed + [System.IO.Path]::DirectorySeparatorChar
+    return $fullPath.StartsWith($rootPrefix, [System.StringComparison]::OrdinalIgnoreCase)
+}
+
 # Decides whether the plain (non-git-worktree) base source snapshot must be
 # re-extracted. Skipping extraction when nothing changed preserves source
 # mtimes so Cargo treats the snapshot as unchanged.
