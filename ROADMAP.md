@@ -915,8 +915,9 @@ already approved.
 
 ### 13. Operator pitch reference before assignments
 
-**Status: Implemented; normal checks, tests, and Truce bundle builds pass. Release
-A/B benchmark is pending the user's approved quiet-machine window.**
+**Status: Implemented and verified by tests; approved release A/B benchmark ran
+and reported CPU `Regressed` on 5 scenarios (memory/allocation unchanged).
+Hot-path regression fix not yet applied (awaiting user decision).**
 
 Reported after Increment 12: when assigning operator 1's output to operator 2's
 Tune, sound differed between Case A (op 0 and op 1 share the same pitch reference)
@@ -1008,10 +1009,43 @@ referenced operator's **empty-circle marker** on the pitch spiral.
   producing `target/bundles/OrbitFM.clap` and `target/bundles/OrbitFM.vst3`.
   External `pluginval` and `clap-validator` binaries are not installed on this
   machine, so external validator runs were not performed.
-- [ ] Release A/B benchmark comparison (`scripts/bench.ps1 -Mode Compare`,
-  approved by user with instruction to wait for a quiet machine and explicit
-  go-ahead before starting): results and memory/allocation summary to be
-  recorded here after the run.
+- [x] Approved release A/B benchmark (`scripts/bench.ps1 -Mode Compare`) ran to
+  completion (`exit 0`) vs merge-base `f2d6c85` (`origin/develop`): script
+  summary `5 regressed, 0 improved; memory changed: False; callback allocation
+  regression: False`. Environment: rustc 1.100.1, `target-cpu=x86-64-v3`, pinned
+  logical core 0, 8 interleaved AB/BA counterbalanced pairs, thresholds 5% and
+  2% noise floor. Active Windows power plan was **Balanced**; script emitted
+  `WARNING: Power plan does not look like High/Ultimate Performance. Plug into AC
+  power and use a High Performance plan for cleaner wall-time numbers.` (power
+  plan left unchanged). Candidate label `dirty=1` reflects only temporary
+  benchmark-script staging from local `agent/bench-target-isolation` (`e1a091b`,
+  pure target-dir helper additions; statistics/thresholds/scenarios untouched,
+  86/86 self-tests passed first); Rust source, `Cargo.toml`/`Cargo.lock` and
+  harness matched commit `0637522` exactly. Script files were restored to
+  `HEAD` afterwards (`git status` clean). Per-side Cargo target dirs were used
+  and `base-perf-bench.exe` / `candidate-perf-bench.exe` SHA256 hashes were
+  verified distinct (`5C795C07...` vs `98DDB1C3...`). Report:
+  `target/bench-results/compare-20261230-202611/summary.md`.
+  CPU table (base -> candidate core %, paired delta, verdict): `idle_b64` 0.106
+  -> 0.112 (+6.53%, Regressed), `idle_b128` 0.074 -> 0.081 (+9.49%, Regressed),
+  `idle_b256` +3.04% (Unchanged), `idle_b512` +3.24% (Unchanged), `voices1_b64`
+  +1.71%, `voices4_b64` +1.6%, `voices8_b64` +1.45%, `voices16_b64` +1.71%,
+  `voices16_b256` +1.87% (all Unchanged), `heavy_tune_feedback_16_b64` 3.417 ->
+  3.829 (+12.09%, Regressed), `xy_modulated_16_b64` 16.033 -> 15.594 (-2.61%,
+  Unchanged), `env_pitch_mod_16_b64` 3.41 -> 3.826 (+12.32%, Regressed),
+  `midi_automation_stress_b64` 3.533 -> 3.953 (+11.99%, Regressed).
+  Per-pair deltas were tightly clustered and AB/BA order-symmetric for
+  `heavy_tune_feedback` (odd AB median +12.4%, even BA median +12.1%),
+  `env_pitch_mod` (+12.5% / +12.3%), and `midi_automation_stress` (+11.9% /
+  +12.0%), whereas idle scenarios varied widely (+2% to +14%). Memory and
+  allocations all unchanged: `heap_bytes_per_instance` 119472 -> 119472 (0 B),
+  `size_of_params_bytes` 35680 -> 35680 (0 B), `size_of_engine_bytes` 6960 ->
+  6960 (0 B), `size_of_plugin_struct_bytes` 7032 -> 7032 (0 B), `process_alloc`
+  0 calls / 0 bytes on every scenario. Plausible code-level cause (hypothesis,
+  not yet verified by profile): `resolve_modulated_with_order` calls non-`#[inline]`
+  `resolve_reference_pitch` per operator per sample and initializes `states` by
+  copying `*knob_states` plus indexing through pointer `knob_states` instead of
+  SROA stack-local array initialization used previously.
 
 ## Iteration and completion rules
 
