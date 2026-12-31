@@ -318,8 +318,14 @@ fn host_parameter_fingerprint() -> String {
 
 /// Scenario cases whose renders intentionally change in Increment 13 because
 /// they combine `PitchReference::Operator` with pitch modulation on the source.
-/// Every other scenario must stay bit-identical to `baseline_c8e1fec.txt`.
+/// Every other scenario must stay bit-identical to `baseline_c8e1fec.txt`,
+/// except for the later X/Y phase-handoff change pinned by Increment 14.
 const EXPECTED_INC13_CHANGED_CASES: [usize; 2] = [3, 5];
+
+/// Increment 14 deliberately changes audio only for scenario 3 due to the
+/// phase-continuous X/Y spire handoff; pitch hashes stay identical. Keep this
+/// change in its own versioned fixture so historical fixtures remain frozen.
+const EXPECTED_INC14_CHANGED_CASES: [usize; 1] = [3];
 
 fn c8e1fec_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -333,6 +339,13 @@ fn inc13_fixture_path() -> PathBuf {
         .join("tests")
         .join("fixtures")
         .join("reference_knob_inc13.txt")
+}
+
+fn inc14_fixture_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("xy_spire_inc14.txt")
 }
 
 fn parse_fixture_lines(text: &str) -> BTreeMap<String, String> {
@@ -352,6 +365,12 @@ fn scenario_key(case: usize) -> String {
     format!("scenario_{case}")
 }
 
+fn fixture_without_audio_hash(line: &str) -> Vec<&str> {
+    line.split_whitespace()
+        .filter(|token| !token.starts_with("audio_fnv64="))
+        .collect()
+}
+
 #[test]
 fn sine_renders_match_versioned_baselines() {
     let c8 = parse_fixture_lines(
@@ -359,6 +378,9 @@ fn sine_renders_match_versioned_baselines() {
     );
     let inc13 = parse_fixture_lines(
         &fs::read_to_string(inc13_fixture_path()).expect("read inc13 versioned fixture"),
+    );
+    let inc14 = parse_fixture_lines(
+        &fs::read_to_string(inc14_fixture_path()).expect("read inc14 versioned fixture"),
     );
 
     let mut inc13_cases: Vec<usize> = inc13
@@ -379,12 +401,45 @@ fn sine_renders_match_versioned_baselines() {
         "versioned inc13 fixture scope is pinned to the deliberate reference-semantics cases"
     );
 
+    let mut inc14_cases: Vec<usize> = inc14
+        .keys()
+        .map(|key| {
+            assert!(
+                key.starts_with("scenario_"),
+                "unexpected key in inc14 fixture: {key}"
+            );
+            key["scenario_".len()..]
+                .parse::<usize>()
+                .expect("numeric scenario index")
+        })
+        .collect();
+    inc14_cases.sort_unstable();
+    assert_eq!(
+        inc14_cases, EXPECTED_INC14_CHANGED_CASES,
+        "versioned inc14 fixture scope is pinned to the X/Y spire phase-handoff case"
+    );
+
     for case in 0..10_usize {
         let key = scenario_key(case);
         let actual = render_scenario(case);
         let actual_line = actual.trim_end();
         let old_line = c8.get(&key).expect("c8e1fec fixture has scenario");
-        if inc13.contains_key(&key) {
+        if let Some(new_line) = inc14.get(&key) {
+            let previous_line = inc13.get(&key).unwrap_or(old_line);
+            assert_eq!(
+                actual_line, new_line,
+                "scenario {case} must match its versioned Increment 14 fixture"
+            );
+            assert_ne!(
+                new_line, previous_line,
+                "scenario {case} is listed in inc14 fixture but did not change"
+            );
+            assert_eq!(
+                fixture_without_audio_hash(new_line),
+                fixture_without_audio_hash(previous_line),
+                "scenario {case} Increment 14 may change only audio; frame count, output samples, pitch hash, and displayed voice must match its prior fixture"
+            );
+        } else if inc13.contains_key(&key) {
             let new_line = inc13.get(&key).expect("checked inc13 contains key");
             assert_eq!(
                 actual_line, new_line,
@@ -397,7 +452,7 @@ fn sine_renders_match_versioned_baselines() {
         } else {
             assert_eq!(
                 actual_line, old_line,
-                "scenario {case} has no reference-semantics change and must stay bit-exact with c8e1fec"
+                "scenario {case} has no versioned change and must stay bit-exact with c8e1fec"
             );
         }
     }
@@ -423,6 +478,20 @@ fn write_inc13_changed_fixture() {
     let c8 = parse_fixture_lines(
         &fs::read_to_string(c8e1fec_path()).expect("read c8e1fec baseline fixture"),
     );
+    let inc13 = parse_fixture_lines(
+        &fs::read_to_string(inc13_fixture_path()).expect("read frozen inc13 versioned fixture"),
+    );
+    for case in EXPECTED_INC14_CHANGED_CASES {
+        let key = scenario_key(case);
+        assert_eq!(
+            render_scenario(case).trim_end(),
+            inc13
+                .get(&key)
+                .expect("frozen inc13 fixture contains guarded case"),
+            "Increment 13 fixture is frozen historical scope; later increments must use write_inc14_changed_fixture"
+        );
+    }
+
     let mut out = String::from(
         "# OrbitFM Increment 13 versioned fixture: operator pitch reference before assignments.\n\
          # Base reference for unchanged scenarios remains baseline_c8e1fec.txt (from c8e1fec).\n\
@@ -438,4 +507,43 @@ fn write_inc13_changed_fixture() {
         }
     }
     fs::write(inc13_fixture_path(), out).expect("write inc13 versioned fixture");
+}
+
+/// Deliberate versioned fixture writer. Writes ONLY the Increment 14 X/Y
+/// phase-handoff audio changes; never overwrites either historical fixture.
+/// Run explicitly only after reviewing which scenarios are intended to change.
+#[test]
+#[ignore]
+fn write_inc14_changed_fixture() {
+    let c8 = parse_fixture_lines(
+        &fs::read_to_string(c8e1fec_path()).expect("read c8e1fec baseline fixture"),
+    );
+    let inc13 = parse_fixture_lines(
+        &fs::read_to_string(inc13_fixture_path()).expect("read inc13 versioned fixture"),
+    );
+    let mut out = String::from(
+        "# OrbitFM Increment 14 versioned fixture: X/Y spire phase-continuous handoff.\n\
+         # Deliberately changed audio hashes only; pitch hashes and other render fields match the prior fixture.\n\
+         # Unchanged scenarios use reference_knob_inc13.txt where present, otherwise baseline_c8e1fec.txt.\n\
+         # Same FNV-1a 64-bit hash definition as baseline_c8e1fec.txt.\n",
+    );
+    let mut changed_cases = Vec::new();
+    let mut changed_lines = Vec::new();
+    for case in 0..10_usize {
+        let key = scenario_key(case);
+        let previous_line = inc13.get(&key).unwrap_or(&c8[&key]);
+        let actual = render_scenario(case);
+        if actual.trim_end() != previous_line {
+            changed_cases.push(case);
+            changed_lines.push(actual);
+        }
+    }
+    assert_eq!(
+        changed_cases, EXPECTED_INC14_CHANGED_CASES,
+        "refusing to write inc14 fixture: changed scenario scope differs from the reviewed X/Y spire handoff"
+    );
+    for line in changed_lines {
+        out.write_str(&line).expect("append changed scenario line");
+    }
+    fs::write(inc14_fixture_path(), out).expect("write inc14 versioned fixture");
 }

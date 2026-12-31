@@ -1,0 +1,5 @@
+# OrbitFM Increment 14 versioned fixture: X/Y spire phase-continuous handoff.
+# Deliberately changed audio hashes only; pitch hashes and other render fields match the prior fixture.
+# Unchanged scenarios use reference_knob_inc13.txt where present, otherwise baseline_c8e1fec.txt.
+# Same FNV-1a 64-bit hash definition as baseline_c8e1fec.txt.
+scenario_3: frames=24000 output_samples=24000 audio_fnv64=46aa596021cafa9e pitch_fnv64=2442ae0e4ea0c889 displayed_voice=Some(0)
