@@ -15,6 +15,7 @@ use crate::dsp::{
     operator_signal::{carrier_signal, sum_carriers},
     pitch::pitch_to_frequency,
 };
+use crate::operator_coordinates::CoordinateMode;
 use crate::visualization::{PitchSnapshot, PitchSnapshotFrame};
 
 #[cfg(debug_assertions)]
@@ -31,6 +32,10 @@ struct Note {
     pitch: u8,
 }
 
+const PITCH_MODULATED_FLAG: u8 = 1 << 0;
+#[cfg(debug_assertions)]
+const SEQUENCER_VOICE_FLAG: u8 = 1 << 1;
+
 #[derive(Clone, Copy, Debug, Default)]
 struct Voice {
     generators: [Generator; OPERATOR_COUNT],
@@ -39,13 +44,16 @@ struct Voice {
     effective_octave_ups: [f32; OPERATOR_COUNT],
     coordinate_modulations: [(f32, f32); OPERATOR_COUNT],
     modulator_modulations: [f32; OPERATOR_COUNT],
-    pitch_modulated: bool,
+    // Bit flags for pitch_modulated and the debug-only sequencer voice marker.
+    pitch_flags: u8,
+    // Previous sounding sample rendered operator i in X/Y mode.
+    xy_sounding_mask: u8,
+    // X/Y operators whose block-boundary pitch config still needs resolving.
+    xy_pitch_pending_mask: u8,
     previous_modulator_signals: [f32; OPERATOR_COUNT],
     raw_signals: [f32; OPERATOR_COUNT],
     note: Option<Note>,
     held: bool,
-    #[cfg(debug_assertions)]
-    sequencer: bool,
     velocity_gain: f32,
     // Fade-in applied only when a sounding voice is stolen.
     fade_gain: f32,
@@ -88,7 +96,9 @@ impl Voice {
         self.effective_octave_ups = octave_ups;
         self.coordinate_modulations = [(0.0, 0.0); OPERATOR_COUNT];
         self.modulator_modulations = [0.0; OPERATOR_COUNT];
-        self.pitch_modulated = false;
+        self.pitch_flags = 0;
+        self.xy_sounding_mask = 0;
+        self.xy_pitch_pending_mask = 0;
         self.fade_gain = if self.note.is_some() { 0.0 } else { 1.0 };
         self.note = Some(note);
         self.held = true;
@@ -105,6 +115,46 @@ impl Voice {
         }
         self.operator_pitches = operator_pitches;
         self.base_operator_pitches = operator_pitches;
+    }
+
+    /// Applies a block-boundary pitch configuration. Tune/Octave operators take
+    /// the new resolved state immediately; X/Y operators defer overwriting
+    /// their last sounding state until the next sample so the seam handoff can
+    /// compare consecutive sounding pitches and octave blends.
+    fn set_block_config_pitches(
+        &mut self,
+        mut operator_pitches: [OperatorPitchState; OPERATOR_COUNT],
+        xy_changed_mask: u8,
+        modes: &[CoordinateMode; OPERATOR_COUNT],
+    ) {
+        for (index, mode) in modes.iter().copied().enumerate() {
+            if mode == CoordinateMode::Xy {
+                let bit = 1u8 << index;
+                let resolved = operator_pitches[index];
+                let previous_base = self.base_operator_pitches[index];
+                let resolved_changed = resolved.base_pitch.to_bits()
+                    != previous_base.base_pitch.to_bits()
+                    || resolved.octave_up.to_bits() != previous_base.octave_up.to_bits();
+                if (xy_changed_mask & bit) != 0 || resolved_changed {
+                    self.xy_pitch_pending_mask |= bit;
+                }
+            }
+        }
+        self.base_operator_pitches = operator_pitches;
+        for (index, mode) in modes.iter().copied().enumerate() {
+            let bit = 1u8 << index;
+            if mode == CoordinateMode::Xy {
+                continue;
+            }
+            self.xy_pitch_pending_mask &= !bit;
+            let frequency_hz = operator_pitches[index].frequency_hz;
+            set_generator_frequency(
+                &mut self.generators[index],
+                &mut operator_pitches[index],
+                frequency_hz,
+            );
+            self.operator_pitches[index] = operator_pitches[index];
+        }
     }
 
     fn release(&mut self, used_envelopes: &[bool; ENVELOPE_COUNT]) {
@@ -125,6 +175,8 @@ impl Voice {
         if finished {
             self.note = None;
             self.previous_modulator_signals = [0.0; OPERATOR_COUNT];
+            self.xy_sounding_mask = 0;
+            self.xy_pitch_pending_mask = 0;
         }
     }
 
@@ -171,8 +223,14 @@ impl Voice {
                 ),
                 None => (0.0, 0.0),
             });
+        let prev_result_pitches = self.operator_pitches.map(|pitch| pitch.result_pitch);
+        let prev_octave_ups = self.operator_pitches.map(|pitch| pitch.octave_up);
+        let prev_xy_mask = self.xy_sounding_mask;
         // Recompute once after removing the last coordinate assignment, then reuse static pitches.
-        if settings.has_tune_assignments || self.pitch_modulated {
+        if settings.has_tune_assignments
+            || (self.pitch_flags & PITCH_MODULATED_FLAG) != 0
+            || self.xy_pitch_pending_mask != 0
+        {
             let first_modulation = modulations.map(|(first, _)| first);
             let second_modulation = modulations.map(|(_, second)| second);
             // The host pitch_config graph is shared by pitched operators, keeping Operator
@@ -194,9 +252,22 @@ impl Voice {
                 } else {
                     apply_pitched_graph_states(&mut self.operator_pitches, pitches, &pitch_slots);
                 }
+                self.xy_pitch_pending_mask = 0;
             }
-            self.pitch_modulated = settings.has_tune_assignments;
+            if settings.has_tune_assignments {
+                self.pitch_flags |= PITCH_MODULATED_FLAG;
+            } else {
+                self.pitch_flags &= !PITCH_MODULATED_FLAG;
+            }
         }
+        let current_xy_mask = (0..OPERATOR_COUNT).fold(0u8, |mask, index| {
+            let mode = settings.pitch_config.operators[index].coordinate_mode;
+            if mode == CoordinateMode::Xy && pitch_dests[index].is_some() {
+                mask | (1u8 << index)
+            } else {
+                mask
+            }
+        });
         let mut carrier_signals = [0.0; OPERATOR_COUNT];
         let mut current_modulator_signals = [0.0; OPERATOR_COUNT];
         for index in 0..OPERATOR_COUNT {
@@ -207,17 +278,25 @@ impl Voice {
                     self.coordinate_modulations[index] = modulations[index];
                     drive_pitched(sine, &mut self.operator_pitches[index], result_pitch);
                     let octave_up = match mode {
-                        crate::operator_coordinates::CoordinateMode::TuneOctave => {
-                            DestinationId::Octave.metadata().processing.apply_scalar(
-                                Some(settings.octave_ups[index]),
-                                modulations[index].1,
-                            )
-                        }
-                        crate::operator_coordinates::CoordinateMode::Xy => {
-                            self.operator_pitches[index].octave_up
-                        }
+                        CoordinateMode::TuneOctave => DestinationId::Octave
+                            .metadata()
+                            .processing
+                            .apply_scalar(Some(settings.octave_ups[index]), modulations[index].1),
+                        CoordinateMode::Xy => self.operator_pitches[index].octave_up,
                     };
                     self.effective_octave_ups[index] = octave_up;
+                    let was_xy = (prev_xy_mask & (1u8 << index)) != 0;
+                    let is_xy = mode == CoordinateMode::Xy;
+                    if is_xy && was_xy {
+                        let delta_pitch = result_pitch - prev_result_pitches[index];
+                        let delta_blend = octave_up - prev_octave_ups[index];
+                        if delta_pitch.abs() > 6.0 && delta_pitch * delta_blend < 0.0 {
+                            let turn_delta = (delta_pitch / 12.0).round() as i32;
+                            if turn_delta != 0 {
+                                sine.remap_phase_for_turns(turn_delta);
+                            }
+                        }
+                    }
                     sine.next_blended_sample(octave_up)
                 }
                 #[cfg(test)]
@@ -267,6 +346,7 @@ impl Voice {
                 modulator_level - settings.modulator_amplitudes[index];
         }
         self.previous_modulator_signals = current_modulator_signals;
+        self.xy_sounding_mask = current_xy_mask;
         let sample = sum_carriers(&carrier_signals) * self.velocity_gain * self.fade_gain;
         self.retire_if_finished(&settings.used_envelopes);
         sample
@@ -546,7 +626,11 @@ impl SynthEngine {
                     );
                     #[cfg(debug_assertions)]
                     {
-                        self.voices[index].sequencer = sequencer;
+                        if sequencer {
+                            self.voices[index].pitch_flags |= SEQUENCER_VOICE_FLAG;
+                        } else {
+                            self.voices[index].pitch_flags &= !SEQUENCER_VOICE_FLAG;
+                        }
                     }
                     self.last_started_voice = Some(index);
                 }
@@ -572,7 +656,8 @@ impl SynthEngine {
                     self.voices[index].held && self.voices[index].note == Some(note) && {
                         #[cfg(debug_assertions)]
                         {
-                            self.voices[index].sequencer == sequencer
+                            (self.voices[index].pitch_flags & SEQUENCER_VOICE_FLAG != 0)
+                                == sequencer
                         }
                         #[cfg(not(debug_assertions))]
                         {
@@ -712,6 +797,19 @@ impl SynthEngine {
                 resolved_pitches[index] = Some(effective_config.resolve(f32::from(note.pitch))?);
             }
         }
+        let modes: [CoordinateMode; OPERATOR_COUNT] =
+            std::array::from_fn(|index| effective_config.operators[index].coordinate_mode);
+        let xy_changed_mask = (0..OPERATOR_COUNT).fold(0u8, |mask, index| {
+            let old = self.pitch_config.operators[index];
+            let new = effective_config.operators[index];
+            let touches_xy = old.coordinate_mode == CoordinateMode::Xy
+                || new.coordinate_mode == CoordinateMode::Xy;
+            if touches_xy && old != new {
+                mask | (1u8 << index)
+            } else {
+                mask
+            }
+        });
 
         self.pitch_config = effective_config;
         self.pitch_controls = pitch_config;
@@ -719,7 +817,7 @@ impl SynthEngine {
         self.reference_order = reference_order;
         for (voice, operator_pitches) in self.voices.iter_mut().zip(resolved_pitches) {
             if let Some(operator_pitches) = operator_pitches {
-                voice.set_operator_pitches(operator_pitches);
+                voice.set_block_config_pitches(operator_pitches, xy_changed_mask, &modes);
             }
         }
 
@@ -752,6 +850,7 @@ mod tests {
     use crate::dsp::generator::{Generator, PulseGenerator};
     use crate::dsp::operator_kind::OperatorKind;
     use crate::dsp::operator_pitch::PitchReference;
+    use crate::dsp::oscillator::SineOscillator;
     use crate::dsp::pitch::pitch_to_frequency;
     use crate::operator_coordinates::CoordinateMode;
     use crate::visualization::{PitchSnapshot, PitchSnapshotFrame};
@@ -2577,17 +2676,341 @@ mod tests {
             }
         }
     }
+
+    const XY_SPIRE_SECOND_DIFF_BOUND: f32 = 0.35;
+
+    fn xy_center_config(x: f32, y: f32) -> OperatorPitchConfig {
+        let span = 2.0 * crate::spiral::SPIRAL_MAX_RADIUS;
+        let mut config = OperatorPitchConfig::default();
+        config.operators[0].coordinate_mode = CoordinateMode::Xy;
+        config.operators[0].reference = PitchReference::Center;
+        config.operators[0].xy_positions = [
+            (x + crate::spiral::SPIRAL_MAX_RADIUS) / span,
+            (y + crate::spiral::SPIRAL_MAX_RADIUS) / span,
+        ];
+        config
+    }
+
+    fn max_second_difference(samples: &[f32]) -> f32 {
+        samples
+            .windows(3)
+            .map(|window| (window[2] - 2.0 * window[1] + window[0]).abs())
+            .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn outward_xy_spire_crossing_keeps_sounding_waveform_continuous() {
+        let mut engine = audible_engine(0.01);
+        engine
+            .set_pitch_config(xy_center_config(-144.0, 0.0))
+            .unwrap();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+        let mut samples = Vec::with_capacity(192);
+        for _ in 0..64 {
+            samples.push(engine.next_sample());
+        }
+        let before = engine.voices[0].operator_pitches[0];
+        assert!((before.result_pitch - 69.0).abs() < 1e-3, "{before:?}");
+        assert!((before.octave_up - 11.0 / 12.0).abs() < 1e-3, "{before:?}");
+
+        engine
+            .set_pitch_config(xy_center_config(-146.0, 0.0))
+            .unwrap();
+        for _ in 0..128 {
+            samples.push(engine.next_sample());
+        }
+        let after = engine.voices[0].operator_pitches[0];
+        assert!((after.result_pitch - 81.0).abs() < 1e-3, "{after:?}");
+        assert!((after.octave_up - 1.0 / 12.0).abs() < 1e-3, "{after:?}");
+        assert!(samples.iter().all(|sample| sample.is_finite()));
+        let peak = max_second_difference(&samples);
+        assert!(
+            peak < XY_SPIRE_SECOND_DIFF_BOUND,
+            "outward X/Y spire crossing second-difference peak {peak}"
+        );
+    }
+
+    #[test]
+    fn inward_xy_spire_crossing_keeps_sounding_waveform_continuous() {
+        let mut engine = audible_engine(0.01);
+        engine
+            .set_pitch_config(xy_center_config(-146.0, 0.0))
+            .unwrap();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+        let mut samples = Vec::with_capacity(192);
+        for _ in 0..64 {
+            samples.push(engine.next_sample());
+        }
+        let before = engine.voices[0].operator_pitches[0];
+        assert!((before.result_pitch - 81.0).abs() < 1e-3, "{before:?}");
+        assert!((before.octave_up - 1.0 / 12.0).abs() < 1e-3, "{before:?}");
+
+        engine
+            .set_pitch_config(xy_center_config(-144.0, 0.0))
+            .unwrap();
+        for _ in 0..128 {
+            samples.push(engine.next_sample());
+        }
+        let after = engine.voices[0].operator_pitches[0];
+        assert!((after.result_pitch - 69.0).abs() < 1e-3, "{after:?}");
+        assert!((after.octave_up - 11.0 / 12.0).abs() < 1e-3, "{after:?}");
+        assert!(samples.iter().all(|sample| sample.is_finite()));
+        let peak = max_second_difference(&samples);
+        assert!(
+            peak < XY_SPIRE_SECOND_DIFF_BOUND,
+            "inward X/Y spire crossing second-difference peak {peak}"
+        );
+    }
+
+    #[test]
+    fn per_sample_modulated_xy_spire_crossing_preserves_phase_and_routing_history() {
+        let mut engine = audible_engine(0.01);
+        let mut envelopes = constant_envelope_config(0.01);
+        envelopes.params[1] = EnvParam {
+            attack_s: 0.005,
+            decay_s: 0.0,
+            sustain: 1.0,
+            release_s: 0.01,
+        };
+        envelopes.set_amount(1, 0, DestinationId::X, -2.0);
+        engine.set_envelope_config(envelopes).unwrap();
+        engine
+            .set_modulator_amplitudes([0.0, 1.0, 0.0, 0.0])
+            .unwrap();
+        let mut routing = OperatorRoutingMatrix::default();
+        routing.set_amount(1, 0, DestinationId::X, 1.0);
+        engine.set_routing_matrix(routing).unwrap();
+        engine
+            .set_pitch_config(xy_center_config(-144.0, 0.0))
+            .unwrap();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+
+        let mut samples = Vec::new();
+        let mut crossing_sample: Option<usize> = None;
+        for sample_index in 0..500 {
+            let previous_history = engine.voices[0].previous_modulator_signals;
+            let previous_pitch = engine.voices[0].operator_pitches[0];
+            let sample = engine.next_sample();
+            samples.push(sample);
+            let current_pitch = engine.voices[0].operator_pitches[0];
+            let delta_pitch = current_pitch.result_pitch - previous_pitch.result_pitch;
+            let delta_blend = current_pitch.octave_up - previous_pitch.octave_up;
+            if crossing_sample.is_none()
+                && delta_pitch.abs() > 6.0
+                && delta_pitch * delta_blend < 0.0
+            {
+                crossing_sample = Some(sample_index);
+                let envelope_output = engine.voices[0].envelopes[1].output();
+                let expected_x_modulation = previous_history[1] + envelope_output * -2.0;
+                let actual_x_modulation = engine.voices[0].coordinate_modulations[0].0;
+                assert!(
+                    (actual_x_modulation - expected_x_modulation).abs() < 1e-4,
+                    "crossing modulation {actual_x_modulation} != {expected_x_modulation}"
+                );
+                assert_ne!(previous_history[1], 0.0);
+                assert_eq!(
+                    engine.voices[0].previous_modulator_signals[1],
+                    engine.voices[0].raw_signals[1]
+                );
+                assert_ne!(engine.voices[0].previous_modulator_signals[1], 0.0);
+            }
+        }
+        let crossing_sample = crossing_sample.expect("X/Y modulation must cross a spire");
+        assert!(samples.iter().all(|sample| sample.is_finite()));
+        let window_start = crossing_sample.saturating_sub(2);
+        let window_end = (crossing_sample + 4).min(samples.len() - 1);
+        let peak = max_second_difference(&samples[window_start..=window_end]);
+        assert!(
+            peak < XY_SPIRE_SECOND_DIFF_BOUND,
+            "per-sample modulated crossing second-difference peak {peak}"
+        );
+    }
+
+    #[test]
+    fn tune_octave_changes_and_clamped_octave_do_not_remap_phase() {
+        fn compare_next_sample(engine: &mut SynthEngine, reference: &mut SineOscillator) {
+            let actual = engine.next_sample();
+            let voice = &engine.voices[0];
+            reference.set_frequency(pitch_to_frequency(voice.operator_pitches[0].result_pitch));
+            let expected = reference.next_sample(voice.effective_octave_ups[0]);
+            assert!(
+                (actual - expected).abs() < 1e-6,
+                "actual {actual} != reference {expected}"
+            );
+        }
+
+        let mut engine = audible_engine(0.005);
+        engine.set_octave_ups([0.5, 0.0, 0.0, 0.0]).unwrap();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+        let mut reference = SineOscillator::default();
+        reference.reset(engine.sample_rate_hz);
+        for _ in 0..64 {
+            compare_next_sample(&mut engine, &mut reference);
+        }
+
+        // Push Tune/Octave blend up with envelope modulation and clamp it at 1.0
+        // while also jumping the pitch by +12 semitones at a block boundary.
+        let mut envelopes = constant_envelope_config(0.005);
+        envelopes.set_amount(1, 0, DestinationId::Octave, 0.5);
+        engine.set_envelope_config(envelopes).unwrap();
+        engine.set_octave_ups([1.0, 0.0, 0.0, 0.0]).unwrap();
+        let mut pitch = OperatorPitchConfig::default();
+        pitch.operators[0].tune_pitch = 12.0;
+        engine.set_pitch_config(pitch).unwrap();
+        for _ in 0..128 {
+            compare_next_sample(&mut engine, &mut reference);
+            assert_eq!(engine.voices[0].effective_octave_ups[0], 1.0);
+            assert!((engine.voices[0].operator_pitches[0].result_pitch - 81.0).abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn non_crossing_xy_motion_matches_shared_phase_reference() {
+        fn compare_next_sample(engine: &mut SynthEngine, reference: &mut SineOscillator) {
+            let actual = engine.next_sample();
+            let voice = &engine.voices[0];
+            reference.set_frequency(pitch_to_frequency(voice.operator_pitches[0].result_pitch));
+            let expected = reference.next_sample(voice.effective_octave_ups[0]);
+            assert!(
+                (actual - expected).abs() < 1e-6,
+                "actual {actual} != reference {expected}"
+            );
+        }
+
+        let mut engine = audible_engine(0.005);
+        engine
+            .set_pitch_config(xy_center_config(-150.0, 0.0))
+            .unwrap();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+        let mut reference = SineOscillator::default();
+        reference.reset(engine.sample_rate_hz);
+        for _ in 0..64 {
+            compare_next_sample(&mut engine, &mut reference);
+        }
+        for x in [-152.0, -148.0, -155.0, -146.0, -156.0] {
+            engine.set_pitch_config(xy_center_config(x, 0.0)).unwrap();
+            for _ in 0..32 {
+                compare_next_sample(&mut engine, &mut reference);
+                assert!((engine.voices[0].operator_pitches[0].result_pitch - 81.0).abs() < 1e-3);
+            }
+        }
+    }
+
+    #[test]
+    fn mode_switch_into_and_out_of_xy_does_not_trigger_seam_remap() {
+        let mut engine = audible_engine(0.005);
+        let mut tune_pitch = OperatorPitchConfig::default();
+        tune_pitch.operators[0].tune_pitch = 12.0;
+        engine.set_pitch_config(tune_pitch).unwrap();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+        for _ in 0..32 {
+            engine.next_sample();
+        }
+        assert_eq!(engine.voices[0].xy_sounding_mask & 1, 0);
+
+        let phase_before_xy = engine.voices[0].phase(0);
+        engine
+            .set_pitch_config(xy_center_config(-144.0, 0.0))
+            .unwrap();
+        assert_ne!(engine.voices[0].xy_pitch_pending_mask & 1, 0);
+        assert_eq!(engine.voices[0].phase(0), phase_before_xy);
+        engine.next_sample();
+        let expected_xy_phase =
+            (phase_before_xy + pitch_to_frequency(69.0) / engine.sample_rate_hz).fract();
+        assert!(
+            (engine.voices[0].phase(0) - expected_xy_phase).abs() < 1e-7,
+            "first X/Y sample must not remap phase"
+        );
+        assert_ne!(engine.voices[0].xy_sounding_mask & 1, 0);
+        assert!((engine.voices[0].operator_pitches[0].result_pitch - 69.0).abs() < 1e-3);
+
+        let phase_before_tune = engine.voices[0].phase(0);
+        engine.set_pitch_config(tune_pitch).unwrap();
+        engine.next_sample();
+        let expected_tune_phase =
+            (phase_before_tune + pitch_to_frequency(81.0) / engine.sample_rate_hz).fract();
+        assert!(
+            (engine.voices[0].phase(0) - expected_tune_phase).abs() < 1e-7,
+            "Tune/Octave sample must not remap phase"
+        );
+        assert_eq!(engine.voices[0].xy_sounding_mask & 1, 0);
+    }
+
+    #[test]
+    fn xy_seam_masks_and_phase_reset_on_note_on_steal_and_sample_rate_reset() {
+        for sample_rate in [44_100.0, 48_000.0, 8_000.0] {
+            let mut engine = SynthEngine::default();
+            engine.reset(&AudioConfig::new(sample_rate, 64));
+            engine
+                .set_envelope_config(constant_envelope_config(0.005))
+                .unwrap();
+            engine
+                .set_pitch_config(xy_center_config(-144.0, 0.0))
+                .unwrap();
+            engine.handle_event(&note_on(0, 0, 69, 127));
+            assert_eq!(engine.voices[0].phase(0), 0.0);
+            assert_eq!(engine.voices[0].xy_sounding_mask, 0);
+            assert_eq!(engine.voices[0].xy_pitch_pending_mask, 0);
+            for _ in 0..32 {
+                assert!(engine.next_sample().is_finite());
+            }
+            engine
+                .set_pitch_config(xy_center_config(-146.0, 0.0))
+                .unwrap();
+            assert_ne!(engine.voices[0].xy_pitch_pending_mask & 1, 0);
+            assert!(engine.next_sample().is_finite());
+            assert_ne!(engine.voices[0].xy_sounding_mask & 1, 0);
+            assert_eq!(engine.voices[0].xy_pitch_pending_mask & 1, 0);
+            for _ in 0..64 {
+                assert!(engine.next_sample().is_finite());
+            }
+
+            engine.reset(&AudioConfig::new(sample_rate, 64));
+            assert_eq!(engine.voices[0].xy_sounding_mask, 0);
+            assert_eq!(engine.voices[0].xy_pitch_pending_mask, 0);
+            assert_eq!(engine.voices[0].phase(0), 0.0);
+            assert!(engine.voices[0].note.is_none());
+        }
+
+        let mut engine = audible_engine(0.005);
+        engine
+            .set_pitch_config(xy_center_config(-144.0, 0.0))
+            .unwrap();
+        for note in 48..64 {
+            engine.handle_event(&note_on(0, 0, note, 127));
+        }
+        engine.next_sample();
+        assert_ne!(engine.voices[0].xy_sounding_mask & 1, 0);
+        engine.handle_event(&note_on(0, 0, 80, 127));
+        assert_eq!(engine.voices[0].xy_sounding_mask, 0);
+        assert_eq!(engine.voices[0].xy_pitch_pending_mask, 0);
+        assert_eq!(engine.voices[0].phase(0), 0.0);
+    }
 }
 
 #[cfg(test)]
 mod size_budget_tests {
     use super::{SynthEngine, Voice};
 
-    // Measured on x86_64 MSVC (Dec 2026): Voice = 352 B, SynthEngine = 6,856 B (debug) / 6,832 B (release).
     // Budgets leave ~23-27% headroom for small fields while rejecting large per-voice arrays
     // that would multiply across 16 voices and N plugin instances.
     const VOICE_SIZE_BUDGET_BYTES: usize = 448;
     const SYNTH_ENGINE_SIZE_BUDGET_BYTES: usize = 8_448;
+    // Measured on x86_64 MSVC (Dec 2026): Voice = 384 B, SynthEngine = 7,624 B (debug) / 7,600 B (release).
+    const BASELINE_VOICE_SIZE_BYTES: usize = 384;
+    #[cfg(debug_assertions)]
+    const BASELINE_SYNTH_ENGINE_SIZE_BYTES: usize = 7_624;
+    #[cfg(not(debug_assertions))]
+    const BASELINE_SYNTH_ENGINE_SIZE_BYTES: usize = 7_600;
+
+    #[test]
+    fn voice_and_engine_struct_sizes_do_not_grow() {
+        assert_eq!(std::mem::size_of::<Voice>(), BASELINE_VOICE_SIZE_BYTES);
+        assert_eq!(
+            std::mem::size_of::<SynthEngine>(),
+            BASELINE_SYNTH_ENGINE_SIZE_BYTES
+        );
+    }
 
     #[test]
     fn voice_and_engine_struct_sizes_stay_within_budget() {
