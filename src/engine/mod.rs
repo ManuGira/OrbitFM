@@ -35,6 +35,7 @@ struct Note {
 const PITCH_MODULATED_FLAG: u8 = 1 << 0;
 #[cfg(debug_assertions)]
 const SEQUENCER_VOICE_FLAG: u8 = 1 << 1;
+const SOUNDING_XY_INIT_FLAG: u8 = 1 << 2;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Voice {
@@ -71,6 +72,8 @@ struct VoiceSettings<'a> {
     pitch_config: &'a OperatorPitchConfig,
     reference_order: &'a [usize; OPERATOR_COUNT],
     has_tune_assignments: bool,
+    sounding_xy_positions: Option<&'a [[f32; 2]; OPERATOR_COUNT]>,
+    xy_moving_mask: u8,
 }
 
 impl Voice {
@@ -96,7 +99,7 @@ impl Voice {
         self.effective_octave_ups = octave_ups;
         self.coordinate_modulations = [(0.0, 0.0); OPERATOR_COUNT];
         self.modulator_modulations = [0.0; OPERATOR_COUNT];
-        self.pitch_flags = 0;
+        self.pitch_flags = SOUNDING_XY_INIT_FLAG;
         self.xy_sounding_mask = 0;
         self.xy_pitch_pending_mask = 0;
         self.fade_gain = if self.note.is_some() { 0.0 } else { 1.0 };
@@ -226,22 +229,34 @@ impl Voice {
         let prev_result_pitches = self.operator_pitches.map(|pitch| pitch.result_pitch);
         let prev_octave_ups = self.operator_pitches.map(|pitch| pitch.octave_up);
         let prev_xy_mask = self.xy_sounding_mask;
+        let current_xy_mask = (0..OPERATOR_COUNT).fold(0u8, |mask, index| {
+            let mode = settings.pitch_config.operators[index].coordinate_mode;
+            if mode == CoordinateMode::Xy && pitch_dests[index].is_some() {
+                mask | (1u8 << index)
+            } else {
+                mask
+            }
+        });
         // Recompute once after removing the last coordinate assignment, then reuse static pitches.
         if settings.has_tune_assignments
             || (self.pitch_flags & PITCH_MODULATED_FLAG) != 0
             || self.xy_pitch_pending_mask != 0
+            || (settings.sounding_xy_positions.is_some()
+                && ((self.pitch_flags & SOUNDING_XY_INIT_FLAG) != 0
+                    || (current_xy_mask & settings.xy_moving_mask) != 0))
         {
             let first_modulation = modulations.map(|(first, _)| first);
             let second_modulation = modulations.map(|(_, second)| second);
             // The host pitch_config graph is shared by pitched operators, keeping Operator
             // references dependency-ordered. Unpitched membership rules belong to that kind's
             // ROADMAP §12 contract; only pitched kinds receive graph states.
-            if let Ok(pitches) = settings.pitch_config.resolve_modulated_with_order(
+            if let Ok(pitches) = settings.pitch_config.resolve_modulated_with_xy_override(
                 f32::from(note.pitch),
                 first_modulation,
                 second_modulation,
                 &self.base_operator_pitches,
                 settings.reference_order,
+                settings.sounding_xy_positions,
             ) {
                 let mut pitch_slots = [false; OPERATOR_COUNT];
                 for (index, slot) in pitch_slots.iter_mut().enumerate() {
@@ -260,14 +275,6 @@ impl Voice {
                 self.pitch_flags &= !PITCH_MODULATED_FLAG;
             }
         }
-        let current_xy_mask = (0..OPERATOR_COUNT).fold(0u8, |mask, index| {
-            let mode = settings.pitch_config.operators[index].coordinate_mode;
-            if mode == CoordinateMode::Xy && pitch_dests[index].is_some() {
-                mask | (1u8 << index)
-            } else {
-                mask
-            }
-        });
         let mut carrier_signals = [0.0; OPERATOR_COUNT];
         let mut current_modulator_signals = [0.0; OPERATOR_COUNT];
         for index in 0..OPERATOR_COUNT {
@@ -349,6 +356,7 @@ impl Voice {
         self.xy_sounding_mask = current_xy_mask;
         let sample = sum_carriers(&carrier_signals) * self.velocity_gain * self.fade_gain;
         self.retire_if_finished(&settings.used_envelopes);
+        self.pitch_flags &= !SOUNDING_XY_INIT_FLAG;
         sample
     }
 }
@@ -673,6 +681,22 @@ impl SynthEngine {
     }
 
     pub fn next_sample(&mut self) -> f32 {
+        self.next_sample_inner(None, 0)
+    }
+
+    pub(crate) fn next_sample_with_xy_positions(
+        &mut self,
+        xy_positions: &[[f32; 2]; OPERATOR_COUNT],
+        xy_moving_mask: u8,
+    ) -> f32 {
+        self.next_sample_inner(Some(xy_positions), xy_moving_mask)
+    }
+
+    fn next_sample_inner(
+        &mut self,
+        sounding_xy_positions: Option<&[[f32; 2]; OPERATOR_COUNT]>,
+        xy_moving_mask: u8,
+    ) -> f32 {
         let settings = VoiceSettings {
             fade_step: self.fade_step,
             sample_rate_hz: self.sample_rate_hz,
@@ -684,6 +708,8 @@ impl SynthEngine {
             pitch_config: &self.pitch_config,
             reference_order: &self.reference_order,
             has_tune_assignments: self.has_tune_assignments || self.has_tune_routes,
+            sounding_xy_positions,
+            xy_moving_mask,
         };
         self.voices
             .iter_mut()

@@ -1254,7 +1254,8 @@ pub struct OrbitFmParams {
         short_name = "Op0 X",
         range = "linear(-266, 266)",
         default = 0.0,
-        unit = "st"
+        unit = "st",
+        smooth = "linear(10)"
     )]
     pub xy_x_0: FloatParam,
     #[param(
@@ -1262,7 +1263,8 @@ pub struct OrbitFmParams {
         short_name = "Op1 X",
         range = "linear(-266, 266)",
         default = 0.0,
-        unit = "st"
+        unit = "st",
+        smooth = "linear(10)"
     )]
     pub xy_x_1: FloatParam,
     #[param(
@@ -1270,7 +1272,8 @@ pub struct OrbitFmParams {
         short_name = "Op2 X",
         range = "linear(-266, 266)",
         default = 0.0,
-        unit = "st"
+        unit = "st",
+        smooth = "linear(10)"
     )]
     pub xy_x_2: FloatParam,
     #[param(
@@ -1278,7 +1281,8 @@ pub struct OrbitFmParams {
         short_name = "Op3 X",
         range = "linear(-266, 266)",
         default = 0.0,
-        unit = "st"
+        unit = "st",
+        smooth = "linear(10)"
     )]
     pub xy_x_3: FloatParam,
     #[param(
@@ -1286,7 +1290,8 @@ pub struct OrbitFmParams {
         short_name = "Op0 Y",
         range = "linear(-266, 266)",
         default = 0.0,
-        unit = "st"
+        unit = "st",
+        smooth = "linear(10)"
     )]
     pub xy_y_0: FloatParam,
     #[param(
@@ -1294,7 +1299,8 @@ pub struct OrbitFmParams {
         short_name = "Op1 Y",
         range = "linear(-266, 266)",
         default = 0.0,
-        unit = "st"
+        unit = "st",
+        smooth = "linear(10)"
     )]
     pub xy_y_1: FloatParam,
     #[param(
@@ -1302,7 +1308,8 @@ pub struct OrbitFmParams {
         short_name = "Op2 Y",
         range = "linear(-266, 266)",
         default = 0.0,
-        unit = "st"
+        unit = "st",
+        smooth = "linear(10)"
     )]
     pub xy_y_2: FloatParam,
     #[param(
@@ -1310,7 +1317,8 @@ pub struct OrbitFmParams {
         short_name = "Op3 Y",
         range = "linear(-266, 266)",
         default = 0.0,
-        unit = "st"
+        unit = "st",
+        smooth = "linear(10)"
     )]
     pub xy_y_3: FloatParam,
 

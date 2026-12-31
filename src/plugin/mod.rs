@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use truce::params::FloatParamReadF32;
 use truce::prelude::{
-    AudioBuffer, AudioConfig, BusLayout, Editor, EventList, PluginLogic, ProcessContext,
-    ProcessStatus,
+    AudioBuffer, AudioConfig, BusLayout, Editor, EventList, InitContext, PluginLogic,
+    ProcessContext, ProcessStatus,
 };
 
 use crate::dsp::envelope_config::EnvelopeConfig;
@@ -32,6 +32,22 @@ fn envelope_config(params: &OrbitFmParams) -> EnvelopeConfig {
 
 fn routing_matrix(params: &OrbitFmParams) -> OperatorRoutingMatrix {
     bindings::routing_matrix(params)
+}
+
+fn snap_xy_smoothers(params: &OrbitFmParams) {
+    let xy_params = [
+        &params.xy_x_0,
+        &params.xy_y_0,
+        &params.xy_x_1,
+        &params.xy_y_1,
+        &params.xy_x_2,
+        &params.xy_y_2,
+        &params.xy_x_3,
+        &params.xy_y_3,
+    ];
+    for param in xy_params {
+        param.smoother.snap(param.raw_target());
+    }
 }
 
 fn modulator_amplitudes(params: &OrbitFmParams) -> [f32; OPERATOR_COUNT] {
@@ -85,29 +101,29 @@ pub(crate) fn operator_pitch_config(params: &OrbitFmParams) -> OperatorPitchConf
                 params.pitch_reference_0.value(),
                 params.coordinate_mode_0.value(),
                 params.tune_pitch_0.read(),
-                params.xy_x_0.read(),
-                params.xy_y_0.read(),
+                params.xy_x_0.value(),
+                params.xy_y_0.value(),
             ),
             setting(
                 params.pitch_reference_1.value(),
                 params.coordinate_mode_1.value(),
                 params.tune_pitch_1.read(),
-                params.xy_x_1.read(),
-                params.xy_y_1.read(),
+                params.xy_x_1.value(),
+                params.xy_y_1.value(),
             ),
             setting(
                 params.pitch_reference_2.value(),
                 params.coordinate_mode_2.value(),
                 params.tune_pitch_2.read(),
-                params.xy_x_2.read(),
-                params.xy_y_2.read(),
+                params.xy_x_2.value(),
+                params.xy_y_2.value(),
             ),
             setting(
                 params.pitch_reference_3.value(),
                 params.coordinate_mode_3.value(),
                 params.tune_pitch_3.read(),
-                params.xy_x_3.read(),
-                params.xy_y_3.read(),
+                params.xy_x_3.value(),
+                params.xy_y_3.value(),
             ),
         ],
     }
@@ -116,6 +132,11 @@ pub(crate) fn operator_pitch_config(params: &OrbitFmParams) -> OperatorPitchConf
 impl PluginLogic for OrbitFm {
     type Params = OrbitFmParams;
     type DspState = SynthEngine;
+
+    fn init(params: &OrbitFmParams, _cx: &InitContext) -> SynthEngine {
+        snap_xy_smoothers(params);
+        SynthEngine::default()
+    }
 
     fn reset(state: &mut Self::DspState, params: &Self::Params, config: &AudioConfig) {
         state.reset(config);
@@ -144,6 +165,25 @@ impl PluginLogic for OrbitFm {
         let _ = state.set_octave_ups(octave_ups(params));
         let _ = state.set_pitch_config(operator_pitch_config(params));
 
+        let mut prev_xy_positions = [
+            [
+                (params.xy_x_0.current() + SPIRAL_MAX_RADIUS) / (2.0 * SPIRAL_MAX_RADIUS),
+                (params.xy_y_0.current() + SPIRAL_MAX_RADIUS) / (2.0 * SPIRAL_MAX_RADIUS),
+            ],
+            [
+                (params.xy_x_1.current() + SPIRAL_MAX_RADIUS) / (2.0 * SPIRAL_MAX_RADIUS),
+                (params.xy_y_1.current() + SPIRAL_MAX_RADIUS) / (2.0 * SPIRAL_MAX_RADIUS),
+            ],
+            [
+                (params.xy_x_2.current() + SPIRAL_MAX_RADIUS) / (2.0 * SPIRAL_MAX_RADIUS),
+                (params.xy_y_2.current() + SPIRAL_MAX_RADIUS) / (2.0 * SPIRAL_MAX_RADIUS),
+            ],
+            [
+                (params.xy_x_3.current() + SPIRAL_MAX_RADIUS) / (2.0 * SPIRAL_MAX_RADIUS),
+                (params.xy_y_3.current() + SPIRAL_MAX_RADIUS) / (2.0 * SPIRAL_MAX_RADIUS),
+            ],
+        ];
+
         for sample_index in 0..num_samples {
             while let Some(event) = events.get(next_event) {
                 if event.sample_offset as usize > sample_index {
@@ -156,7 +196,39 @@ impl PluginLogic for OrbitFm {
             #[cfg(debug_assertions)]
             state.advance_debug_sequencer(sequencer_enabled);
 
-            let sample = state.next_sample() * params.master_volume.read();
+            let xy_positions = [
+                [
+                    (params.xy_x_0.read() + SPIRAL_MAX_RADIUS) / (2.0 * SPIRAL_MAX_RADIUS),
+                    (params.xy_y_0.read() + SPIRAL_MAX_RADIUS) / (2.0 * SPIRAL_MAX_RADIUS),
+                ],
+                [
+                    (params.xy_x_1.read() + SPIRAL_MAX_RADIUS) / (2.0 * SPIRAL_MAX_RADIUS),
+                    (params.xy_y_1.read() + SPIRAL_MAX_RADIUS) / (2.0 * SPIRAL_MAX_RADIUS),
+                ],
+                [
+                    (params.xy_x_2.read() + SPIRAL_MAX_RADIUS) / (2.0 * SPIRAL_MAX_RADIUS),
+                    (params.xy_y_2.read() + SPIRAL_MAX_RADIUS) / (2.0 * SPIRAL_MAX_RADIUS),
+                ],
+                [
+                    (params.xy_x_3.read() + SPIRAL_MAX_RADIUS) / (2.0 * SPIRAL_MAX_RADIUS),
+                    (params.xy_y_3.read() + SPIRAL_MAX_RADIUS) / (2.0 * SPIRAL_MAX_RADIUS),
+                ],
+            ];
+            let xy_moving_mask = xy_positions
+                .iter()
+                .zip(prev_xy_positions.iter())
+                .enumerate()
+                .fold(0u8, |mask, (index, (current, previous))| {
+                    if current != previous {
+                        mask | (1 << index)
+                    } else {
+                        mask
+                    }
+                });
+            prev_xy_positions = xy_positions;
+
+            let sample = state.next_sample_with_xy_positions(&xy_positions, xy_moving_mask)
+                * params.master_volume.read();
             let [op0, op1, op2, op3] = state.scope_raw_signals();
             params.scope.push([op0, op1, op2, op3, sample]);
             for channel in 0..buffer.num_output_channels() {
