@@ -1235,3 +1235,74 @@ Memory comparison (median across runs):
   memory footprint increase was measured.
 - Console summary: `Summary: 0 regressed, 2 improved; memory changed: False;
   callback allocation regression: False.`
+
+### 15. Host X/Y linear(10) smoothing follow-up
+
+**Status: Implemented and validated. Fresh release standalone, CLAP, and VST3
+artifacts built. A/B benchmark remains pending the user's approval card and was
+not run.**
+
+The user tested the phase-continuous seam handoff and still heard clicks. The
+17:07 listening build was a debug standalone, not a release build. Follow-up
+measurements identified two additional contributors:
+
+- Host X/Y knob changes were unsmoothed block-boundary steps. This changed the
+  X/Y blend weight and could step the waveform even away from a spiral seam.
+  Lead simulation measured inside-turn maxD4 0.3434 with remap-only versus
+  0.0005 with linear(10) smoothing plus remap; a fast spire move measured 0.971
+  versus 0.0331.
+- The debug standalone's 16-voice X/Y CPU use could cause underrun crackles.
+  Existing perf-bench diagnostics measured voices16_b64 at 100.68% of one core
+  in debug versus 2.52% release, heavy_tune_feedback_16_b64 at 124.40% versus
+  3.82%, and xy_modulated_16_b64 at 169.68% versus 15.73%. These are diagnostic
+  debug/release comparisons, not A/B PR performance evidence.
+
+Contract:
+
+- The eight existing `xy_x_*` and `xy_y_*` host parameters use per-sample
+  `linear(10)` smoothing for sounding X/Y position, `result_pitch`, and X/Y
+  `octave_up` blend.
+- Knob-only `base_pitch` is resolved from raw host X/Y targets at block
+  boundaries. Operator references and the hollow spiral marker continue to use
+  this raw knob-only value while sounding pitch glides.
+- X/Y envelope and operator-route modulation sums remain unsmoothed and
+  sample-accurate. Operator routes retain their intentional one-sample delay
+  and routing history; the phase-continuous seam handoff is unchanged.
+- No host parameters were added: the 205-parameter fingerprint is unchanged.
+  `Voice` and `SynthEngine` struct sizes remain unchanged.
+
+Implementation adds X/Y-only smoother snapping at plugin initialization, reads
+the raw host targets for block configuration, and advances every X/Y smoother
+once per sample (including operators currently in Tune/Octave mode). The engine
+uses the smoothed coordinate override only for its sounding pitch path; bare
+engine `next_sample()` remains unchanged. Tests cover override/reference
+separation, initial values, convergence, block-size independence, click
+continuity, and realtime-clean polyphonic automation.
+
+Validation on clean code commit `da3e3ab`:
+
+- `cargo fmt --all -- --check`: exit 0.
+- `cargo check --locked`: exit 0.
+- `cargo clippy --locked`: exit 0, no warnings.
+- `cargo clippy --locked --all-targets`: exit 0, three existing warnings in
+  `src/dsp/envelope.rs`, `src/dsp/operator_pitch.rs`, and
+  `src/gui/operator_panel.rs`; no warning in `tests/xy_smoothing.rs`.
+- `cargo test --locked`: exit 0; 10 result groups, 322 passed, 0 failed, 2
+  ignored.
+- `cargo test --locked --features rt-paranoid`: exit 0; 10 result groups, 321
+  passed, 0 failed, 2 ignored.
+- `cargo test --locked --test baseline_golden`: all existing golden scenarios
+  0-9 and the 205-parameter fingerprint passed unchanged.
+- `cargo truce doctor`: exit 0. It reports missing optional ISCC, ARM64
+  cross-compile setup, pluginval, clap-validator, pluginrunner, and LV2 helper.
+- `cargo truce build --clap --vst3`: exit 0, release bundles built.
+- `cargo build --release --locked --bin orbit-fm-standalone`: exit 0. Use
+  `target/release/orbit-fm-standalone.exe` for listening checks; run
+  `cargo truce run` without `--debug`.
+- `cargo truce validate --all`: exit 1, incomplete because external
+  `pluginval` and `clap-validator` are unavailable (and the AAX validator is
+  also not installed).
+- The existing plugin seam test measured max second difference 0.020061791.
+  New smoothing tests measured 0.016955674 across the spire path and 0.012468398
+  inside a turn.
+- A/B benchmark: not run; approval is still pending the user's card.

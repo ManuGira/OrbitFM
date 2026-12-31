@@ -109,7 +109,10 @@ In X/Y mode, crossing a spiral turn seam wraps `result_pitch` by ±12 semitones 
 `octave_up` between 1 and 0. On consecutive sounding X/Y samples with that seam
 wrap, rescale the shared phase by `fract(phase * 2^turn_delta)` (`fract(2*phase)`
 outward, `0.5*phase` inward) so the sounding sine phase stays continuous without
-resetting phase or clearing routing history. Host X/Y controls remain unsmoothed.
+resetting phase or clearing routing history. Host X/Y knob positions are smoothed
+per sample with a 10 ms linear ramp for sounding result_pitch and X/Y blend;
+knob-only base_pitch (references and hollow circle) uses raw host X/Y targets,
+and X/Y modulation sums remain unsmoothed.
 
 The signal stages are:
 
