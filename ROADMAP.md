@@ -1101,6 +1101,14 @@ Implementation:
   `xy_pitch_pending_mask`, deferred X/Y state in `set_block_config_pitches`,
   and phase remap before `next_blended_sample`.
 - Tests in `src/dsp/oscillator.rs`, `src/engine/mod.rs`, and `src/lib.rs`.
+- `tests/baseline_golden.rs` layers versioned fixtures with precedence
+  Increment 14 > Increment 13 > `baseline_c8e1fec.txt`. The new
+  `tests/fixtures/xy_spire_inc14.txt` pins only scenario 3
+  (`EXPECTED_INC14_CHANGED_CASES = [3]`) and asserts that all non-audio fields,
+  including `pitch_fnv64`, match its prior fixture. Historical
+  `baseline_c8e1fec.txt` and `reference_knob_inc13.txt` remain untouched;
+  `write_inc13_changed_fixture` refuses to overwrite Increment 13 after the
+  Increment 14 change. The 205-parameter host fingerprint is unchanged.
 
 TDD / regression evidence (measured in temporary copies toggling only the
 remap call):
@@ -1111,18 +1119,44 @@ remap call):
   - per-sample modulated crossing: 1.4381231 -> 0.021088064
   - plugin block-boundary crossing: 0.900143 -> 0.024993658
   - All four assert `< 0.35`; without the remap all four fail.
+- Scenario 3 was rendered for 24,000 samples in exact archive exports of
+  origin/develop `59820aa` and HEAD `968d885`, using one-frame blocks for the
+  trace. It crosses the X/Y seam 25 times at samples
+  178, 238, 1782, 1842, 3386, 3446, 4990, 5050, 6594, 6654, 8198, 8258,
+  9802, 9862, 11406, 11466, 13010, 13070, 14614, 14674, 16218, 16278,
+  17822, 17882, and 21390. Across all 24,000 samples, `result_pitch` and
+  `octave_up` were bit-identical (zero mismatches); the pitch hash stayed
+  `2442ae0e4ea0c889` while audio changed from
+  `bfaec6a669557639` to `46aa596021cafa9e`.
+- Scenario 3 maximum second difference in ±4-sample seam windows was
+  1.663009584 -> 0.000992656; maximum fourth difference in those windows was
+  4.987962127 -> 0.001522362. The overall fourth-difference maximum across
+  the 24,000-sample render was 4.987962127 -> 0.003079757.
 - Struct sizes before/after: `Voice` 384 B / 384 B; `SynthEngine`
   7,624 B debug / 7,600 B release unchanged.
 
 Validation:
 
-- `cargo fmt --all -- --check`: PENDING — fill from actual run below
-- `cargo check --locked`: PENDING — fill from actual run below
-- `cargo clippy --locked`: PENDING — fill from actual run below
-- `cargo clippy --locked --all-targets`: PENDING — fill from actual run below
-- `cargo test --locked`: PENDING — fill from actual run below
-- `cargo test --locked --features rt-paranoid`: PENDING — fill from actual run below
-- `cargo truce doctor`: PENDING — fill from actual run below
-- `cargo truce build --clap --vst3`: PENDING — fill from actual run below
-- `cargo truce validate --all`: PENDING — fill from actual run below
+- `cargo fmt --all -- --check`: exit 0.
+- `cargo check --locked`: exit 0.
+- `cargo clippy --locked`: exit 0; 0 warnings.
+- `cargo clippy --locked --all-targets`: exit 0; 3 existing warnings in
+  `src/dsp/envelope.rs`, `src/dsp/operator_pitch.rs`, and
+  `src/gui/operator_panel.rs`.
+- `cargo test --locked`: exit 0; 9 test-result groups, 316 passed, 0 failed,
+  2 ignored.
+- `cargo test --locked --features rt-paranoid`: exit 0; 9 test-result groups,
+  315 passed, 0 failed, 2 ignored.
+- `cargo truce doctor`: exit 0; diagnostics completed. It reported missing
+  optional `pluginval` and `clap-validator` binaries (plus unavailable
+  platform-specific/optional packaging validators and tools).
+- `cargo truce build --clap --vst3`: exit 0; built
+  `target/bundles/OrbitFM.clap` and `target/bundles/OrbitFM.vst3`.
+- `cargo truce validate --all`: exit 1 because `pluginval` and
+  `clap-validator` are not installed; output ended
+  `Validation incomplete - could not run: VST3 (pluginval not found).`
+  followed by `Error: validation incomplete (1 skipped)`.
+- Supplemental `cargo truce status`: exit 1; this command is macOS-only and
+  reports that its scanned `/Library/Audio/Plug-Ins/...` directories are
+  Apple-specific on Windows.
 - A/B benchmark: pending separate approved run.
