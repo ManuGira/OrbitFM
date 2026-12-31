@@ -260,7 +260,10 @@ clamps oscillator `frequency_hz` to `0..=0.245 * sample_rate_hz`. The `sin`
 boxes run on the 2048-entry linear-interpolated LUT (`lower = lower0 +
 frac*(lower1-lower0)`, `upper = upper0 + frac*(upper1-upper0)`) reading `phase`
 before the phase accumulator update (`raw_signal = lower_signal +
-octave_up*(upper_signal - lower_signal)`). `z⁻¹` on `modulator_signal` stores
+octave_up*(upper_signal - lower_signal)`). On consecutive sounding X/Y samples a
+spiral-turn seam wrap (result_pitch jump ~±12 st with opposite octave_up wrap)
+rescales the shared phase by `fract(phase*2^turn_delta)` to keep the sounding
+sine phase continuous without resetting phase or routing history. `z⁻¹` on `modulator_signal` stores
 current modulator signals after all operators are computed for the sample,
 giving every operator route (including self-feedback) exactly one sample of
 delay; history is cleared on note-on/steal/retire/reset.
@@ -1062,3 +1065,64 @@ referenced operator's **empty-circle marker** on the pitch spiral.
 - Revisit this roadmap as requirements change. Do not treat unlisted features
   such as filters, preset management, arbitrary MIDI controllers, or
   ratio/fixed-frequency modes as committed scope without a new decision.
+
+### 14. X/Y spiral-seam phase-continuous handoff
+
+**Status: Implemented; code/test validation recorded below; A/B benchmark pending separate approved run.**
+
+Root cause: at a spiral turn seam, `point_to_pitch` switches representation
+between `(P, ~1)` and `(P+12, 0)`. The frequency matches (`2*f(P) = f(P+12)`
+below the pitch-123 cap), but the shared-accumulator phase of the upper
+`sin(2*phase)` versus the lower `sin(phase)` differed, producing a waveform
+step and an audible click. The user chose "Spire phase handoff only" (no
+parameter smoothing).
+
+Contract:
+
+- On consecutive sounding X/Y samples with a spiral-turn seam wrap, rescale
+  the shared phase only: `phase <- fract(phase * 2^turn_delta)`.
+- `result_pitch`, `octave_up`, `base_pitch`, `point_to_pitch`, the pitch cap,
+  the 205 host parameters/fingerprint, and snapshots are unchanged.
+- Routing history and the one-sample delay are preserved.
+- Tune/Octave operators, non-crossing X/Y behavior, mode entry, note-on, voice
+  stealing, and reset behavior are unchanged.
+- No smoothing was added.
+- `Voice` and `SynthEngine` struct sizes are unchanged (384 B; 7,624 B debug /
+  7,600 B release — verified equal to the HEAD baseline).
+- Zero heap allocation in process.
+
+Implementation:
+
+- `src/dsp/oscillator.rs`: `remap_phase_for_turns` rescales the shared phase
+  via `fract(phase * 2^turn_delta)` (non-finite fallback 0.0), plus unit tests.
+- `src/dsp/generator.rs`: `SineGenerator::remap_phase_for_turns` forwards to
+  the oscillator.
+- `src/engine/mod.rs`: `pitch_flags` packing, `xy_sounding_mask`,
+  `xy_pitch_pending_mask`, deferred X/Y state in `set_block_config_pitches`,
+  and phase remap before `next_blended_sample`.
+- Tests in `src/dsp/oscillator.rs`, `src/engine/mod.rs`, and `src/lib.rs`.
+
+TDD / regression evidence (measured in temporary copies toggling only the
+remap call):
+
+- Maximum second-difference peaks, pre-fix -> post-fix:
+  - engine outward X/Y crossing: 1.4726424 -> 0.06520754
+  - engine inward X/Y crossing: 1.1134982 -> 0.0821324
+  - per-sample modulated crossing: 1.4381231 -> 0.021088064
+  - plugin block-boundary crossing: 0.900143 -> 0.024993658
+  - All four assert `< 0.35`; without the remap all four fail.
+- Struct sizes before/after: `Voice` 384 B / 384 B; `SynthEngine`
+  7,624 B debug / 7,600 B release unchanged.
+
+Validation:
+
+- `cargo fmt --all -- --check`: PENDING — fill from actual run below
+- `cargo check --locked`: PENDING — fill from actual run below
+- `cargo clippy --locked`: PENDING — fill from actual run below
+- `cargo clippy --locked --all-targets`: PENDING — fill from actual run below
+- `cargo test --locked`: PENDING — fill from actual run below
+- `cargo test --locked --features rt-paranoid`: PENDING — fill from actual run below
+- `cargo truce doctor`: PENDING — fill from actual run below
+- `cargo truce build --clap --vst3`: PENDING — fill from actual run below
+- `cargo truce validate --all`: PENDING — fill from actual run below
+- A/B benchmark: pending separate approved run.

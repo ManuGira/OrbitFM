@@ -272,7 +272,18 @@ Each operator generates lower and upper sine outputs from one shared phase:
 the lower output is `sin(phase)` and the upper output is `sin(2 * phase)`.
 There is one phase accumulator per operator and voice; both outputs advance
 from it even when the blend selects only one endpoint. Blend changes and
-pitch modulation change neither phase nor routing history.
+non-seam pitch modulation change neither phase nor routing history. When an
+X/Y operator's resolved point crosses a spiral turn seam between consecutive
+sounding X/Y samples so point_to_pitch switches representation between
+(P, octave_up ~ 1) and (P + 12, 0) (or reverse, about a 12-semitone pitch jump
+with opposite blend wrap), the shared phase is rescaled by
+phase <- fract(phase * 2^turn_delta) (outward +1 turn: fract(2*phase); inward
+-1 turn: 0.5*phase) before generating that sample so the sounding sine phase
+continues smoothly across the lower/upper octave handoff. This rescales phase
+rather than resetting it to zero, still updates frequency from result_pitch as
+before, and never clears previous-sample modulator routing history. Seam
+detection compares consecutive sounding X/Y samples (not mode-entry samples,
+not note-on/retrigger samples, and not held pitches on resolution failure).
 
 Each operator has a linear host parameter `octave_up` in 0..=1, default 0.
 The per-voice `octave_up` used below is the host value plus envelope and
@@ -294,6 +305,10 @@ rate. This lower limit intentionally changes high-pitch behavior even when
 
 - [ ] Evaluate smoothing changes to the `octave_up` control; the current control
   is unsmoothed.
+- [ ] Evaluate smoothing changes to host X/Y positions or X/Y-derived blend;
+  host X/Y changes are still unsmoothed at block boundaries, so large or fast
+  block steps can still step crossfade blend weight away from spire crossings
+  (the phase-continuous seam handoff only removes the octave-handoff phase jump).
 - [ ] Investigate anti-aliasing; the 0.245-times-sample-rate lower-frequency cap
   is an initial safeguard, not a complete anti-aliasing system.
 - [ ] Consider a visual cue when pitch is clamped, such as a small LED that lights
