@@ -97,17 +97,22 @@ routing cycles with a one-sample delay. All matrices are indexed
 In the core of the vst, Operator frequencies are defined in Hz. But for the user, they are expressed in semitone (as for midi pitch, where 69 is 440 Hz). In this project, we use the word "pitch" to refer to the semitone value, and "frequency" to refer to the Hz value.
 
 #### Operator Effective Frequency
-- Preserve the semitone sum as `result_pitch`. For frequency conversion use
+- Preserve the modulated semitone sum as `result_pitch` and keep knob-only
+  `base_pitch` separate. For frequency conversion use
   `frequency_pitch = min(result_pitch, 123)` and
   `freq = 440 * 2^((frequency_pitch - 69) / 12)`. The oscillator additionally
   limits the shared lower frequency to 0..=0.245 times the sample rate; the
-  upper output is exactly twice that lower frequency. In Tune/Octave mode,
-  `base_pitch = reference_pitch + tune_pitch + Σ(previous_modulator_signal ×
-  route_amount) + Σ(envelope_output × assignment_amount)`, with Tune route and
-  envelope assignment amounts in semitones (-128..=128). In X/Y mode, map the selected reference pitch to a spiral point
-  with octave blend 0, add the X/Y values and their modulation (in X/Y units)
-  to that point, and inverse-map the sum to the operator's `base_pitch` and
-  octave blend.
+  upper output is exactly twice that lower frequency. `base_pitch` is the
+  knob-position pitch before envelope and route modulation. In Tune/Octave mode,
+  `base_pitch = reference_pitch + tune_pitch` and
+  `result_pitch = base_pitch + Σ(previous_modulator_signal × route_amount) +
+  Σ(envelope_output × assignment_amount)` (summed per slot as `route_sum +
+  envelope_sum`), with Tune route and envelope assignment amounts in semitones
+  (-128..=128). In X/Y mode, map the selected reference pitch to a spiral point
+  with octave blend 0. Adding knob X/Y (in X/Y units) and inverse-mapping gives
+  the knob-only `base_pitch` (and knob blend); adding knob X/Y plus modulated X/Y
+  (`knob_x + first_modulation`, `knob_y + second_modulation`) and inverse-mapping
+  gives `result_pitch` and the effective octave blend.
   The engine accepts any finite resulting pitch.
 
 #### Operator references
@@ -115,10 +120,21 @@ Each operator have a frequency reference `ref_pitch`. Default is midi input. Use
 - Midi input
 - Constant 60
 - Spiral center pitch (-64 semitones)
-- Another operator's `base_pitch`
+- Another operator's knob-only `base_pitch` before assignments/modulation (the
+  pitch equivalent of that operator's empty-circle marker on the spiral)
 
-Cyclic references between operators' `base_pitch` values are invalid and must
-be rejected.
+An operator reference never inherits the referenced operator's envelope or
+operator-route pitch modulation; that modulation stays in the referenced
+operator's own `result_pitch` and sound. Chained operator references therefore
+accumulate knob offsets only (`op2 -> op1 -> op0` reads knob positions
+transitively). For `Operator(0)` with reference equal to op 0's reference,
+matching knob reference pitch (for example op 0 Tune knob = 0 and matching op 1
+Tune knob), and op 1 to op 2 Tune route enabled, Case A (op 1 uses op 0's
+reference directly) and Case B (op 1 uses `Operator(0)`) produce bit-identical
+audio and `result_pitch` even when op 0 is pitch-modulated.
+
+Cyclic references between operators' `base_pitch` values and self-references are
+invalid and must be rejected.
 
 Each operator selects either Tune/Octave or X/Y coordinates. Tune and Octave
 and X and Y have separate host-controlled knob values. Switching modes recalls
@@ -129,23 +145,28 @@ flags, and switching modes recalls that mode's amounts without transferring or
 erasing the other's. Only the active mode's amounts affect the sound. X/Y spans -266..=266 semitones
 on each axis with X right and Y up. X and Y are Cartesian offsets in spiral
 space from the selected reference: for every voice, the reference pitch (the
-MIDI note, Spiral center, or another operator's `base_pitch`) is mapped to its
-spiral point with octave blend 0, the modulated X and Y are added to that
-point, and the sum is inverse-mapped to the operator's `base_pitch` and octave
-blend. X=Y=0 therefore starts at the reference. For example, MIDI pitch 69
-starts near (-133, 0), and X=10 moves it to (-123, 0). With Spiral center
+MIDI note, Spiral center, or another operator's knob-only `base_pitch`) is mapped to its
+spiral point with octave blend 0, the knob X and Y (for `base_pitch`) or the
+modulated X and Y (for `result_pitch`) are added to that point, and the sum is
+inverse-mapped to pitch and blend. X=Y=0 with zero modulation therefore starts
+at the reference. For example, MIDI pitch 69 starts near (-133, 0), and X=10
+moves it to (-123, 0). With Spiral center
 (-64, the origin) selected, the coordinates are absolute. The reference's own
 octave blend is not used. Display and DSP share the same geometry; the
-spiral shows the resolved `result_pitch` and blend.
+spiral's filled marker shows `result_pitch` and effective blend, and its empty
+circle shows knob-only `base_pitch` (and knob blend).
 
 A reference below -64 semitones has no spiral point with blend 0, so X/Y cannot
-be measured from it, for example Spiral center with a negative Tune or an
-operator whose pitch lies on the inner part of the first turn. Such a
-configuration is rejected with the existing pitch-configuration error (the
-previous valid settings stay active and the editor reports the problem). If
-per-voice modulation of a referenced operator makes the reference unmappable
-at run time, the affected voice holds its last resolved pitches until the
-reference is mappable again. No substitute reference is invented. Tune/Octave
+be measured from it, for example Spiral center with a negative Tune or a
+referenced operator whose knob-only pitch lies below the spiral center. Such a
+static configuration is rejected atomically at pitch-config update with the
+existing pitch-configuration error (the previous valid settings stay active
+and the editor reports the problem; references are checked for MIDI pitches
+0..=255). Because references use knob-only pitches, per-voice modulation of a
+referenced operator cannot make a dependent's reference unmappable. If a
+per-sample pitch resolution fails at run time (for example non-finite own
+modulation input), the affected voice holds its last resolved pitches until
+resolution succeeds again. No substitute reference is invented. Tune/Octave
 mode accepts any finite reference. Do not clamp X/Y-derived
 pitches to the displayed range or square's inscribed disk. The existing
 pitch-to-frequency cap at 123 applies, and octave blend remains in 0..=1. At a
@@ -192,7 +213,8 @@ to any of the four operators.
   directly before resolving pitch. In
   Tune/Octave mode, clamp the final octave blend to 0..=1; in X/Y mode, derive
   the blend from the resolved spiral point. Dependent operator references
-  follow the resulting per-voice pitch. Host parameter values are never
+  read the source's pre-assignment knob pitch (empty-circle pitch), not the
+  resulting modulated per-voice `result_pitch`. Host parameter values are never
   overwritten.
 - Envelope outputs are in 0..=1 and weighted contributions add without
   clamping. A zero amount contributes nothing; GUI assignment flags can retain

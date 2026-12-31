@@ -62,22 +62,42 @@ Use `pitch` for semitone values and `frequency` for values in Hz. MIDI pitch 69
 is 440 Hz, and one octave is 12 semitones:
 
 ```text
-frequency_hz = 440 * 2^((result_pitch - 69) / 12)
-base_pitch = ref_pitch + tune_pitch
+frequency_hz = 440 * 2^((frequency_pitch - 69) / 12)
+frequency_pitch = min(result_pitch, 123)
+base_pitch_j = knob_reference_pitch_j + tune_pitch_j        (Tune/Octave mode)
 ```
 
-`tune_pitch` is expressed in semitones. `ref_pitch` can be the incoming MIDI
-note, constant pitch 60, or another operator's `base_pitch`. Validate
-operator-reference dependencies so cyclic references are rejected rather than
-evaluated recursively.
+`tune_pitch` is expressed in semitones and has no fixed engine range (the host
+knob spans -64..=64). `base_pitch` is the **knob-position pitch before envelope
+assignments and operator-route modulation** (the pitch of the operator's
+empty-circle marker on the spiral). In X/Y mode `base_pitch` resolves the knob
+X and Y offsets in spiral space from `ref_pitch` mapped at blend 0, without
+X/Y modulation.
 
-For operator `j`, calculate pitch modulation from each source operator's
-previous-sample signal:
+`ref_pitch` can be the incoming MIDI note, constant pitch 60, Spiral center
+(-64), or another operator's knob-only `base_pitch` (the pitch equivalent of
+that operator's empty-circle marker, never its modulated `result_pitch` and
+without radial `octave_up` offset). When another operator is referenced, its
+`base_pitch` is resolved transitively from knob settings only (chains
+accumulate knob offsets, never per-voice modulation). Validate
+operator-reference dependencies with `reference_order` so self-references and
+cycles are rejected deterministically rather than evaluated recursively.
+
+Each operator's own modulation is applied to `base_pitch` to produce
+`result_pitch` (the filled-marker pitch and oscillator pitch source). For
+Tune/Octave mode, using each source operator's previous-sample signal:
 
 ```text
-result_pitch_j = base_pitch_j
-               + sum(previous_modulator_signal_i * routing_amount[i][j])
+first_modulation_j  = sum(previous_modulator_signal_i * tune_route_amount[i][j])
+                    + sum(envelope_output_e * tune_env_amount[e][j])
+result_pitch_j      = base_pitch_j + first_modulation_j
 ```
+
+For X/Y mode, add modulated X and Y (`knob_x + first_modulation` and
+`knob_y + second_modulation`, in spiral units) to the blend-0 spiral point of
+`ref_pitch` and inverse-map to `result_pitch` and effective blend. Keep host
+knob values, `base_pitch`, and `result_pitch` separate; never overwrite host
+parameters with derived or modulated pitches.
 
 ## 5. Operator signal and routing model
 

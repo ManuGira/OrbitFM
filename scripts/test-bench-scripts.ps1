@@ -76,6 +76,40 @@ try {
     Assert-True (-not (Test-BenchSnapshotNeedsExtract 'k1' 'k1' $true)) 'unchanged snapshot key skips extract'
     Assert-True (Test-BenchSnapshotNeedsExtract 'k1' 'k2' $true) 'changed base key forces snapshot extract'
 
+    # Per-side Cargo target root resolution and path containment.
+    $repoPath = Join-Path $tempRoot 'repo'
+    $explicitTarget = Join-Path $tempRoot 'explicit-target'
+    $envTarget = Join-Path $tempRoot 'cargo-target'
+    $expectedExplicit = [System.IO.Path]::GetFullPath($explicitTarget)
+    Assert-Equal $expectedExplicit (Resolve-BenchTargetRoot $explicitTarget $envTarget $repoPath) 'explicit target root wins'
+    Assert-Equal ([System.IO.Path]::GetFullPath((Join-Path $envTarget 'bench-targets'))) `
+        (Resolve-BenchTargetRoot '' $envTarget $repoPath) 'environment target uses bench-targets subfolder'
+    Assert-Equal ([System.IO.Path]::GetFullPath((Join-Path $repoPath 'target\bench-targets'))) `
+        (Resolve-BenchTargetRoot '' '' $repoPath) 'default target root uses worktree target/bench-targets'
+    Assert-Equal ([System.IO.Path]::GetFullPath((Join-Path $envTarget 'bench-targets'))) `
+        (Resolve-BenchTargetRoot '   ' $envTarget $repoPath) 'whitespace target root is unset'
+
+    $targetRoot = Join-Path $tempRoot 'target-root'
+    $baseDir = Get-BenchSideTargetDir -TargetRoot $targetRoot -Side 'base'
+    $candDir = Get-BenchSideTargetDir -TargetRoot $targetRoot -Side 'candidate'
+    Assert-True ($baseDir -ne $candDir) 'base and candidate target directories differ'
+    Assert-True (Test-BenchPathUnderRoot -Path $baseDir -Root $targetRoot) 'base target directory is under target root'
+    Assert-True (Test-BenchPathUnderRoot -Path $candDir -Root $targetRoot) 'candidate target directory is under target root'
+    $badSideThrew = $false
+    try { $null = Get-BenchSideTargetDir -TargetRoot $targetRoot -Side 'head' } catch { $badSideThrew = $true }
+    Assert-True $badSideThrew 'invalid benchmark target side throws'
+
+    $pathRoot = Join-Path $tempRoot 'path-root'
+    $caseRoot = $pathRoot.ToUpperInvariant()
+    Assert-True (Test-BenchPathUnderRoot -Path (Join-Path $pathRoot 'x.exe') -Root $pathRoot) 'file directly under root is inside'
+    Assert-True (Test-BenchPathUnderRoot -Path (Join-Path $pathRoot 'nested\x.exe') -Root $pathRoot) 'nested file is inside root'
+    Assert-True (-not (Test-BenchPathUnderRoot -Path $pathRoot -Root $pathRoot)) 'root itself is not inside root'
+    Assert-True (-not (Test-BenchPathUnderRoot -Path ($pathRoot + '2\x.exe') -Root $pathRoot)) 'sibling prefix directory is not inside root'
+    Assert-True (Test-BenchPathUnderRoot -Path (Join-Path $caseRoot 'x.exe') -Root $pathRoot) 'path containment ignores case'
+    Assert-True (-not (Test-BenchPathUnderRoot -Path $null -Root $pathRoot)) 'null path is not inside root'
+    Assert-True (-not (Test-BenchPathUnderRoot -Path '' -Root $pathRoot)) 'empty path is not inside root'
+    Assert-True (-not (Test-BenchPathUnderRoot -Path (Join-Path $pathRoot 'x.exe') -Root '')) 'empty root matches no path'
+
     # 1. Percentile, median, and stats math.
     Assert-Near 0.0 (Get-BenchPercentile @() 0.5) 1e-12 'empty percentile returns 0'
     Assert-Near 5.0 (Get-BenchPercentile @(5.0) 0.99) 1e-12 'single element percentile'
@@ -215,6 +249,17 @@ try {
 
     $histMd = Format-BenchHistoryMarkdown -Steps $steps -CommitCount 2 -ExcludedEnvironmentCount 0 -Rustc 'rustc1' -TargetCpu 'v3' -CoreIndex '2' -ThresholdPct 5
     Assert-True ($histMd.Contains('scen_a')) 'history markdown lists scenario step increase'
+
+    # 7b. Windows power-plan and power-mode overlay classification.
+    Assert-True (Test-BenchHighPerformancePowerMode 'Power Scheme GUID: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c  (High performance)' '') 'High performance plan GUID detected'
+    Assert-True (Test-BenchHighPerformancePowerMode 'Power Scheme GUID: e9a42b02-d5df-448d-aa00-03f14749eb61  (Ultimate Performance)' '') 'Ultimate Performance plan GUID detected'
+    Assert-True (Test-BenchHighPerformancePowerMode 'Power Scheme GUID: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c  (Localized Name)' '') 'High performance plan GUID detects localized names'
+    Assert-True (Test-BenchHighPerformancePowerMode 'Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)' 'ded574b5-45a0-4f42-8737-46345c09c238') 'Best performance overlay with Balanced base plan detected'
+    Assert-True (Test-BenchHighPerformancePowerMode 'Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)' '3af9b8d9-7c97-431d-ad78-34a8bfea439f') 'High performance overlay with Balanced base plan detected'
+    Assert-True (-not (Test-BenchHighPerformancePowerMode 'Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)' '961cc777-2547-4f9d-8174-7d86181b8a7a')) 'Best power efficiency overlay not treated as high performance'
+    Assert-True (-not (Test-BenchHighPerformancePowerMode 'Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)' '')) 'Balanced base plan without overlay is not high performance'
+    Assert-Equal 'Best performance' (Get-BenchPowerOverlayLabel 'ded574b5-45a0-4f42-8737-46345c09c238') 'Max performance overlay label'
+    Assert-Equal '' (Get-BenchPowerOverlayLabel '11111111-2222-3333-4444-555555555555') 'Unknown overlay GUID has no label'
 
     # 8. CSV file reader helpers.
     $csvFile = Join-Path $tempRoot 'sample.csv'

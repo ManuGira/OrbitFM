@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
@@ -315,35 +316,96 @@ fn host_parameter_fingerprint() -> String {
     )
 }
 
-fn baseline_fixture() -> String {
-    let mut fixture = String::from(
-        "# OrbitFM baseline c8e1fec; FNV-1a 64-bit, offset=cbf29ce484222325, prime=00000100000001b3\n\
-         # Audio is hashed in frame order, channel order (L then R), over f32 bits in little-endian bytes.\n\
-         # Pitch digest hashes displayed_voice (u64::MAX for None), then all result_pitches in voice/operator order.\n",
-    );
-    for case in 0..10 {
-        fixture.push_str(&render_scenario(case));
-    }
-    fixture.push_str(&host_parameter_fingerprint());
-    fixture
-}
+/// Scenario cases whose renders intentionally change in Increment 13 because
+/// they combine `PitchReference::Operator` with pitch modulation on the source.
+/// Every other scenario must stay bit-identical to `baseline_c8e1fec.txt`.
+const EXPECTED_INC13_CHANGED_CASES: [usize; 2] = [3, 5];
 
-fn fixture_path() -> PathBuf {
+fn c8e1fec_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("fixtures")
         .join("baseline_c8e1fec.txt")
 }
 
+fn inc13_fixture_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("reference_knob_inc13.txt")
+}
+
+fn parse_fixture_lines(text: &str) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (key, _) = line.split_once(':').expect("fixture line has key:");
+        map.insert(key.to_string(), line.to_string());
+    }
+    map
+}
+
+fn scenario_key(case: usize) -> String {
+    format!("scenario_{case}")
+}
+
 #[test]
-fn sine_renders_match_baseline() {
-    let expected = fs::read_to_string(fixture_path()).expect("read baseline fixture");
-    assert_eq!(baseline_fixture(), expected);
+fn sine_renders_match_versioned_baselines() {
+    let c8 = parse_fixture_lines(
+        &fs::read_to_string(c8e1fec_path()).expect("read c8e1fec baseline fixture"),
+    );
+    let inc13 = parse_fixture_lines(
+        &fs::read_to_string(inc13_fixture_path()).expect("read inc13 versioned fixture"),
+    );
+
+    let mut inc13_cases: Vec<usize> = inc13
+        .keys()
+        .map(|key| {
+            assert!(
+                key.starts_with("scenario_"),
+                "unexpected key in inc13 fixture: {key}"
+            );
+            key["scenario_".len()..]
+                .parse::<usize>()
+                .expect("numeric scenario index")
+        })
+        .collect();
+    inc13_cases.sort_unstable();
+    assert_eq!(
+        inc13_cases, EXPECTED_INC13_CHANGED_CASES,
+        "versioned inc13 fixture scope is pinned to the deliberate reference-semantics cases"
+    );
+
+    for case in 0..10_usize {
+        let key = scenario_key(case);
+        let actual = render_scenario(case);
+        let actual_line = actual.trim_end();
+        let old_line = c8.get(&key).expect("c8e1fec fixture has scenario");
+        if inc13.contains_key(&key) {
+            let new_line = inc13.get(&key).expect("checked inc13 contains key");
+            assert_eq!(
+                actual_line, new_line,
+                "scenario {case} must match its versioned Increment 13 fixture"
+            );
+            assert_ne!(
+                actual_line, old_line,
+                "scenario {case} is listed in inc13 fixture but did not change"
+            );
+        } else {
+            assert_eq!(
+                actual_line, old_line,
+                "scenario {case} has no reference-semantics change and must stay bit-exact with c8e1fec"
+            );
+        }
+    }
 }
 
 #[test]
 fn host_parameters_match_baseline() {
-    let expected = fs::read_to_string(fixture_path()).expect("read baseline fixture");
+    let expected = fs::read_to_string(c8e1fec_path()).expect("read baseline fixture");
     let actual = host_parameter_fingerprint();
     let fixture_line = expected
         .lines()
@@ -352,14 +414,28 @@ fn host_parameters_match_baseline() {
     assert_eq!(actual.trim_end(), fixture_line);
 }
 
+/// Deliberate versioned fixture writer. Writes ONLY the Increment 13 changed
+/// scenario lines to `reference_knob_inc13.txt`; never overwrites `baseline_c8e1fec.txt`.
+/// Run explicitly only after reviewing which scenarios are intended to change.
 #[test]
 #[ignore]
-fn write_baseline_fixture() {
-    let path = fixture_path();
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let mut fixture = String::new();
-    fixture
-        .write_str(&baseline_fixture())
-        .expect("write fixture contents");
-    fs::write(path, fixture).expect("write baseline fixture");
+fn write_inc13_changed_fixture() {
+    let c8 = parse_fixture_lines(
+        &fs::read_to_string(c8e1fec_path()).expect("read c8e1fec baseline fixture"),
+    );
+    let mut out = String::from(
+        "# OrbitFM Increment 13 versioned fixture: operator pitch reference before assignments.\n\
+         # Base reference for unchanged scenarios remains baseline_c8e1fec.txt (from c8e1fec).\n\
+         # Lists ONLY scenarios intentionally changed by reading knob-only base_pitch in Operator(source) references.\n\
+         # Same FNV-1a 64-bit hash definition as baseline_c8e1fec.txt.\n",
+    );
+    for case in 0..10_usize {
+        let key = scenario_key(case);
+        let actual = render_scenario(case);
+        if actual.trim_end() != c8[&key] {
+            out.write_str(&actual)
+                .expect("append changed scenario line");
+        }
+    }
+    fs::write(inc13_fixture_path(), out).expect("write inc13 versioned fixture");
 }

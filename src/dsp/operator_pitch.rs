@@ -70,10 +70,35 @@ pub enum PitchConfigError {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct OperatorPitchState {
+    /// Knob-position pitch before envelope and operator-route modulation.
+    /// Operator-to-operator references read this pitch (the spiral's empty circle).
     pub base_pitch: f32,
+    /// Pitch after this operator's own envelope and route pitch modulation.
+    /// Equals `base_pitch` when unmodulated; drives frequency and the filled marker.
     pub result_pitch: f32,
     pub frequency_hz: f32,
     pub octave_up: f32,
+}
+
+fn resolve_reference_pitch(
+    reference: PitchReference,
+    midi_pitch: f32,
+    knob_states: &[OperatorPitchState; OPERATOR_COUNT],
+    resolved: &[bool; OPERATOR_COUNT],
+    operator: usize,
+) -> Result<f32, PitchConfigError> {
+    match reference {
+        PitchReference::MidiNote => Ok(midi_pitch),
+        PitchReference::Constant60 => Ok(60.0),
+        PitchReference::Center => Ok(SPIRAL_CENTER_PITCH),
+        PitchReference::Operator(source) if source < OPERATOR_COUNT && resolved[source] => {
+            Ok(knob_states[source].base_pitch)
+        }
+        PitchReference::Operator(source) if source >= OPERATOR_COUNT => {
+            Err(PitchConfigError::OperatorOutOfRange { operator: source })
+        }
+        PitchReference::Operator(_) => Err(PitchConfigError::CyclicReference { operator }),
+    }
 }
 
 impl OperatorPitchConfig {
@@ -152,11 +177,13 @@ impl OperatorPitchConfig {
         Ok(())
     }
 
+    /// Resolves knob-only pitch states with zero envelope/route modulation.
     pub fn resolve(
         &self,
         midi_pitch: f32,
     ) -> Result<[OperatorPitchState; OPERATOR_COUNT], PitchConfigError> {
-        self.resolve_modulated(midi_pitch, [0.0; OPERATOR_COUNT], [0.0; OPERATOR_COUNT])
+        let order = self.reference_order()?;
+        self.resolve_knob_with_order(midi_pitch, &order)
     }
 
     #[inline]
@@ -167,15 +194,19 @@ impl OperatorPitchConfig {
         second_modulation: [f32; OPERATOR_COUNT],
     ) -> Result<[OperatorPitchState; OPERATOR_COUNT], PitchConfigError> {
         let order = self.reference_order()?;
-        self.resolve_modulated_with_order(midi_pitch, first_modulation, second_modulation, &order)
+        let knob_states = self.resolve_knob_with_order(midi_pitch, &order)?;
+        self.resolve_modulated_with_order(
+            midi_pitch,
+            first_modulation,
+            second_modulation,
+            &knob_states,
+            &order,
+        )
     }
 
-    #[inline]
-    pub(crate) fn resolve_modulated_with_order(
+    fn resolve_knob_with_order(
         &self,
         midi_pitch: f32,
-        first_modulation: [f32; OPERATOR_COUNT],
-        second_modulation: [f32; OPERATOR_COUNT],
         order: &[usize; OPERATOR_COUNT],
     ) -> Result<[OperatorPitchState; OPERATOR_COUNT], PitchConfigError> {
         if !midi_pitch.is_finite() {
@@ -187,24 +218,82 @@ impl OperatorPitchConfig {
 
         for operator in order.iter().copied() {
             let setting = self.operators[operator];
-            let reference_pitch = match setting.reference {
-                PitchReference::MidiNote => midi_pitch,
-                PitchReference::Constant60 => 60.0,
-                PitchReference::Center => SPIRAL_CENTER_PITCH,
-                PitchReference::Operator(source) if source < OPERATOR_COUNT && resolved[source] => {
-                    states[source].base_pitch
-                }
-                PitchReference::Operator(source) if source >= OPERATOR_COUNT => {
-                    return Err(PitchConfigError::OperatorOutOfRange { operator: source });
-                }
-                PitchReference::Operator(_) => {
-                    return Err(PitchConfigError::CyclicReference { operator });
-                }
-            };
+            let reference_pitch = resolve_reference_pitch(
+                setting.reference,
+                midi_pitch,
+                &states,
+                &resolved,
+                operator,
+            )?;
 
             let (base_pitch, octave_up) = match setting.coordinate_mode {
                 CoordinateMode::TuneOctave => {
-                    let pitch = reference_pitch + setting.tune_pitch + first_modulation[operator];
+                    let pitch = reference_pitch + setting.tune_pitch;
+                    if !pitch.is_finite() {
+                        return Err(PitchConfigError::NonFiniteBasePitch { operator });
+                    }
+                    (pitch, 0.0)
+                }
+                CoordinateMode::Xy => {
+                    let coordinates = setting
+                        .coordinate_mode
+                        .resolve(setting.xy_positions, [0.0; 2], reference_pitch)
+                        .map_err(|error| PitchConfigError::InvalidCoordinates {
+                            operator,
+                            error,
+                        })?;
+                    (coordinates.pitch, coordinates.octave_up)
+                }
+            };
+            states[operator] = OperatorPitchState {
+                base_pitch,
+                result_pitch: base_pitch,
+                frequency_hz: pitch_to_frequency(base_pitch),
+                octave_up,
+            };
+            resolved[operator] = true;
+        }
+
+        if !resolved.iter().all(|is_resolved| *is_resolved) {
+            return Err(PitchConfigError::CyclicReference { operator: 0 });
+        }
+        Ok(states)
+    }
+
+    /// Resolves `result_pitch` after each operator's own envelope and route pitch
+    /// modulation. `knob_states` must be the matching `resolve(midi_pitch)` result
+    /// for this voice so `Operator` references read knob-only (empty-circle) pitches
+    /// and the audio thread avoids re-resolving knob X/Y geometry per sample.
+    #[inline]
+    pub(crate) fn resolve_modulated_with_order(
+        &self,
+        midi_pitch: f32,
+        first_modulation: [f32; OPERATOR_COUNT],
+        second_modulation: [f32; OPERATOR_COUNT],
+        knob_states: &[OperatorPitchState; OPERATOR_COUNT],
+        order: &[usize; OPERATOR_COUNT],
+    ) -> Result<[OperatorPitchState; OPERATOR_COUNT], PitchConfigError> {
+        if !midi_pitch.is_finite() {
+            return Err(PitchConfigError::NonFiniteMidiPitch);
+        }
+
+        let mut states = *knob_states;
+        let mut resolved = [false; OPERATOR_COUNT];
+
+        for operator in order.iter().copied() {
+            let setting = self.operators[operator];
+            let reference_pitch = resolve_reference_pitch(
+                setting.reference,
+                midi_pitch,
+                knob_states,
+                &resolved,
+                operator,
+            )?;
+            let base_pitch = knob_states[operator].base_pitch;
+
+            let (result_pitch, octave_up) = match setting.coordinate_mode {
+                CoordinateMode::TuneOctave => {
+                    let pitch = base_pitch + first_modulation[operator];
                     if !pitch.is_finite() {
                         return Err(PitchConfigError::NonFiniteBasePitch { operator });
                     }
@@ -227,8 +316,8 @@ impl OperatorPitchConfig {
             };
             states[operator] = OperatorPitchState {
                 base_pitch,
-                result_pitch: base_pitch,
-                frequency_hz: pitch_to_frequency(base_pitch),
+                result_pitch,
+                frequency_hz: pitch_to_frequency(result_pitch),
                 octave_up,
             };
             resolved[operator] = true;
@@ -398,8 +487,9 @@ mod tests {
             .resolve([0.5; 2], [532.0, 0.0], SPIRAL_CENTER_PITCH)
             .unwrap()
             .pitch;
-        assert_eq!(modulated[0].base_pitch, expected);
-        assert!(modulated[0].base_pitch > SPIRAL_MAX_RADIUS);
+        assert_eq!(modulated[0].base_pitch, SPIRAL_CENTER_PITCH);
+        assert_eq!(modulated[0].result_pitch, expected);
+        assert!(modulated[0].result_pitch > SPIRAL_MAX_RADIUS);
     }
 
     #[test]
@@ -409,11 +499,79 @@ mod tests {
         let modulated = config
             .resolve_modulated(60.0, [12.0, 0.0, 0.0, 0.0], [0.0; 4])
             .unwrap();
-        assert_eq!(modulated[0].base_pitch, 74.5);
+        assert_eq!(modulated[0].base_pitch, 62.5);
+        assert_eq!(modulated[0].result_pitch, 74.5);
         let extreme = config
             .resolve_modulated(60.0, [-128.0, 0.0, 0.0, 0.0], [0.0; 4])
             .unwrap();
-        assert_eq!(extreme[0].base_pitch, -65.5);
+        assert_eq!(extreme[0].base_pitch, 62.5);
+        assert_eq!(extreme[0].result_pitch, -65.5);
+    }
+
+    #[test]
+    fn operator_reference_reads_knob_pitch_before_source_modulation_in_chains() {
+        let mut config = OperatorPitchConfig::default();
+        config.operators[0].reference = PitchReference::Constant60;
+        config.operators[0].tune_pitch = 1.0;
+        config.operators[1].reference = PitchReference::Operator(0);
+        config.operators[1].tune_pitch = 2.0;
+        config.operators[2].reference = PitchReference::Operator(1);
+        config.operators[2].tune_pitch = 3.0;
+
+        let knob = config.resolve(60.0).unwrap();
+        let modulated = config
+            .resolve_modulated(60.0, [10.0, -20.0, 5.0, 0.0], [0.0; 4])
+            .unwrap();
+        let order = config.reference_order().unwrap();
+        let via_precomputed = config
+            .resolve_modulated_with_order(60.0, [10.0, -20.0, 5.0, 0.0], [0.0; 4], &knob, &order)
+            .unwrap();
+
+        assert_eq!(modulated, via_precomputed);
+        assert_eq!(modulated[0].base_pitch, 61.0);
+        assert_eq!(modulated[1].base_pitch, 63.0);
+        assert_eq!(modulated[2].base_pitch, 66.0);
+        assert_eq!(modulated[0].result_pitch, 71.0);
+        assert_eq!(modulated[1].result_pitch, 43.0);
+        assert_eq!(modulated[2].result_pitch, 71.0);
+        assert_eq!(
+            modulated[0].frequency_hz,
+            crate::dsp::pitch::pitch_to_frequency(71.0)
+        );
+    }
+
+    #[test]
+    fn xy_operator_reference_uses_knob_pitch_at_blend_zero_ignoring_source_modulation() {
+        let mut config = OperatorPitchConfig::default();
+        config.operators[0].reference = PitchReference::MidiNote;
+        config.operators[1] = xy_setting(PitchReference::Operator(0), 10.0, 0.0);
+
+        let knob = config.resolve(69.0).unwrap();
+        let first_mod = [15.0, -8.0, 4.0, 0.0];
+        let second_mod = [2.0, 6.0, 0.0, 0.0];
+        let modulated = config
+            .resolve_modulated(69.0, first_mod, second_mod)
+            .unwrap();
+
+        assert!(modulated[0].result_pitch > knob[0].base_pitch + 1.0);
+        assert_eq!(modulated[1].base_pitch, knob[1].base_pitch);
+
+        // Reference point is knob-only op 0 pitch (69 st) at blend 0, not op 0's
+        // modulated result pitch. Op 1 adds its own (X, Y) offsets + modulation.
+        let reference_point = crate::spiral::pitch_to_point(knob[0].base_pitch, 0.0).unwrap();
+        assert!((reference_point.x + 133.0).abs() < 1e-3);
+        assert_eq!(knob[0].base_pitch, 69.0);
+
+        let own_expected = crate::operator_coordinates::CoordinateMode::Xy
+            .resolve(
+                config.operators[1].xy_positions,
+                [first_mod[1], second_mod[1]],
+                knob[0].base_pitch,
+            )
+            .unwrap();
+        assert_eq!(modulated[1].result_pitch, own_expected.pitch);
+        assert_eq!(modulated[1].octave_up, own_expected.octave_up);
+        assert_ne!(modulated[1].result_pitch, modulated[1].base_pitch);
     }
 
     fn xy_setting(reference: PitchReference, x: f32, y: f32) -> OperatorPitchSetting {
@@ -426,7 +584,7 @@ mod tests {
     }
 
     fn spiral_point(state: &super::OperatorPitchState) -> crate::spiral::SpiralPoint {
-        crate::spiral::pitch_to_point(state.base_pitch, state.octave_up).unwrap()
+        crate::spiral::pitch_to_point(state.result_pitch, state.octave_up).unwrap()
     }
 
     #[test]

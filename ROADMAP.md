@@ -57,7 +57,10 @@ so the upper output stays at or below 0.49 times the sample rate. This
 intentionally changes high-pitch behavior even at the lower-output endpoint.
 The host Tune control uses the agreed -64..=64 semitone range; X and Y each
 span -266..=266 semitones. The engine's pitch configuration continues to accept
-any finite Tune value or reference-relative X/Y result.
+any finite Tune value or reference-relative X/Y result. Operator-to-operator
+pitch references read the source's knob-only `base_pitch` (the empty-circle
+pitch before envelope and route assignments), while each operator's own
+modulation produces its `result_pitch` (see §13).
 
 ## Next priority
 
@@ -115,114 +118,167 @@ matrix, modulator storage, and carrier sum still represent all four operators.
 ### Single-operator inputs and outputs
 
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '18px'}, 'themeCSS': '.nodeLabel, .edgeLabel { font-weight: bold; }'}}%%
+%%{init: {'themeVariables': {'fontSize': '15px'}, 'themeCSS': '.nodeLabel, .edgeLabel { font-weight: 600; }'}}%%
 flowchart TB
-    reference["Pitch reference"]
-    previousModulators["Previous modulator signals"]
-    routing["Routing matrix"]
-    sampleRate["Audio configuration"] -->|"sample_rate_hz"| sampleRateSplit(( ))
-    envelopes["Envelope source outputs"]
-    carrierAssignments["Carrier assignment amounts"]
-    modAssignments["Modulator assignment amounts"]
-    tuneAssignments["Mode's first-slot assignment amounts (Tune or X)"]
-    octaveAssignments["Mode's second-slot assignment amounts (Octave or Y)"]
-    coordinateMode["Tune/Octave or X/Y mode"]
-    coordinateSlots["Tune/Octave or X/Y base slots"]
-    modAmplitude["Modulator control"]
+    midiIn(["midi_pitch"]) -->|"midi_pitch"| refSel["select"]
+    c60In(["60"]) -->|"60"| refSel
+    centIn(["-64"]) -->|"SPIRAL_CENTER_PITCH"| refSel
+    srcKnobBase(["source knob base_pitch (Operator(source))"]) -->|"base_pitch"| refSel
 
-    basePitch["resolved base_pitch_j"]
-    resultPitch(("+"))
-    tuneRoute(("×"))
-    tuneRouteSum(("Σᵢ"))
-    octaveRoute(("×"))
-    octaveRouteSum(("Σᵢ"))
-    coordinateResolve["Add slot modulation and resolve reference-relative pitch"]
-    conversionPitch["min with 123"]
-    hz["pitch to Hz"]
-    limit["clamp to 0..0.245 * sample rate"]
-    oscillator["Shared phase accumulator"]
-    oscillatorSplit(( ))
-    lower(("sin(2πφ)"))
-    upper(("sin(4πφ)"))
-    blend["linear crossfade"]
+    prevMod(["previous_modulator_signal"]) -->|"previous_modulator_signal"| rm1["×"]
+    rAmt1(["route_amount"]) -->|"route_amount"| rm1
+    rm1 -->|"route_product"| rs1["Σ"]
+    envOut(["envelope_output"]) -->|"envelope_output"| em1["×"]
+    eAmt1(["env_amount"]) -->|"env_amount"| em1
+    em1 -->|"env_product"| es1["Σ"]
+    rs1 -->|"route_sum"| slot1["+"]
+    es1 -->|"envelope_sum"| slot1
 
-    carrierWeight(("×"))
-    carrierSum(("Σₑ"))
-    modWeight(("×"))
-    modSum(("Σₑ + knob"))
-    tuneWeight(("×"))
-    firstSlotSum(("Σ"))
-    octaveWeight(("×"))
-    secondSlotSum(("Σ"))
-    modulator(("×"))
-    carrier(("×"))
+    prevMod -->|"previous_modulator_signal"| rm2["×"]
+    rAmt2(["route_amount"]) -->|"route_amount"| rm2
+    rm2 -->|"route_product"| rs2["Σ"]
+    envOut -->|"envelope_output"| em2["×"]
+    eAmt2(["env_amount"]) -->|"env_amount"| em2
+    em2 -->|"env_product"| es2["Σ"]
+    rs2 -->|"route_sum"| slot2["+"]
+    es2 -->|"envelope_sum"| slot2
 
-    coordinateResolve --> basePitch
-    basePitch -->|"base_pitch_j"| resultPitch
-    tuneRoute --> tuneRouteSum
-    tuneRouteSum -->|"route modulation (destination units)"| firstSlotSum
-    octaveRoute --> octaveRouteSum
-    octaveRouteSum -->|"route modulation (destination units)"| secondSlotSum
-    resultPitch -->|"result_pitch_j"| conversionPitch
-    conversionPitch -->|"frequency_pitch_j"| hz
-    hz -->|"frequency_hz_j"| limit
-    limit -->|"lower_frequency_hz_j"| oscillator
-    oscillator -->|"phase_cycles_j"| oscillatorSplit
-    oscillatorSplit --> lower
-    oscillatorSplit --> upper
-    lower -->|"lower_signal_j"| blend
-    upper -->|"upper_signal_j"| blend
+    refSel -->|"reference_pitch"| tBase["+"]
+    tKnob(["tune_pitch"]) -->|"tune_pitch"| tBase
 
-    envelopes -->|"envelope_output_e"| carrierWeight
-    carrierAssignments --> carrierWeight
-    carrierWeight --> carrierSum
-    carrierSum -->|"carrier_level_j"| carrier
-    envelopes -->|"envelope_output_e"| modWeight
-    modAssignments --> modWeight
-    modWeight --> modSum
-    modAmplitude -->|"modulator_knob_j"| modSum
-    modSum -->|"modulator_level_j"| modulator
-    blend -->|"raw_signal_j"| carrier
-    blend -->|"raw_signal_j"| modulator
+    refSel -->|"reference_pitch"| rRad["+"]
+    c64(["64"]) -->|"64"| rRad
+    refSel -->|"reference_pitch"| aMul["×"]
+    cTau(["2π/12"]) -->|"turn_rad"| aMul
+    aMul -->|"angle_term"| aSub["-"]
+    cPi(["π/2"]) -->|"half_pi"| aSub
+    aSub -->|"ref_angle"| cCos["cos"]
+    aSub -->|"ref_angle"| sSin["sin"]
+    rRad -->|"ref_radius"| rPx["×"]
+    cCos -->|"ref_cos"| rPx
+    rRad -->|"ref_radius"| rPy["×"]
+    sSin -->|"ref_sin"| rPy
 
-    reference -->|"ref_pitch_j"| coordinateResolve
-    coordinateMode --> coordinateResolve
-    coordinateSlots --> coordinateResolve
-    envelopes --> tuneWeight
-    tuneAssignments --> tuneWeight
-    tuneWeight --> firstSlotSum
-    firstSlotSum -->|"first-slot modulation"| coordinateResolve
-    previousModulators -->|"previous_modulator_signal_i"| tuneRoute
-    previousModulators --> octaveRoute
-    routing -->|"first-slot amount (semitones)"| tuneRoute
-    routing -->|"second-slot amount (blend or Y)"| octaveRoute
-    sampleRateSplit --> limit
-    sampleRateSplit --> oscillator
-    envelopes --> octaveWeight
-    octaveAssignments --> octaveWeight
-    octaveWeight --> secondSlotSum
-    secondSlotSum -->|"second-slot modulation"| coordinateResolve
-    coordinateResolve -->|"effective_octave_up_j"| blend
-    carrier -->|"carrier_signal_j"| carrierOutput["carrier_signal_j"]
-    modulator -->|"modulator_signal_j"| modulatorOutput["modulator_signal_j"]
+    rPx -->|"ref_point_x"| pxK["+"]
+    knobX(["knob_x"]) -->|"knob_x"| pxK
+    rPy -->|"ref_point_y"| pyK["+"]
+    knobY(["knob_y"]) -->|"knob_y"| pyK
+    pxK -->|"point_x_knob"| ptpK["point_to_pitch"]
+    pyK -->|"point_y_knob"| ptpK
+
+    knobX -->|"knob_x"| xSlot["+"]
+    slot1 -->|"first_modulation"| xSlot
+    knobY -->|"knob_y"| ySlot["+"]
+    slot2 -->|"second_modulation"| ySlot
+    rPx -->|"ref_point_x"| pxM["+"]
+    xSlot -->|"first_xy"| pxM
+    rPy -->|"ref_point_y"| pyM["+"]
+    ySlot -->|"second_xy"| pyM
+    pxM -->|"point_x"| ptpM["point_to_pitch"]
+    pyM -->|"point_y"| ptpM
+
+    tBase -->|"tune_base_pitch"| modeBase["select"]
+    ptpK -->|"xy_base_pitch"| modeBase
+    modeBase -->|"base_pitch"| resT["+"]
+    slot1 -->|"first_modulation"| resT
+    ptpM -->|"xy_result_pitch"| modeRes["select"]
+    resT -->|"tune_result_pitch"| modeRes
+
+    modeBase -->|"base_pitch"| baseSnap(["base_pitches empty circle"])
+    modeRes -->|"result_pitch"| convMin["min"]
+    c123(["123"]) -->|"123"| convMin
+    convMin -->|"frequency_pitch"| hzFn["pitch_to_frequency"]
+    hzFn -->|"freq_hz_pre"| hzLim["clamp"]
+    srHz(["sample_rate_hz"]) -->|"sample_rate_hz"| hzLim
+
+    hzLim -->|"frequency_hz"| phDiv["÷"]
+    srHz -->|"sample_rate_hz"| phDiv
+    phDiv -->|"phase_inc"| phAdd["+"]
+    phAdd -->|"phase_sum"| phFr["fract"]
+    phFr -->|"phase_next"| phZ["z⁻¹"]
+    phZ -->|"phase"| phAdd
+    phZ -->|"phase"| sinL["sin"]
+    phZ -->|"phase"| sinU["sin"]
+    sinU -->|"upper_signal"| oDiff["-"]
+    sinL -->|"lower_signal"| oDiff
+    oDiff -->|"upper_minus_lower"| oMul["×"]
+    modeB["select"] -->|"octave_up"| oMul
+    sinL -->|"lower_signal"| rawAdd["+"]
+    oMul -->|"blend_delta"| rawAdd
+
+    oKnob(["octave_up"]) -->|"octave_up"| oAdd["+"]
+    slot2 -->|"second_modulation"| oAdd
+    oAdd -->|"octave_sum"| oCl["clamp"]
+    oCl -->|"to_octave_up"| modeB
+    ptpM -->|"xy_octave_up"| modeB
+
+    rawAdd -->|"raw_signal"| cMul["×"]
+    cSum["Σ"] -->|"carrier_level"| cMul
+    cProd["×"] -->|"carrier_product"| cSum
+    envOut -->|"envelope_output"| cProd
+    cAmt(["carrier_assign"]) -->|"carrier_assign"| cProd
+
+    rawAdd -->|"raw_signal"| mMul["×"]
+    mLvl["+"] -->|"modulator_level"| mMul
+    mKnob(["modulator_amplitude"]) -->|"modulator_amplitude"| mLvl
+    mSum["Σ"] -->|"modulator_sum"| mLvl
+    mProd["×"] -->|"env_mod_product"| mSum
+    envOut -->|"envelope_output"| mProd
+    mAmt(["mod_assign"]) -->|"mod_assign"| mProd
+
+    cMul -->|"carrier_signal"| carrierOut(["carrier_signal (to voice/master mix)"])
+    mMul -->|"modulator_signal"| modZ["z⁻¹"]
+    modZ -->|"previous_modulator_signal"| rm1
+    modZ -->|"previous_modulator_signal"| rm2
 ```
 
 The single-operator view expands the processing inside operator `j`; only its
-carrier and modulator outputs leave the boundary. Voice-level mixing and gain
-stages remain in the overview. The pitch reference can be the MIDI note,
-constant pitch 60, Spiral center (-64), or another operator's `base_pitch`.
+carrier signal leaves for voice/master mixing (shown in the overview). Boxed
+`select` nodes choose by `PitchReference` (`refSel`) or `coordinate_mode`
+(`modeBase`, `modeRes`, `modeB`); `z⁻¹` boxes are one-sample delays.
+
+`base_pitch` is knob-only: in Tune/Octave mode `base_pitch = reference_pitch +
+tune_pitch`; in X/Y mode `knob_x = -266 + xy_positions[0]*532` and `knob_y =
+-266 + xy_positions[1]*532` are added to the blend-0 reference point and
+inverse-mapped. `result_pitch` is the post-modulation pitch: in Tune/Octave
+`result_pitch = base_pitch + first_modulation`; in X/Y `result_pitch` and the
+X/Y blend come from `point_to_pitch(ref_point + (knob_x + first_modulation),
+ref_point_y + (knob_y + second_modulation))`. `Operator(source)` reads
+`source`'s knob-only `base_pitch` (`srcKnobBase` above, equal to the
+source's `base_pitches` snapshot value / empty-circle pitch), never `source`'s
+`result_pitch`. Chained operator references therefore accumulate knob offsets
+transitively and `first_modulation[source]` never leaks into dependents.
+
+`point_to_pitch` computes `radius = hypot(x, y)`, `residue = (π/2 -
+atan2(y, x))*12/(2π)` modulo 12 (`rem_euclid`), `turns` via seam-tolerant
+`floor` (snapping to `round` within f32 seam tolerance, choosing blend 0 at
+seams), `pitch = residue + turns*12`, `blend = clamp((-64 + radius - pitch)/12,
+0, 1)` (and `(-64, 0)` at the origin). `pitch_to_frequency` caps pitch at 123
+and uses the 129-entry integer LUT with `1 + frac*0.05945483` factor for
+offsets -64..=64 and `440 * 2^((frequency_pitch - 69)/12)` otherwise. `hzLim`
+clamps oscillator `frequency_hz` to `0..=0.245 * sample_rate_hz`. The `sin`
+boxes run on the 2048-entry linear-interpolated LUT (`lower = lower0 +
+frac*(lower1-lower0)`, `upper = upper0 + frac*(upper1-upper0)`) reading `phase`
+before the phase accumulator update (`raw_signal = lower_signal +
+octave_up*(upper_signal - lower_signal)`). `z⁻¹` on `modulator_signal` stores
+current modulator signals after all operators are computed for the sample,
+giving every operator route (including self-feedback) exactly one sample of
+delay; history is cleared on note-on/steal/retire/reset.
+
 Tune/Octave and X/Y base controls are separate host-controlled knob values.
 Switching modes recalls that mode's values without transferring normalized
 positions or overwriting automation. Tune/Octave and X/Y keep separate
 envelope and operator modulation amounts and assignment flags; the destination
-operator's mode selects which pair applies, in its own destination units. Consequently, switching modes can
-change the assignment effects, resolved pitch, and sound. In X/Y mode, the
-selected reference is mapped to its spiral point at blend 0, X and Y are added
-in spiral space, and the inverse mapping supplies the base pitch and the
-resolved blend; in Tune/Octave mode, the Tune slot supplies semitone
-offset and the Octave slot supplies the clamped blend. A reference below the
-spiral center cannot be mapped for X/Y and is rejected (or, if only per-voice
-modulation causes it, the voice holds its last pitches).
+operator's mode selects which pair applies, in its own destination units.
+Consequently, switching modes can change the assignment effects, resolved
+`result_pitch`, and sound, while `base_pitches` and `Operator(source)` references
+use the mode's knob positions. An X/Y reference pitch below the spiral center
+(-64 st) has no blend-0 spiral point: static configurations (checked across MIDI
+pitches 0..=255 at pitch-config update) are rejected atomically with editor
+feedback. Per-sample resolution failures (such as non-finite own-modulation
+input) hold the voice's last resolved pitches. The spiral's filled dot and
+off-scale indicator show `result_pitch` and effective `octave_up`; its hollow
+circle shows `base_pitches` (knob-only `base_pitch`) and knob blend.
 
 These paired pitch coordinates describe the current sine kind's pitch
 resolution, not a universal destination limit. Routing and assignment storage
@@ -448,15 +504,18 @@ Representative acceptance examples:
 
 - `tune[0][1]` is operator 0 to operator 1 Tune. A previous source signal of
   +2 routed at +0.5 contributes +1 semitone; a route of -0.5
-  contributes -1. Multiple contributions sum before being added to
-  the destination's Tune before resolving `base_pitch`.
+  contributes -1. Multiple contributions sum with envelope Tune contributions
+  (`route_sum + envelope_sum`) and are added to the destination's knob-only
+  `base_pitch` to compute its `result_pitch`.
 - For destination 2, previous signals of +2 and -2 with Tune route
   amounts `tune[0][2] = 0.5` and `tune[1][2] = 0.25` contribute +1 and -0.5,
   respectively. The total modulation is +0.5 semitones.
 - A self-route reads zero history on the first sample after note-on. On each
   later sample it uses the preceding sample's signal. A two-operator cycle
   follows the same rule and does not depend on operator evaluation order.
-- An operator reference inherits the referenced operator's modulated `base_pitch`.
+- An operator reference reads the referenced operator's knob-only `base_pitch`
+  before envelope and route assignments (the empty-circle pitch), not its
+  modulated `result_pitch`.
 - An invalid matrix update reports an error, retains the last valid matrix,
   and does not silence otherwise valid audio. Extreme finite pitch conversion
   follows the 123-semitone and shared oscillator-frequency limits above.
@@ -591,8 +650,10 @@ and voice and master mixing.
 
 - Both envelopes have signed, zero-default tune and octave assignments for
   each operator, exposed through the host and the scrollable matrix.
-- Per-voice tune contributions propagate through acyclic base-pitch
-  references. Octave contributions are summed and clamped to 0..=1 before
+- Per-voice tune contributions apply to each operator's own `result_pitch`
+  (`base_pitch + first_modulation`) and do not propagate through acyclic
+  base-pitch references; operator references read knob-only `base_pitch`.
+  Octave contributions are summed and clamped to 0..=1 before
   oscillator blending; the spiral displays the selected voice's effective
   blend, retaining it after the voice ends.
 - Changes preserve envelope, oscillator and routing history, apply at block
@@ -651,9 +712,11 @@ editor snapshot, and never written back to host parameters.
 - [X] Superseded by section 11: shared normalized Tune/X and Octave/Y
   assignment amounts became separate amounts in destination units.
 - [X] Apply envelope and previous-sample operator contributions per voice to
-  the selected slots, then resolve X/Y through the validated reference graph.
-  Block-boundary updates preserve one-sample history, phase continuity, finite
-  checks, and real-time behavior; derived values never overwrite host controls.
+  the selected slots to compute `result_pitch` through the validated reference
+  graph, while resolving knob-only `base_pitch` and `Operator` reference pitches
+  without slot contributions (section 13). Block-boundary updates preserve
+  one-sample history, phase continuity, finite checks, and real-time behavior;
+  derived values never overwrite host controls.
 - [X] Update operator panels, pitch-reference selection, dynamic matrix labels,
   assignment mini-knobs, and validation feedback while retaining host gestures
   and assignment flags.
@@ -675,19 +738,23 @@ X/Y offsets are now measured in spiral space from the selected reference
 instead of being converted to a pitch offset on a virtual spiral.
 
 - [X] For each voice, map the reference pitch to its spiral point with blend 0,
-  add the modulated X/Y, and inverse-map to `base_pitch` and blend. X=Y=0
-  starts at the reference (MIDI 69 starts near (-133, 0); X=10 gives
+  add knob X/Y (for knob-only `base_pitch`) or modulated X/Y (for `result_pitch`
+  and effective blend), and inverse-map. X=Y=0 with zero modulation starts at
+  the reference (MIDI 69 starts near (-133, 0); X=10 gives
   (-123, 0)); Spiral center remains absolute. The display and DSP share this
   geometry.
 - [X] Preserve modulation scaling, reference-graph validation, host
   parameters, off-scale handling, and allocation-free per-sample processing.
 - [X] Define unmappable references (below -64 st): static configurations are
-  rejected atomically with the editor feedback; run-time modulation that makes
-  a reference unmappable holds the voice's last resolved pitches.
+  rejected atomically with the editor feedback. References use knob-only
+  pitches, so source modulation cannot make a reference unmappable at run time;
+  per-sample resolution failures (for example non-finite own modulation) hold
+  the voice's last resolved pitches.
 - [X] Add horizontal/vertical movement, modulation, MIDI/operator/Spiral
   center reference, seam, and unmappable-reference tests.
 - Not changed: seam (blend 0) and center behavior. Remaining limitation:
-  an X/Y operator cannot reference an operator that sits below -64 st.
+  an X/Y operator cannot reference an operator whose knob-only `base_pitch`
+  (empty-circle pitch) lies below -64 st.
 
 ### 11. Destination-unit modulation amounts
 
@@ -697,9 +764,9 @@ Route and envelope assignment amounts are applied directly in the destination's
 units instead of being normalized to -1..=1 and scaled by a knob span:
 
 ```text
-base_pitch = reference_pitch + tune_pitch
-           + Σ(previous_modulator_signal × route_amount)
-           + Σ(envelope_output × assignment_amount)
+base_pitch   = reference_pitch + tune_pitch                 (knob-only)
+result_pitch = base_pitch + Σ(previous_modulator_signal × route_amount)
+                          + Σ(envelope_output × assignment_amount)
 ```
 
 - [X] Tune route and envelope assignment amounts span -128..=128 semitones with
@@ -845,6 +912,140 @@ control contracts, pitch-reference and spiral behavior if unpitched, source
 compatibility, state switching, and host parameters. Implement it as a
 separate demonstrable increment rather than treating an example kind as
 already approved.
+
+### 13. Operator pitch reference before assignments
+
+**Status: Implemented and verified by tests; approved release A/B benchmark ran
+and reported CPU `Regressed` on 5 scenarios (memory/allocation unchanged).
+Hot-path regression fix not yet applied (awaiting user decision).**
+
+Reported after Increment 12: when assigning operator 1's output to operator 2's
+Tune, sound differed between Case A (op 0 and op 1 share the same pitch reference)
+and Case B (op 1 references `Operator(0)` with matching knobs), because op 1
+inherited op 0's envelope/route pitch modulation through `states[0].base_pitch`.
+Per user direction, an operator reference uses the pitch equivalent of the
+referenced operator's **empty-circle marker** on the pitch spiral.
+
+#### Agreed signal contract
+
+- `PitchReference::Operator(source)` sets `reference_pitch` to the referenced
+  operator's semitone **knob-only `base_pitch`** (`base_operator_pitches[source]
+  .base_pitch`, published as snapshot `base_pitches` for the hollow circle):
+  - Never its `result_pitch` or modulated `base_pitch`; never includes radial
+    `octave_up` offset.
+  - In Tune/Octave mode knob-only `base_pitch = reference_pitch + tune_pitch`.
+    In X/Y mode it inverse-maps `ref_point + (knob_x, knob_y)` with zero X/Y
+    modulation, where `ref_point` maps `reference_pitch` at blend 0.
+  - Reference graph chains (`op2 -> op1 -> op0`) resolve knob-only positions
+    transitively in dependency-first `reference_order`. Self-references and
+    cycles remain rejected deterministically.
+  - Each operator's own envelope and previous-sample operator-route pitch
+    modulation applies only to its own `result_pitch` (drives oscillator
+    frequency and snapshot `result_pitches` / filled spiral dot and off-scale
+    indicator). One-sample `modulator_signal` route delay is unchanged.
+  - When an X/Y operator references any pitch, it maps that reference pitch at
+    **blend 0** (reference's own octave blend is not used). Static X/Y knob
+    references below -64 st are rejected atomically across MIDI pitches 0..=255
+    at pitch-config update with editor feedback; per-sample pitch-resolution
+    failures (for example non-finite own modulation) hold the voice's last
+    resolved pitches.
+- Host parameter IDs, ranges, defaults, units, automation, and saved parameter
+  state do not change (205-parameter fingerprint unchanged). The sound change
+  is limited to `Operator(source)` references whose source knob pitch differs
+  from its modulated pitch (and `base_pitch` field semantics, which now mean
+  pre-assignment pitch as in `AGENTS.md` §4).
+
+#### Increment 13 implementation summary
+
+- `src/dsp/operator_pitch.rs`: `OperatorPitchState.base_pitch` is knob-only and
+  `result_pitch` holds own-modulation pitch (`pitch_to_frequency` uses
+  `result_pitch`). `resolve_knob_with_order` resolves knob-only states;
+  `resolve_modulated_with_order` takes precomputed `knob_states` and resolves
+  only `result_pitch` per operator against `reference_pitch` (for
+  `Operator(source)`, `knob_states[source].base_pitch`), avoiding extra
+  per-sample `point_to_pitch`/`pitch_to_point` calls.
+- `src/engine/mod.rs`: `Voice.next_sample` passes `&self.base_operator_pitches`
+  as `knob_states` (kept fresh at note-on and `set_pitch_config` via
+  `pitch_config.resolve`) and drives oscillator frequency from
+  `operator_pitches[index].result_pitch`. Snapshot `base_pitches` maps
+  `base_operator_pitches.base_pitch`, so `Operator(source)` reads the exact
+  same semitone value drawn for the source's empty circle.
+- Tests updated from superseded post-modulation inheritance: `operator_pitch.rs`
+  unit tests, engine `xy_operator_reference_uses_knob_pitch_per_voice_not_source_envelope_tune`,
+  `voice_holds_last_resolved_pitches_when_modulated_resolution_fails`,
+  `operator_references_use_knob_pitch_not_source_routed_tune`,
+  `operator_routes_sum_before_octave_clamp_and_stay_local`, and
+  `envelope_tune_stays_local_in_reversed_reference_chain_per_voice`.
+- `tests/operator_reference_knob.rs` (plugin integration via `BlockRunner` over
+  variable blocks with nonzero event offsets and block-boundary automation):
+  Tune Case A/Case B bit-exact audio and per-block `result_pitch` (`f32::to_bits`)
+  for MIDI, Constant 60, and knob Tune values with active source envelope and
+  route modulation and op 1 to op 2 Tune route enabled; changing only source
+  assignments leaves dependent `result_pitch` bit-identical while changing
+  source `result_pitch`; X/Y Case A/Case B bit-exact including `Constant60` to
+  `Center` mode mapping and Xy-mode source; 4-operator chain vs flat knob sum
+  bit-exact; cyclic/self host updates rejected while keeping last valid pitch
+  config sounding; polyphonic `assert_realtime_clean` guard coverage.
+- Versioned golden fixtures: `tests/fixtures/baseline_c8e1fec.txt` is untouched
+  and still pins scenarios 0, 1, 2, 4, 6, 7, 8, 9 bit-for-bit and the 205-parameter
+  fingerprint. `tests/fixtures/reference_knob_inc13.txt` pins only scenarios 3
+  and 5 (pinned by `EXPECTED_INC13_CHANGED_CASES`). Scenario 3 audio and pitch
+  hashes changed; scenario 5 audio hash is unchanged (ops 1 and 2 have zero
+  carrier level in that patch) and only its `result_pitches` hash changed.
+  The ignored fixture writer only writes the inc13 file and never overwrites
+  `baseline_c8e1fec.txt`.
+
+#### Increment 13 validation
+
+- [x] `cargo fmt --all -- --check`, `cargo check --locked`, `cargo clippy --locked`
+  (0 warnings), `cargo clippy --locked --all-targets` (only the 3 pre-existing
+  warnings in `src/dsp/envelope.rs`, `src/dsp/operator_pitch.rs`,
+  `src/gui/operator_panel.rs`), and `cargo check --locked --benches` pass.
+- [x] `cargo test --locked` passes 303 tests (1 ignored fixture writer) and
+  `cargo test --locked --features rt-paranoid` passes 302 tests (1 ignored),
+  including allocation/memory/size budgets and the new `rt-paranoid`
+  polyphonic reference-chain test. Struct sizes are unchanged.
+- [x] `cargo truce doctor` (exit 0) and `cargo truce build --clap --vst3` pass,
+  producing `target/bundles/OrbitFM.clap` and `target/bundles/OrbitFM.vst3`.
+  External `pluginval` and `clap-validator` binaries are not installed on this
+  machine, so external validator runs were not performed.
+- [x] Approved release A/B benchmark (`scripts/bench.ps1 -Mode Compare`) ran to
+  completion (`exit 0`) vs merge-base `f2d6c85` (`origin/develop`): script
+  summary `5 regressed, 0 improved; memory changed: False; callback allocation
+  regression: False`. Environment: rustc 1.100.1, `target-cpu=x86-64-v3`, pinned
+  logical core 0, 8 interleaved AB/BA counterbalanced pairs, thresholds 5% and
+  2% noise floor. Active Windows power plan was **Balanced**; script emitted
+  `WARNING: Power plan does not look like High/Ultimate Performance. Plug into AC
+  power and use a High Performance plan for cleaner wall-time numbers.` (power
+  plan left unchanged). Candidate label `dirty=1` reflects only temporary
+  benchmark-script staging from local `agent/bench-target-isolation` (`e1a091b`,
+  pure target-dir helper additions; statistics/thresholds/scenarios untouched,
+  86/86 self-tests passed first); Rust source, `Cargo.toml`/`Cargo.lock` and
+  harness matched commit `0637522` exactly. Script files were restored to
+  `HEAD` afterwards (`git status` clean). Per-side Cargo target dirs were used
+  and `base-perf-bench.exe` / `candidate-perf-bench.exe` SHA256 hashes were
+  verified distinct (`5C795C07...` vs `98DDB1C3...`). Report:
+  `target/bench-results/compare-20261230-202611/summary.md`.
+  CPU table (base -> candidate core %, paired delta, verdict): `idle_b64` 0.106
+  -> 0.112 (+6.53%, Regressed), `idle_b128` 0.074 -> 0.081 (+9.49%, Regressed),
+  `idle_b256` +3.04% (Unchanged), `idle_b512` +3.24% (Unchanged), `voices1_b64`
+  +1.71%, `voices4_b64` +1.6%, `voices8_b64` +1.45%, `voices16_b64` +1.71%,
+  `voices16_b256` +1.87% (all Unchanged), `heavy_tune_feedback_16_b64` 3.417 ->
+  3.829 (+12.09%, Regressed), `xy_modulated_16_b64` 16.033 -> 15.594 (-2.61%,
+  Unchanged), `env_pitch_mod_16_b64` 3.41 -> 3.826 (+12.32%, Regressed),
+  `midi_automation_stress_b64` 3.533 -> 3.953 (+11.99%, Regressed).
+  Per-pair deltas were tightly clustered and AB/BA order-symmetric for
+  `heavy_tune_feedback` (odd AB median +12.4%, even BA median +12.1%),
+  `env_pitch_mod` (+12.5% / +12.3%), and `midi_automation_stress` (+11.9% /
+  +12.0%), whereas idle scenarios varied widely (+2% to +14%). Memory and
+  allocations all unchanged: `heap_bytes_per_instance` 119472 -> 119472 (0 B),
+  `size_of_params_bytes` 35680 -> 35680 (0 B), `size_of_engine_bytes` 6960 ->
+  6960 (0 B), `size_of_plugin_struct_bytes` 7032 -> 7032 (0 B), `process_alloc`
+  0 calls / 0 bytes on every scenario. Plausible code-level cause (hypothesis,
+  not yet verified by profile): `resolve_modulated_with_order` calls non-`#[inline]`
+  `resolve_reference_pitch` per operator per sample and initializes `states` by
+  copying `*knob_states` plus indexing through pointer `knob_states` instead of
+  SROA stack-local array initialization used previously.
 
 ## Iteration and completion rules
 

@@ -61,8 +61,10 @@ transferring normalized positions or overwriting automation.
 Route and envelope assignment amounts are applied directly in destination
 units, and the host parameters show the same ranges and units as the editor:
 Tune amounts are -128..=128 semitones, Octave amounts -1..=1, and X and Y
-amounts -532..=532 semitones. In Tune / Octave mode a destination's pitch is
-`reference_pitch + tune_pitch + Σ(previous_modulator_signal × route_amount) +
+amounts -532..=532 semitones. In Tune / Octave mode a destination's knob-only
+`base_pitch` is `reference_pitch + tune_pitch` (the pitch of its empty circle
+on the spiral), and its modulated `result_pitch` (filled marker and oscillator
+pitch) is `base_pitch + Σ(previous_modulator_signal × route_amount) +
 Σ(envelope_output × assignment_amount)`. Each mode has its own parameters, so
 switching modes never changes or erases the other mode's amounts. Compatibility
 with earlier unreleased parameter values and saved states is not provided.
@@ -74,7 +76,9 @@ envelope-to-Mod ranges remain -1..=1, and envelope times are 0.001..=10
 seconds.
 
 Pitch references include MIDI note, Constant 60, Spiral center (-64), and
-another operator. Switching to X / Y changes Constant 60 to Spiral center;
+another operator. Referencing another operator uses that operator's knob-only
+`base_pitch` (its empty-circle pitch before envelope and route modulation),
+not its modulated `result_pitch`. Switching to X / Y changes Constant 60 to Spiral center;
 switching back changes Spiral center to Constant 60. Other references are
 retained, and Spiral center can also be explicitly selected in Tune / Octave
 mode.

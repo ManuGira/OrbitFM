@@ -36,8 +36,8 @@ param(
 
     [string]$WorkDir = (Join-Path $env:LOCALAPPDATA 'OrbitFM\perf-bench-work'),
 
-    # Shared Cargo target directory for builds. Empty means $env:CARGO_TARGET_DIR if set,
-    # else the current worktree's own target/ folder.
+    # Cargo target root for per-side builds. Side-specific base and candidate
+    # subdirectories are created beneath this root.
     [string]$TargetDir = '',
 
     [switch]$OverlayHarness,
@@ -99,8 +99,11 @@ function Build-PerfBenchBinary {
             if (Test-Path -LiteralPath $obj.executable) { $exe = [string]$obj.executable }
         }
     }
-    if (-not $exe) {
+    if ([string]::IsNullOrWhiteSpace($exe) -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) {
         throw "cargo build succeeded but perf-bench executable was not found in compiler-artifact messages."
+    }
+    if (-not (Test-BenchPathUnderRoot -Path $exe -Root $TargetDir)) {
+        throw "cargo returned perf-bench executable '$exe' outside its requested target directory '$TargetDir'."
     }
     Write-Host "Built: $exe (build step took $([Math]::Round($buildSw.Elapsed.TotalSeconds, 1))s)"
     return $exe
@@ -193,6 +196,8 @@ function Initialize-BaseSnapshot {
     }
 
     # Remove legacy Cargo target caches from the older script layout (marker-verified folder only).
+    # Current per-side target directories are intentionally persistent across runs
+    # so each target dir remains exclusive to one source tree and Cargo stays warm.
     foreach ($legacySub in @('target-base', 'target-head')) {
         $legacyPath = Join-Path $WorkDir $legacySub
         if (Test-Path -LiteralPath $legacyPath -PathType Container) {
@@ -274,6 +279,30 @@ function Initialize-BaseSnapshot {
     return $baseSrc
 }
 
+function Get-ActivePowerOverlayGuid {
+    try {
+        if (-not ('OrbitFmPowerOverlayProbe' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class OrbitFmPowerOverlayProbe {
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerGetEffectiveOverlayScheme(out Guid scheme);
+    public static string GetEffectiveScheme() {
+        Guid scheme;
+        if (PowerGetEffectiveOverlayScheme(out scheme) != 0) { return string.Empty; }
+        if (scheme == Guid.Empty) { return string.Empty; }
+        return scheme.ToString();
+    }
+}
+'@
+        }
+        return [OrbitFmPowerOverlayProbe]::GetEffectiveScheme()
+    } catch {
+        return ''
+    }
+}
+
 function Write-EnvironmentNotes {
     param([string]$TargetCpu, [int]$CoreIndex, [bool]$SmokeMode)
     $powerScheme = ''
@@ -281,11 +310,20 @@ function Write-EnvironmentNotes {
         $ps = Invoke-NativeProcess -FilePath 'powercfg' -Arguments @('/getactivescheme') -TimeoutSeconds 15
         if ($ps.ExitCode -eq 0) { $powerScheme = $ps.StdOut.Trim() }
     } catch { }
+    $powerOverlayGuid = Get-ActivePowerOverlayGuid
     if ($powerScheme) {
         Write-Host "Active Windows power plan: $powerScheme"
-        if ($powerScheme -notmatch '(?i)high performance|ultimate|best performance') {
-            Write-Warning "Power plan does not look like High/Ultimate Performance. Plug into AC power and use a High Performance plan for cleaner wall-time numbers."
+    }
+    if ($powerOverlayGuid) {
+        $overlayLabel = Get-BenchPowerOverlayLabel $powerOverlayGuid
+        if ($overlayLabel) {
+            Write-Host "Active Windows power mode overlay: $overlayLabel ($powerOverlayGuid)"
+        } else {
+            Write-Host "Active Windows power mode overlay: $powerOverlayGuid"
         }
+    }
+    if ($powerScheme -and -not (Test-BenchHighPerformancePowerMode -PowerScheme $powerScheme -OverlayGuid $powerOverlayGuid)) {
+        Write-Warning "Power plan/mode does not look like High/Ultimate Performance or Best performance. Plug into AC power and use a High Performance power plan or the Windows Best performance power mode for cleaner wall-time numbers."
     }
     Write-Host "Target CPU: $TargetCpu | Pinned logical processor: $CoreIndex | Never run DAWs or heavy apps during A/B measurements."
     if ($SmokeMode) {
@@ -298,11 +336,8 @@ Push-Location $repoRoot
 try {
     $rustFlags = Get-RustFlagsForTargetCpu -Cpu $TargetCpu
     $rustcVersion = Get-RustcVersionString
-    $targetDirResolved = $TargetDir
-    if ([string]::IsNullOrWhiteSpace($targetDirResolved)) { $targetDirResolved = $env:CARGO_TARGET_DIR }
-    if ([string]::IsNullOrWhiteSpace($targetDirResolved)) { $targetDirResolved = Join-Path $repoRoot 'target' }
-    $targetDirResolved = [System.IO.Path]::GetFullPath($targetDirResolved)
-    Write-Host "Shared Cargo target directory for builds: $targetDirResolved"
+    $targetRootResolved = Resolve-BenchTargetRoot -TargetDirParam $TargetDir -EnvCargoTargetDir $env:CARGO_TARGET_DIR -RepoRoot $repoRoot
+    Write-Host "Cargo target root for per-side benchmark builds: $targetRootResolved"
 
     if ($Mode -eq 'Quick') {
         Write-EnvironmentNotes -TargetCpu $TargetCpu -CoreIndex $CoreIndex -SmokeMode $Smoke
@@ -312,7 +347,7 @@ try {
         if ($dirtyText.Length -gt 0) { $dirty = 1 }
 
         $exe = Build-PerfBenchBinary -ManifestPath (Join-Path $repoRoot 'Cargo.toml') -RepoWorkingDir $repoRoot `
-            -TargetDir $targetDirResolved -RustFlags $rustFlags
+            -TargetDir (Get-BenchSideTargetDir -TargetRoot $targetRootResolved -Side 'candidate') -RustFlags $rustFlags
         $outDir = Join-Path $repoRoot 'target\bench-results'
         [void](New-Item -ItemType Directory -Path $outDir -Force)
         $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -367,18 +402,22 @@ try {
 
         $baseSrc = Initialize-BaseSnapshot -RepoRoot $repoRoot -WorkDir $WorkDir -BaseSha $mergeBaseSha -UseOverlay $useOverlay
 
-        # Build base and candidate SEQUENTIALLY into the SAME shared Cargo target cache so
-        # third-party dependencies compile once (and match existing worktree release caches).
-        # Copy base exe aside before building candidate so shared output path overwrites never mix binaries.
+        # Build each source tree sequentially in its own persistent Cargo target cache.
+        # Only the base snapshot uses the base cache; only the current worktree uses candidate.
         $baseBuilt = Build-PerfBenchBinary -ManifestPath (Join-Path $baseSrc 'Cargo.toml') -RepoWorkingDir $baseSrc `
-            -TargetDir $targetDirResolved -RustFlags $rustFlags
+            -TargetDir (Get-BenchSideTargetDir -TargetRoot $targetRootResolved -Side 'base') -RustFlags $rustFlags
         $baseExe = Join-Path $runBinDir 'base-perf-bench.exe'
         Copy-Item -LiteralPath $baseBuilt -Destination $baseExe -Force
 
         $headBuilt = Build-PerfBenchBinary -ManifestPath (Join-Path $repoRoot 'Cargo.toml') -RepoWorkingDir $repoRoot `
-            -TargetDir $targetDirResolved -RustFlags $rustFlags
+            -TargetDir (Get-BenchSideTargetDir -TargetRoot $targetRootResolved -Side 'candidate') -RustFlags $rustFlags
         $headExe = Join-Path $runBinDir 'candidate-perf-bench.exe'
         Copy-Item -LiteralPath $headBuilt -Destination $headExe -Force
+        $baseHash = (Get-FileHash -LiteralPath $baseExe -Algorithm SHA256).Hash
+        $headHash = (Get-FileHash -LiteralPath $headExe -Algorithm SHA256).Hash
+        if ($baseHash -eq $headHash) {
+            Write-Warning "Base and candidate perf-bench executables are byte-identical. This is expected only when changes since base do not affect Rust code (for example, docs-only changes); otherwise it may indicate a build cache problem."
+        }
 
         # One warm pair (untimed in comparison) to warm page caches, boost clocks, and OS scheduling before measured pairs.
         Write-Host "Running warm-up pair (discarded)..."
@@ -456,7 +495,7 @@ try {
         Write-EnvironmentNotes -TargetCpu $TargetCpu -CoreIndex $CoreIndex -SmokeMode $false
         $sha = Invoke-GitChecked -GitArgs @('rev-parse', 'HEAD') -WorkingDir $repoRoot
         $exe = Build-PerfBenchBinary -ManifestPath (Join-Path $repoRoot 'Cargo.toml') -RepoWorkingDir $repoRoot `
-            -TargetDir $targetDirResolved -RustFlags $rustFlags
+            -TargetDir (Get-BenchSideTargetDir -TargetRoot $targetRootResolved -Side 'candidate') -RustFlags $rustFlags
         $outDir = Join-Path $repoRoot 'target\bench-results'
         [void](New-Item -ItemType Directory -Path $outDir -Force)
         $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'

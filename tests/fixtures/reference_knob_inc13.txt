@@ -1,0 +1,6 @@
+# OrbitFM Increment 13 versioned fixture: operator pitch reference before assignments.
+# Base reference for unchanged scenarios remains baseline_c8e1fec.txt (from c8e1fec).
+# Lists ONLY scenarios intentionally changed by reading knob-only base_pitch in Operator(source) references.
+# Same FNV-1a 64-bit hash definition as baseline_c8e1fec.txt.
+scenario_3: frames=24000 output_samples=24000 audio_fnv64=bfaec6a669557639 pitch_fnv64=2442ae0e4ea0c889 displayed_voice=Some(0)
+scenario_5: frames=24000 output_samples=24000 audio_fnv64=db0ad8c064422cd2 pitch_fnv64=4aeadc3b3ad832b6 displayed_voice=Some(0)
