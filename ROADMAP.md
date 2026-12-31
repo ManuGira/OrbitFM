@@ -1068,7 +1068,7 @@ referenced operator's **empty-circle marker** on the pitch spiral.
 
 ### 14. X/Y spiral-seam phase-continuous handoff
 
-**Status: Implemented; code/test validation recorded below; A/B benchmark pending separate approved run.**
+**Status: Implemented; code/test validation and versioned fixture verified below; approved release A/B benchmark completed on clean candidate `569cb2d` (dirty=0) vs merge-base `59820aa` (`origin/develop`): Summary: 0 regressed, 2 improved; memory changed: False; callback allocation regression: False.**
 
 Root cause: at a spiral turn seam, `point_to_pitch` switches representation
 between `(P, ~1)` and `(P+12, 0)`. The frequency matches (`2*f(P) = f(P+12)`
@@ -1159,4 +1159,79 @@ Validation:
 - Supplemental `cargo truce status`: exit 1; this command is macOS-only and
   reports that its scanned `/Library/Audio/Plug-Ins/...` directories are
   Apple-specific on Windows.
-- A/B benchmark: pending separate approved run.
+- A/B benchmark: `scripts/bench.ps1 -Mode Compare` completed on the clean
+  `569cb2d` candidate vs `59820aa`; Summary: 0 regressed, 2 improved; memory
+  changed: False; callback allocation regression: False. Full results are
+  recorded below.
+
+#### Increment 14 A/B benchmark
+
+- Command: `scripts/bench.ps1 -Mode Compare`, using defaults: 8 AB/BA pairs
+  plus 1 discarded warmup pair, CoreIndex 0, target-cpu x86-64-v3, 5%
+  relative threshold and 2% noise floor (noise band = max(2%, IQR/2);
+  decision limit = max(5%, noise band)).
+- Base: 59820aa - Merge branch 'agent/operator-knob-pitch-reference' into develop
+- Candidate: 569cb2d (agent/fix-xy-spiral-clicks, dirty=0)
+- Environment: rustc 1.100.1 (20ddd0171 2026-11-25), target-cpu x86-64-v3, logical core 0, 8 interleaved pairs (AB/BA counterbalanced)
+- CPU: Intel Core Ultra 7 265HX; Windows.
+- The `src/bin/perf_bench` harness was unchanged, so no overlay was needed.
+- Output: `C:\Users\User\dev\OrbitFM-Worktrees\OrbitFM-A\target\bench-results\compare-20261231-160846`
+  (`summary.md`:
+  `C:\Users\User\dev\OrbitFM-Worktrees\OrbitFM-A\target\bench-results\compare-20261231-160846\summary.md`).
+- On this exact commit `569cb2d` on a clean tree, `cargo test --locked`
+  passed: 316 passed, 0 failed, 2 ignored; `cargo test --locked --features
+  rt-paranoid` passed: 315 passed, 0 failed, 2 ignored.
+- Active Windows power plan: Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)
+- Active Windows power mode overlay: Best performance (ded574b5-45a0-4f42-8737-46345c09c238)
+- The warning search found no script warning lines. The Balanced scheme was
+  active with the Best performance overlay; the script emitted no power-plan
+  warning.
+
+CPU summary (verbatim from `summary.md`):
+
+| Scenario | Core % base | Core % cand | Paired Delta % | p99 us base | p99 us cand | Verdict |
+|---|---:|---:|---:|---:|---:|---|
+| idle_b64 | 0.113 | 0.109 | -4.04% | 1.8 | 1.8 | Unchanged |
+| idle_b128 | 0.083 | 0.079 | -5.08% | 2.8 | 2.8 | Improved |
+| idle_b256 | 0.065 | 0.062 | -3.7% | 4.5 | 4.5 | Unchanged |
+| idle_b512 | 0.055 | 0.051 | -5.69% | 7.8 | 7.71 | Improved |
+| voices1_b64 | 0.265 | 0.266 | +0.95% | 4.11 | 4.45 | Unchanged |
+| voices4_b64 | 0.714 | 0.728 | +1.6% | 11.26 | 12.11 | Unchanged |
+| voices8_b64 | 1.317 | 1.335 | +1.82% | 21.52 | 20.31 | Unchanged |
+| voices16_b64 | 2.538 | 2.553 | +0.7% | 38.38 | 38.43 | Unchanged |
+| voices16_b256 | 2.498 | 2.508 | +0.53% | 152.42 | 146.59 | Unchanged |
+| heavy_tune_feedback_16_b64 | 3.844 | 3.852 | +0.01% | 56.97 | 55.23 | Unchanged |
+| xy_modulated_16_b64 | 15.646 | 15.754 | +0.8% | 219.3 | 222.29 | Unchanged |
+| env_pitch_mod_16_b64 | 3.848 | 3.856 | +0.13% | 55.74 | 55.48 | Unchanged |
+| midi_automation_stress_b64 | 3.971 | 3.969 | +0.09% | 57.5 | 57.63 | Unchanged |
+
+Memory comparison (median across runs):
+
+| Metric | Base | Candidate | Delta (bytes) | Verdict |
+|---|---:|---:|---:|---|
+| heap_bytes_per_instance | 119472 | 119472 | 0 | Unchanged |
+| size_of_params_bytes | 35680 | 35680 | 0 | Unchanged |
+| size_of_engine_bytes | 6960 | 6960 | 0 | Unchanged |
+| size_of_plugin_struct_bytes | 7032 | 7032 | 0 | Unchanged |
+
+- Allocation results: all 13 scenarios had BaseAllocMax=0 and HeadAllocMax=0
+  (0 calls), i.e. 0 process allocation calls and 0 bytes allocated in the
+  callback across measured pairs. Callback allocation regression: False.
+- Verdicts: Improved and Regressed exceed both the relative threshold and the
+  paired noise band; Inconclusive exceeds the threshold but is within the noise
+  band and proves neither improvement nor regression; Unchanged is within the
+  threshold. Regressed: none (0 scenarios). Inconclusive: none (0 scenarios).
+- Improved: `idle_b128` (-5.08%) and `idle_b512` (-5.69%). These are near-zero
+  idle workloads with tiny absolute base core percentages (~0.08% and ~0.05%);
+  although their paired deltas exceed the 5% threshold and noise band, they do
+  not represent meaningful audio-load CPU savings.
+- Unchanged: `idle_b64` (-4.04%), `idle_b256` (-3.7%), `voices1_b64` (+0.95%),
+  `voices4_b64` (+1.6%), `voices8_b64` (+1.82%), `voices16_b64` (+0.7%),
+  `voices16_b256` (+0.53%), `heavy_tune_feedback_16_b64` (+0.01%),
+  `xy_modulated_16_b64` (+0.8%), `env_pitch_mod_16_b64` (+0.13%), and
+  `midi_automation_stress_b64` (+0.09%). All audio workloads were Unchanged;
+  specifically, the X/Y workload and steady Tune/Octave feedback workload were
+  Unchanged. No audio-thread CPU regression, heap allocation regression, or
+  memory footprint increase was measured.
+- Console summary: `Summary: 0 regressed, 2 improved; memory changed: False;
+  callback allocation regression: False.`
