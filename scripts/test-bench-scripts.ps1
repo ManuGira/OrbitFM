@@ -250,6 +250,17 @@ try {
     $histMd = Format-BenchHistoryMarkdown -Steps $steps -CommitCount 2 -ExcludedEnvironmentCount 0 -Rustc 'rustc1' -TargetCpu 'v3' -CoreIndex '2' -ThresholdPct 5
     Assert-True ($histMd.Contains('scen_a')) 'history markdown lists scenario step increase'
 
+    # 7b. Windows power-plan and power-mode overlay classification.
+    Assert-True (Test-BenchHighPerformancePowerMode 'Power Scheme GUID: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c  (High performance)' '') 'High performance plan GUID detected'
+    Assert-True (Test-BenchHighPerformancePowerMode 'Power Scheme GUID: e9a42b02-d5df-448d-aa00-03f14749eb61  (Ultimate Performance)' '') 'Ultimate Performance plan GUID detected'
+    Assert-True (Test-BenchHighPerformancePowerMode 'Power Scheme GUID: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c  (Localized Name)' '') 'High performance plan GUID detects localized names'
+    Assert-True (Test-BenchHighPerformancePowerMode 'Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)' 'ded574b5-45a0-4f42-8737-46345c09c238') 'Best performance overlay with Balanced base plan detected'
+    Assert-True (Test-BenchHighPerformancePowerMode 'Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)' '3af9b8d9-7c97-431d-ad78-34a8bfea439f') 'High performance overlay with Balanced base plan detected'
+    Assert-True (-not (Test-BenchHighPerformancePowerMode 'Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)' '961cc777-2547-4f9d-8174-7d86181b8a7a')) 'Best power efficiency overlay not treated as high performance'
+    Assert-True (-not (Test-BenchHighPerformancePowerMode 'Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)' '')) 'Balanced base plan without overlay is not high performance'
+    Assert-Equal 'Best performance' (Get-BenchPowerOverlayLabel 'ded574b5-45a0-4f42-8737-46345c09c238') 'Max performance overlay label'
+    Assert-Equal '' (Get-BenchPowerOverlayLabel '11111111-2222-3333-4444-555555555555') 'Unknown overlay GUID has no label'
+
     # 8. CSV file reader helpers.
     $csvFile = Join-Path $tempRoot 'sample.csv'
     Set-Content -LiteralPath $csvFile -Value @('scenario,metric,value', 's1,core_pct_median,3.25', 'meta,git_sha,abc123') -Encoding ASCII

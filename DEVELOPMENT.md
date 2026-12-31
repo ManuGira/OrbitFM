@@ -324,7 +324,7 @@ Interpreting and comparing runs:
   machine and pinned to the same logical processor rather than comparing
   against an old saved number. Run with AC power, a High Performance power
   mode, and close DAWs and heavy background applications. The script warns if
-  the active Windows power plan looks like Balanced.
+  the active Windows power plan/power mode is not a high-performance mode.
 - For real-time bundle checks run `cargo truce build --clap --vst3`; Truce's
   standalone `--no-playback` offline bounce is not available for instruments
   in Truce 6.3 (effect plugins only), which is why `perf-bench` drives the

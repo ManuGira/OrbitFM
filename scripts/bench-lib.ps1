@@ -446,6 +446,43 @@ function ConvertTo-ProcessArgument {
     return $Arg
 }
 
+# Built-in Windows high-performance power plan and power-mode overlay GUIDs.
+# GUID matching works across localized Windows display names.
+$script:BenchHighPerformancePowerPlanGuids = @(
+    '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c', # High performance
+    'e9a42b02-d5df-448d-aa00-03f14749eb61'  # Ultimate Performance
+)
+$script:BenchHighPerformancePowerOverlayGuids = @(
+    'ded574b5-45a0-4f42-8737-46345c09c238', # Best performance (Max Performance Overlay)
+    '3af9b8d9-7c97-431d-ad78-34a8bfea439f'  # High Performance Overlay
+)
+
+function Test-BenchHighPerformancePowerMode {
+    param(
+        [string]$PowerScheme,
+        [string]$OverlayGuid
+    )
+    if ([string]::IsNullOrWhiteSpace($PowerScheme) -and [string]::IsNullOrWhiteSpace($OverlayGuid)) {
+        return $false
+    }
+    if ($PowerScheme -match '(?i)high performance|ultimate|best performance') { return $true }
+    $schemeGuidPattern = ($script:BenchHighPerformancePowerPlanGuids | ForEach-Object { [regex]::Escape($_) }) -join '|'
+    if ($PowerScheme -match "(?i)$schemeGuidPattern") { return $true }
+    $normalizedOverlay = $OverlayGuid.Trim().ToLowerInvariant()
+    return ($script:BenchHighPerformancePowerOverlayGuids -contains $normalizedOverlay)
+}
+
+function Get-BenchPowerOverlayLabel {
+    param([string]$OverlayGuid)
+    switch ($OverlayGuid.Trim().ToLowerInvariant()) {
+        'ded574b5-45a0-4f42-8737-46345c09c238' { return 'Best performance' }
+        '3af9b8d9-7c97-431d-ad78-34a8bfea439f' { return 'High performance' }
+        '961cc777-2547-4f9d-8174-7d86181b8a7a' { return 'Best power efficiency' }
+        '00000000-0000-0000-0000-000000000000' { return 'Balanced' }
+        default { return '' }
+    }
+}
+
 # Runs a native executable with no console window and drains stdout/stderr
 # asynchronously (so full pipes never deadlock). Returns exit code and text
 # without throwing on non-zero exit, avoiding PS 5.1 stderr->ErrorRecord traps.

@@ -279,6 +279,30 @@ function Initialize-BaseSnapshot {
     return $baseSrc
 }
 
+function Get-ActivePowerOverlayGuid {
+    try {
+        if (-not ('OrbitFmPowerOverlayProbe' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class OrbitFmPowerOverlayProbe {
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerGetEffectiveOverlayScheme(out Guid scheme);
+    public static string GetEffectiveScheme() {
+        Guid scheme;
+        if (PowerGetEffectiveOverlayScheme(out scheme) != 0) { return string.Empty; }
+        if (scheme == Guid.Empty) { return string.Empty; }
+        return scheme.ToString();
+    }
+}
+'@
+        }
+        return [OrbitFmPowerOverlayProbe]::GetEffectiveScheme()
+    } catch {
+        return ''
+    }
+}
+
 function Write-EnvironmentNotes {
     param([string]$TargetCpu, [int]$CoreIndex, [bool]$SmokeMode)
     $powerScheme = ''
@@ -286,11 +310,20 @@ function Write-EnvironmentNotes {
         $ps = Invoke-NativeProcess -FilePath 'powercfg' -Arguments @('/getactivescheme') -TimeoutSeconds 15
         if ($ps.ExitCode -eq 0) { $powerScheme = $ps.StdOut.Trim() }
     } catch { }
+    $powerOverlayGuid = Get-ActivePowerOverlayGuid
     if ($powerScheme) {
         Write-Host "Active Windows power plan: $powerScheme"
-        if ($powerScheme -notmatch '(?i)high performance|ultimate|best performance') {
-            Write-Warning "Power plan does not look like High/Ultimate Performance. Plug into AC power and use a High Performance plan for cleaner wall-time numbers."
+    }
+    if ($powerOverlayGuid) {
+        $overlayLabel = Get-BenchPowerOverlayLabel $powerOverlayGuid
+        if ($overlayLabel) {
+            Write-Host "Active Windows power mode overlay: $overlayLabel ($powerOverlayGuid)"
+        } else {
+            Write-Host "Active Windows power mode overlay: $powerOverlayGuid"
         }
+    }
+    if ($powerScheme -and -not (Test-BenchHighPerformancePowerMode -PowerScheme $powerScheme -OverlayGuid $powerOverlayGuid)) {
+        Write-Warning "Power plan/mode does not look like High/Ultimate Performance or Best performance. Plug into AC power and use a High Performance power plan or the Windows Best performance power mode for cleaner wall-time numbers."
     }
     Write-Host "Target CPU: $TargetCpu | Pinned logical processor: $CoreIndex | Never run DAWs or heavy apps during A/B measurements."
     if ($SmokeMode) {
