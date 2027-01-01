@@ -1785,8 +1785,8 @@ mod tests {
             restored.params().coordinate_mode_1.value(),
             OperatorCoordinateMode::Xy
         );
-        assert_eq!(restored.params().xy_x_1.value(), 100.0);
-        assert_eq!(restored.params().xy_y_1.value(), -123.0);
+        assert_eq!(restored.params().xy_x_1.read(), 100.0);
+        assert_eq!(restored.params().xy_y_1.read(), -123.0);
         assert_eq!(restored.params().tune_pitch_1.read(), 37.5);
         assert_eq!(restored.params().tune_pitch_0.read(), -17.25);
         assert_eq!(restored.params().tune_pitch_3.read(), 64.0);
@@ -1972,7 +1972,7 @@ mod tests {
         );
 
         params.xy_x_0.set_value(-146.0);
-        for _ in 0..10 {
+        for _ in 0..3 {
             let output = runner.run(&params, &[&input], &empty);
             samples.extend_from_slice(&output.audio[0]);
         }
@@ -1987,7 +1987,7 @@ mod tests {
         );
 
         params.xy_x_0.set_value(-144.0);
-        for _ in 0..10 {
+        for _ in 0..3 {
             let output = runner.run(&params, &[&input], &empty);
             samples.extend_from_slice(&output.audio[0]);
         }

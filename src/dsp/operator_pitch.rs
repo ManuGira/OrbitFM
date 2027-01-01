@@ -273,26 +273,6 @@ impl OperatorPitchConfig {
         knob_states: &[OperatorPitchState; OPERATOR_COUNT],
         order: &[usize; OPERATOR_COUNT],
     ) -> Result<[OperatorPitchState; OPERATOR_COUNT], PitchConfigError> {
-        self.resolve_modulated_with_xy_override(
-            midi_pitch,
-            first_modulation,
-            second_modulation,
-            knob_states,
-            order,
-            None,
-        )
-    }
-
-    #[inline]
-    pub(crate) fn resolve_modulated_with_xy_override(
-        &self,
-        midi_pitch: f32,
-        first_modulation: [f32; OPERATOR_COUNT],
-        second_modulation: [f32; OPERATOR_COUNT],
-        knob_states: &[OperatorPitchState; OPERATOR_COUNT],
-        order: &[usize; OPERATOR_COUNT],
-        xy_override: Option<&[[f32; 2]; OPERATOR_COUNT]>,
-    ) -> Result<[OperatorPitchState; OPERATOR_COUNT], PitchConfigError> {
         if !midi_pitch.is_finite() {
             return Err(PitchConfigError::NonFiniteMidiPitch);
         }
@@ -320,12 +300,10 @@ impl OperatorPitchConfig {
                     (pitch, 0.0)
                 }
                 CoordinateMode::Xy => {
-                    let xy_positions =
-                        xy_override.map_or(setting.xy_positions, |positions| positions[operator]);
                     let coordinates = setting
                         .coordinate_mode
                         .resolve(
-                            xy_positions,
+                            setting.xy_positions,
                             [first_modulation[operator], second_modulation[operator]],
                             reference_pitch,
                         )
@@ -369,68 +347,6 @@ mod tests {
             assert_eq!(pitch.result_pitch, 69.0);
             assert!((pitch.frequency_hz - 440.0).abs() < 1e-4);
         }
-    }
-
-    #[test]
-    fn xy_override_changes_sounding_pitch_but_not_knob_reference_pitches() {
-        let normalized = |x: f32, y: f32| {
-            [
-                (x + SPIRAL_MAX_RADIUS) / (2.0 * SPIRAL_MAX_RADIUS),
-                (y + SPIRAL_MAX_RADIUS) / (2.0 * SPIRAL_MAX_RADIUS),
-            ]
-        };
-        let mut config = OperatorPitchConfig::default();
-        config.operators[0] = OperatorPitchSetting {
-            reference: PitchReference::Center,
-            coordinate_mode: CoordinateMode::Xy,
-            xy_positions: normalized(-144.0, 0.0),
-            ..OperatorPitchSetting::default()
-        };
-        config.operators[1] = OperatorPitchSetting {
-            reference: PitchReference::Operator(0),
-            tune_pitch: 4.5,
-            ..OperatorPitchSetting::default()
-        };
-        let order = config.reference_order().unwrap();
-        let knob_states = config.resolve_knob_with_order(69.0, &order).unwrap();
-        let mut override_positions = config.operators.map(|setting| setting.xy_positions);
-        override_positions[0] = normalized(-140.0, 8.0);
-
-        let sounding = config
-            .resolve_modulated_with_xy_override(
-                69.0,
-                [0.0; OPERATOR_COUNT],
-                [0.0; OPERATOR_COUNT],
-                &knob_states,
-                &order,
-                Some(&override_positions),
-            )
-            .unwrap();
-        let mut expected_config = config;
-        expected_config.operators[0].xy_positions = override_positions[0];
-        let expected = expected_config
-            .resolve_modulated_with_order(
-                69.0,
-                [0.0; OPERATOR_COUNT],
-                [0.0; OPERATOR_COUNT],
-                &knob_states,
-                &order,
-            )
-            .unwrap();
-
-        assert_eq!(sounding[0].base_pitch, knob_states[0].base_pitch);
-        assert_eq!(sounding[0].result_pitch, expected[0].result_pitch);
-        assert_eq!(sounding[0].octave_up, expected[0].octave_up);
-        assert!((sounding[0].result_pitch - knob_states[0].base_pitch).abs() > 0.1);
-        assert_eq!(
-            sounding[1].result_pitch,
-            knob_states[0].base_pitch + config.operators[1].tune_pitch
-        );
-        assert_eq!(knob_states[0].result_pitch, knob_states[0].base_pitch);
-        assert_eq!(
-            knob_states[0].octave_up,
-            config.resolve(69.0).unwrap()[0].octave_up
-        );
     }
 
     #[test]
