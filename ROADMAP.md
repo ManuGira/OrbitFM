@@ -1238,6 +1238,16 @@ Memory comparison (median across runs):
 
 ### 15. Host X/Y linear(10) smoothing follow-up
 
+**Status update (superseded by user decision):** A user listening test confirmed
+that `linear(10)` plus phase handoff eliminated clicks on panel X/Y knob moves
+for one note (MIDI 60–69). The user rejected smoothing user inputs because
+linear(10) turns sawtooth LFO/automation resets into 10 ms pitch ramps. A
+simulation measured up to 48.6 semitones of pitch deviation from the raw target
+at a 6 Hz sawtooth break, versus 0.000 st with unsmoothed controls. Host X/Y
+linear(10) smoothing was therefore reverted to zero smoothing (phase handoff
+only; DSP is bit-identical to `5305d8c`) while the user studies interpolation
+options; see §16.
+
 **Status: Implemented and validated. Fresh release standalone, CLAP, and VST3
 artifacts built. A/B benchmark remains pending the user's approval card and was
 not run.**
@@ -1306,3 +1316,335 @@ Validation on clean code commit `da3e3ab`:
   New smoothing tests measured 0.016955674 across the spire path and 0.012468398
   inside a turn.
 - A/B benchmark: not run; approval is still pending the user's card.
+
+### 16. Zero-smoothing X/Y baseline and proposed micro-crossfade study (proposal not implemented)
+
+#### Current baseline and validation (this branch, zero smoothing)
+
+All eight `xy_x_*` / `xy_y_*` host parameters have no smoothing attribute
+(`SmoothingStyle::None`); their IDs, ranges (-266..=266), defaults, `st` units,
+and the 205-parameter fingerprint are unchanged. Sounding `result_pitch`,
+`octave_up` blend, knob-only `base_pitch`, the hollow spiral marker, and
+operator references all resolve from raw, unsmoothed X/Y targets. Spiral-seam
+phase handoff still rescales phase with `fract(phase * 2^turn_delta)`. X/Y
+envelope and route modulation sums remain unsmoothed, with the intentional
+one-sample operator-route delay. Host parameter values are never overwritten by
+derived or modulated values. `src/` is bit-identical to `5305d8c`.
+
+Validation ran on the clean Commit 1 tree, `18427e25d47ab1bec02051e9772d1ffced17097a`
+(commit time 2027-01-01 16:52:03 +01:00):
+
+- `cargo fmt --all -- --check`: exit 0.
+- `cargo check --locked`: exit 0.
+- `cargo clippy --locked`: exit 0, zero warnings.
+- `cargo clippy --locked --all-targets`: exit 0, three pre-existing warnings
+  (`src/dsp/envelope.rs`, `src/dsp/operator_pitch.rs`,
+  `src/gui/operator_panel.rs`); zero warnings in `tests/xy_unsmoothed.rs`.
+- `cargo test --locked`: exit 0; 10 result groups, 320 passed, 0 failed,
+  2 ignored.
+- `cargo test --locked --features rt-paranoid`: exit 0; 10 result groups,
+  319 passed, 0 failed, 2 ignored; no callback allocation failures.
+- `cargo truce doctor`: exit 0. It found the MSVC/CMake/Ninja toolchain and
+  `truce.toml`; optional tooling is absent, including ISCC, ARM64 cross-compile
+  setup, `pluginval`, `clap-validator`, AAX validator/SDK, `pluginrunner`, and
+  the LV2 helper.
+- `cargo truce build --clap --vst3`: exit 0.
+- `cargo build --release --locked --bin orbit-fm-standalone`: exit 0. All three
+  optimized release artifacts below have UTC timestamps later than the Commit 1
+  timestamp (2027-01-01 15:52:03 UTC):
+
+  | Artifact | Exact path | Bytes | LastWriteTimeUtc |
+  | --- | --- | ---: | --- |
+  | Standalone | `C:\Users\User\dev\OrbitFM-Worktrees\OrbitFM-A\target\release\orbit-fm-standalone.exe` | 10,875,904 | 2027-01-01 15:53:48 UTC |
+  | CLAP | `C:\Users\User\dev\OrbitFM-Worktrees\OrbitFM-A\target\bundles\OrbitFM.clap` | 10,569,216 | 2027-01-01 15:53:32 UTC |
+  | VST3 | `C:\Users\User\dev\OrbitFM-Worktrees\OrbitFM-A\target\bundles\OrbitFM.vst3\Contents\x86_64-win\OrbitFM.vst3` | 10,577,920 | 2027-01-01 15:53:37 UTC |
+
+- `cargo truce validate --all`: exit 1, incomplete because `pluginval` and
+  `clap-validator` are not installed; AAX validation also lacks its validator
+  (and pluginrunner fallback).
+
+For listening, run the optimized `target/release/orbit-fm-standalone.exe`
+directly (~10.9 MB), or run `cargo truce run -- --buffer 512` in a VS developer
+shell without `--debug`. `target/bundles/OrbitFM.standalone.exe` may still be
+stale debug staging from an earlier `--debug` run. DAWs will see the CLAP/VST3
+only if those bundles are installed in the host's plugin folders. Expected
+behavior: sawtooth LFO/automation pitch breaks are sharp and instantaneous and
+the spiral marker never lags the knob; block-quantized X/Y moves can still
+click from octave-blend (`b`) jumps. That is the known trade-off while
+interpolation is being studied.
+
+No A/B benchmark was run for this zero-smoothing baseline: the user paused
+interpolation to study the math, and DSP is bit-identical to `5305d8c`, whose
+A/B results are already recorded in §14. Validation used a clean tree
+(`git_dirty=0`); benchmark scenarios were not changed.
+
+#### Why phase handoff alone still clicks — math of b (octave blend) jumps
+
+The oscillator's LUT supplies the lower and upper octave sine components:
+
+```text
+lower = sin(theta)
+upper = sin(2*theta)
+raw(theta, b) = lower + b*(upper - lower)
+              = (1 - b)*sin(theta) + b*sin(2*theta)
+theta = 2*pi*phase
+```
+
+Here `b` is effective `octave_up`. The phase accumulator advances as
+`phase <- fract(phase + f/sr)`, where `f = pitch_to_frequency(result_pitch)`,
+with pitch capped at 123 st and the oscillator's lower frequency clamped to
+`0.245*sr`. `drive_pitched` only calls `set_frequency`: changing
+`result_pitch` does not instantaneously change phase `theta`. Therefore a pure
+pitch/frequency (phase-derivative) jump on one harmonic does not by itself
+click.
+
+The spiral inverse mapping uses radius `hypot(x,y)` and angular residue in
+`[0,12)`:
+
+```text
+pitch + 12*b = SPIRAL_CENTER_PITCH + radius = -64 + radius
+```
+
+Angle sets the pitch residue and radius sets `pitch + 12*b`; thus `b` is the
+fractional turn. Away from a seam, `point_to_pitch(x,y)` is continuous.
+Continuous knob motion has no jump: clicks arise from discrete one-sample
+steps.
+
+If `b` changes from `b0` to `b1` between samples while phase advances
+continuously by a small amount, the extra non-smooth output component is
+approximately
+
+```text
+delta_y_extra ~= (b1 - b0) * (sin(2*theta) - sin(theta))
+              = db * g(theta)
+g(theta) = sin(2*theta) - sin(theta)
+         = 2*cos(3*theta/2)*sin(theta/2)
+```
+
+Even with no phase jump, changing the mix ratio between different waveforms
+changes the instantaneous output voltage. The maximum absolute value of
+`g(theta)` is about 1.755 (roughly 1.76), so a block-stepped `db = 0.2` can
+step the waveform by about 0.35 in one sample.
+
+The zeroes of `g` are `theta = 0, pi/3 (60°), pi (180°), 5*pi/3 (300°)` modulo
+`2*pi`: four points per lower cycle, spaced `pi/3, 2*pi/3, 2*pi/3, pi/3`.
+This explains why phase-quantized zero-crossing `b` switching can work away
+from seams (lead simulations reduced non-seam local step excess to about
+0.027–0.037), but cannot be applied blindly across a phase remap.
+
+At an exact turn seam, pitch wraps by ±12 st and `b` wraps between approximately
+1 and 0. The phase handoff rescales phase by `fract(phase * 2^turn_delta)`:
+for `turn_delta = +1` (outward, `dp=+12`, `db≈-1`), `lower_new = sin(2*theta_old)
+= upper_old`; with `b_new≈0`, the new lower wave equals the old upper wave. For
+`turn_delta = -1` (inward, `dp=-12`, `db≈+1`), the mapped phase is
+`0.5*phase`, so `upper_new = sin(theta_old) = old lower`; `b_new≈1` selects
+that aligned new upper wave.
+
+Block-quantized jumps can skip past the seam and land with `b` far from either
+seam extreme. In a measured circular path (MIDI 60, 512-sample blocks, 0.25 s),
+sample 9215 had `rp=24.221`, `b=0.611`, `y=0.3540`; sample 9216 had
+`rp=36.442` (`dp=+12.220`), `b=0.043` (`db=-0.569`), and the `td=1` phase
+remap fired, yet `y` jumped to `0.9454`. Before the jump,
+`W(theta,0.611)=0.389*sin(theta)+0.611*sin(2*theta)`. After remap,
+`theta'=2*theta` and
+`W'=0.957*sin(2*theta)+0.043*sin(4*theta)`: the weight on the aligned sine
+changed from 0.611 to 0.957 in one sample. Ramping `b` from its previous value
+after a phase remap is not valid: continuity requires `b=b_curr` immediately;
+using `b_prev=0.9` would select mostly the new upper harmonic at twice the
+remapped frequency instead of the aligned `lower_new`.
+
+The current seam heuristic `|dp|>6 && dp*db<0` has limits on large block jumps.
+It false-triggered on non-seam pitch travel (`dp=-12.030`, `db=+0.201`,
+`td=-1`) and missed octave-step-like or seam-like travel when the signs did not
+match (`dp=-11.996`, `db=-0.008`). Multi-turn skips also did not match a
+single-wrap heuristic (`dp=-24.728`, `db=+0.128`; `dp=-48.026`, `db=-0.148`).
+An analysis idea, not implemented: in `point_to_pitch`, the turn seam occurs
+when `s=(radius - 64 - u)/12` crosses an integer, where `u` is unwrapped angle
+in semitones, `u=(pi/2 - atan2(y,x))*12/(2*pi)` unwrapped across the 12→0
+branch. Since `b=fract(s)` and `pitch=u+12*floor(s)`, tracking the change in
+`floor(s)` gives geometric `turn_delta = floor(s_new)-floor(s_old)` without a
+`dp*db` heuristic.
+
+Measured click-band comparison from standalone Rust simulations at 44.1 kHz
+using exact `point_to_pitch`, a 2048-entry linearly interpolated LUT oscillator,
+and the current phase handoff rule. The click band is RMS dBFS through six
+cascaded one-pole high-pass filters at 7 kHz after 100 ms settling. Pure 440 Hz
+and 880 Hz sine floors were -147.4 and -111.9 dBFS. Paths reaching high pitch
+(for example MIDI 69 or fast Lissajous) put the upper harmonic itself above
+7 kHz, so even click-free `linear(10)` measures about -58/-56 dBFS; paths whose
+upper harmonic stays below 7 kHz are the cleaner click comparison:
+
+| Path (44.1 kHz) | Phase handoff only | `linear(10)` X/Y position | Hann 32 smp (thr 0.004) | Hann 32 smp (thr 0.002) |
+| --- | ---: | ---: | ---: | ---: |
+| Circle MIDI60 moderate (blk64, rx=25 ry=16) | -88.0 dBFS | -120.8 dBFS | -104.6 dBFS | -113.7 dBFS |
+| Circle MIDI60 fast 0.3 s (blk128, rx=30 ry=20) | -71.7 dBFS | -117.6 dBFS | -116.3 dBFS | -117.1 dBFS |
+| Circle MIDI60 fast (blk512, rx=30 ry=20) | -68.3 dBFS | -115.2 dBFS | -113.2 dBFS | -113.2 dBFS |
+| Saw 4 Hz X host automation MIDI64 (blk64, X=-20..20) | -70.0 dBFS | -106.6 dBFS | -107.9 dBFS | -107.9 dBFS |
+| Saw 8 Hz X per-sample LFO MIDI65 (X=-25..25) | -83.7 dBFS | -107.4 dBFS | -109.3 dBFS | -109.3 dBFS |
+| Lissajous gentle MIDI60 (blk64, rx=20 ry=15) | -82.8 dBFS | -126.3 dBFS | -108.0 dBFS | -117.1 dBFS |
+
+#### Proposed solution (NOT implemented): micro-crossfade on abrupt b jumps
+
+**PROPOSAL ONLY — intentionally NOT implemented on this branch. Current code is
+pure zero smoothing.**
+
+Never smooth X/Y position, `result_pitch`, `base_pitch`, or host parameters.
+Keep phase handoff. De-click only discontinuous changes of sounding blend `b`
+by crossfading output over a short `N`-sample window between an outgoing copy
+that continues the old sound and the main oscillator, which switches immediately
+to exact new pitch and `b`.
+
+Per-operator state sketch (for `SineGenerator`s in X/Y mode; Tune/Octave remains
+untouched):
+
+- Copy of outgoing `SineOscillator` (or `{old_phase, old_freq}`): the oscillator
+  is three `f32`s (12 bytes), and its LUT is shared static `OnceLock`, so copy
+  is allocation-free and shares the LUT.
+- `old_b: f32` (held at outgoing blend); `xf_remaining` and `xf_total`
+  (`u16`/`u32`); `prev_b_target: f32`; and cleanly packed active/remaining
+  flags that respect `Voice`/`SynthEngine` size budgets.
+
+Per-sample pseudocode:
+
+```text
+1. Resolve exact raw target (rp_target, b_target) from raw X/Y and unsmoothed
+   modulation using the existing pitch resolve path. Never write smoothed
+   values into operator_pitches or host params.
+2. Detect a seam with the existing handoff check (or a future geometric turn
+   detector); compute db_step = |b_target - prev_b_target|.
+3. If xf_remaining == 0 and db_step > b_thresh, snapshot the main oscillator
+   (current phase and frequency, i.e. old sounding pitch) into old_osc; set
+   old_b = b_prev_sounding; set xf_total = N(sr), xf_remaining = N(sr).
+   Candidate b_thresh = 0.002 blend units/sample (studied range 0.002–0.004).
+   Policy for jumps while xf_remaining > 0 is open; the simple non-overlap
+   policy lets the current crossfade finish and treats the latest target via
+   the main oscillator.
+4. Set main oscillator frequency immediately from pitch_to_frequency(rp_target)
+   with today's clamp. Apply seam phase remap
+   fract(phase*2^turn_delta) if a seam wrap was detected.
+5. If xf_remaining > 0, set k = xf_total - xf_remaining + 1 (1..=xf_total),
+   t = k/xf_total, and Hann weight w = 0.5*(1 - cos(pi*t)). The last sample
+   has w=1 exactly, so output equals y_new with no end step. Compute
+   y_old = old_osc.next_sample(old_b), y_new = main_osc.next_blended_sample(b_target),
+   output = (1-w)*y_old + w*y_new, then decrement xf_remaining. Otherwise
+   output main_osc.next_blended_sample(b_target), the raw phase-handoff signal.
+6. Update prev_b_target = b_target. Publish unchanged result_pitch/octave_up
+   in pitch_snapshot; the crossfade never changes operator_pitches.
+```
+
+Properties if adopted: no pitch smoothing or portamento; the main oscillator
+runs at exact target frequency from the first crossfade sample, so a sawtooth
+pitch break remains an instantaneous frequency jump. Slow LFO ramps with
+per-sample `|db| <= b_thresh` do not trigger and pass bit-identically. No heap
+allocation, locks, `Box`, or dynamic dispatch; extra CPU is limited to the
+roughly 0.7 ms crossfade window (one extra LUT lookup and blend). Tune/Octave
+and static X/Y remain bit-identical to raw phase handoff.
+
+If adopted later, expected golden impact is limited to audio: eight non-X/Y
+scenarios and the 205-parameter fingerprint stay bit-identical; scenario 3
+(and possibly scenario 4 when mode/reference switches change X/Y blend at block
+boundaries) may change only `audio_fnv64`, while `pitch_fnv64` and frame/metadata
+fields remain identical. That would require a new versioned fixture such as
+`xy_declick_inc15.txt` under the existing Inc 13/14 policy; never edit
+`baseline_c8e1fec.txt`, `reference_knob_inc13.txt`, or `xy_spire_inc14.txt`.
+
+#### Why 32 samples (0.73 ms at 44.1 kHz) — and why not shorter or longer
+
+32 samples was **not** derived from a closed-form equation and is not a magic
+number. It came from an empirical 44.1 kHz sweep over `N ∈ {16,24,32,48,64,128}`
+and thresholds 0.004/0.002, trading off (A) crossfade-envelope steepness
+(short windows can generate click-band energy themselves) against (B) overlap
+duration and retrigger collisions with block-quantized updates (long windows
+keep old and new pitches overlapping longer).
+
+Measured dBFS through the same >7 kHz high-pass filter at 44.1 kHz; threshold
+0.004 except for the phase-only and `linear(10)` references:
+
+| Path | Phase-only | `linear(10)` ref | Linear 16 (thr 0.004) | Hann 16 | Hann 24 | Hann 32 | Hann 48 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Circle MIDI60 moderate (blk64) | -88.0 | -120.8 | — (not run) | -104.6 | -104.6 | -104.6 | -104.6 |
+| Circle MIDI60 fast 0.3s (blk128) | -71.7 | -117.6 | -95.4 | -105.9 | -112.8 | -116.3 | -118.6 |
+| Circle MIDI60 fast (blk512) | -68.3 | -115.2 | -93.1 | -102.7 | -109.7 | -113.2 | -117.1 |
+| Saw 4 Hz X host automation (blk64) | -70.0 | -106.6 | -93.1 | -101.1 | -106.0 | -107.9 | -108.5 |
+| Saw 8 Hz X per-sample LFO (blk1) | -83.7 | -107.4 | -95.5 | -103.3 | -107.4 | -109.3 | -110.8 |
+| Lissajous gentle MIDI60 (blk64) | -82.8 | -126.3 | -104.4 | -107.5 | -107.9 | -108.0 | -108.0 |
+
+The sweep's lessons:
+
+1. On moving paths, 16→32 samples reduced click-band noise by roughly 10–15 dB
+   (fast circle blk128: -105.9→-116.3 dBFS; 4 Hz host saw: -101.1→-107.9).
+   A shorter linear/Hann envelope changes slope over fewer samples and produces
+   more high-frequency sidebands; 32 samples is gentle at audio frequencies
+   while remaining under 1 ms.
+2. The moderate blk64 path plateaued at -104.6 dBFS for Hann 16/24/32/48 at
+   threshold 0.004. That residual was from knob steps with `|db| < 0.004` that
+   never triggered, not crossfade length. Lowering the threshold to 0.002 with
+   Hann 32 reduced that path from -104.6 to -113.7 dBFS and gentle Lissajous
+   from -108.0 to -117.1 dBFS without changing `N`. Threshold and duration
+   must be evaluated together.
+3. Moving 32→48 samples bought only about 1–2 dB on already-quiet paths (all
+   below roughly -107 dBFS, under the 16-bit CD noise floor near -96 dBFS), but
+   increases overlap/retrigger collisions. A non-overlap simulation counted
+   triggers skipped while a crossfade was active:
+
+   | Case | N=32 skipped | N=64 Hann skipped | N=128 Hann skipped | clickEx N=32 / N=64 / N=128 (Hann) |
+   | --- | --- | --- | --- | --- |
+   | Saw 12 Hz X host automation, 32-sample updates | 0 of 1319 splices | 652 of 667 (only 667 ran) | 983 skipped | 0.0137 / 0.0896 / 0.1472 |
+   | Lissajous MIDI62, 64-sample updates (1 s) | 0 skipped | 0 skipped (64 just fits) | 335 skipped | ~0.051 / ~0.051 / 0.107 |
+
+   Keeping `N` at or below typical minimum sub-block/update intervals (64
+   samples = 1.45 ms at 44.1 kHz; hosts often split at automation events or use
+   64/128/256/512-sample blocks) avoids overlap under non-overlap scheduling.
+   `N=32` also fits 32-sample fast automation updates without collisions, while
+   `N=64` incurred 652. Shorter overlap also limits old/new pitch coexistence at
+   sawtooth resets.
+4. Hann/raised-cosine `w(t)=0.5*(1-cos(pi*t))` has `dw/dt=0` at both endpoints,
+   removing the envelope-corner kink of a straight ramp. At N=16 it improved
+   fast circle blk128 from -95.4 dBFS (linear) to -105.9 (~10.5 dB cleaner),
+   and 4 Hz saw from -93.1 to -101.1 dBFS. Equal-power cosine/sine curves avoid
+   a mid-crossfade dip for uncorrelated signals but have non-zero end slopes
+   here; correlated octave sines behave differently, so equal-power remains a
+   listening-study alternative, not a measured dBFS result.
+5. 32 is a sample count, so duration scales as `1/sr`: 0.726 ms at 44.1 kHz,
+   0.667 ms at 48 kHz, and 0.333 ms at 96 kHz (the last is about 15 samples at
+   44.1 kHz in time, so suppression would be weaker). A production design
+   should specify a duration `T` in milliseconds (for example `T≈0.7 ms`) and
+   calculate `N=max(1, round(sr*T/1000))` on reset/sample-rate changes. Clear
+   or snap crossfade state on voice start, steal/retire, and reset so old state
+   cannot leak into a new note.
+
+#### Open design questions for the user's interpolation study
+
+- **Trigger metric:** compare fixed per-sample `|db|` against waveform-step-aware
+  `|db*g(theta)| = |db*(sin(2θ)-sin(θ))| > eps`, estimated from pre-sample
+  phase. The latter predicts actual voltage discontinuity, triggering fewer
+  large-`db` events near natural waveform zeroes. A per-sample step threshold
+  on continuous slopes may need hysteresis/refractory time to avoid chatter.
+- **Joint threshold and duration:** tune `(b_thresh, N, curve)` together; the
+  plateau above shows that tuning `N` alone can miss below-threshold steps.
+- **Overlap/retrigger policy:** (a) non-overlap hold lets a bounded current
+  crossfade finish but delays/ignores jumps during it; (b) re-arm from the
+  current mixed signal, which is not one sine and needs either an N-sample
+  output ring buffer (32–64 `f32`, 128–256 bytes per operator per voice, a
+  substantial polyphonic cost) or continued `old_osc` output; (c) shorten the
+  remaining fade smoothly on retrigger. One extra sine oscillator state is
+  only about 12–16 bytes and exactly continues the outgoing waveform because
+  it sums two sines on one phase accumulator. Compare that with the memory and
+  phase trade-offs of a 32-sample buffer.
+- **Hybrid alternative:** test a short `b` ramp only on non-seam samples with
+  exact geometric seam handling. Sims reduced inside-turn non-seam click excess
+  to about 0.005–0.015 at 22–44 samples, but a `b` ramp alone left near-seam
+  partial-landing excess up to 0.59–1.55 on fast block-stepped circle/Lissajous
+  paths because `b` must snap to `b_curr` after phase remap. Audio crossfade
+  suppressed those seam residuals too.
+- **Phase handoff detector:** compare geometric turn-index crossing via
+  `floor(s)` and unwrapped angle `u` with the current `|dp|>6 && dp*db<0`
+  heuristic, which false-positive/misses on large continuous and multi-turn
+  block jumps. Any detector change modifies phase remapping and must be tested
+  together with crossfade and golden scenario 3.
+- **Crossfade curve:** linear and Hann weights sum to one in amplitude
+  (`(1-w)+w=1`), appropriate for correlated same-phase sines outside phase
+  splice events. During a crossfade the old and new oscillators may differ in
+  pitch/phase and be partially decorrelated. Listen-test linear, Hann, and
+  square-root equal-power curves; equal-power avoids a dip for uncorrelated
+  signals but the behavior of these related harmonics needs evaluation.

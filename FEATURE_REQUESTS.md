@@ -146,12 +146,9 @@ erasing the other's. Only the active mode's amounts affect the sound. X/Y spans 
 on each axis with X right and Y up. X and Y are Cartesian offsets in spiral
 space from the selected reference: for every voice, the reference pitch (the
 MIDI note, Spiral center, or another operator's knob-only `base_pitch`) is mapped to its
-  spiral point with octave blend 0. Raw host X/Y targets resolve knob-only
-  `base_pitch`; for sounding `result_pitch` and effective octave blend, host X/Y
-  positions are smoothed per sample with a 10 ms linear ramp before adding the
-  X/Y envelope and operator-route modulation sums and inverse-mapping. The
-  modulation sums remain unsmoothed and sample-accurate, including the existing
-  one-sample operator-route delay. X=Y=0 with zero modulation therefore starts
+spiral point with octave blend 0, the knob X and Y (for `base_pitch`) or the
+modulated X and Y (for `result_pitch`) are added to that point, and the sum is
+inverse-mapped to pitch and blend. X=Y=0 with zero modulation therefore starts
 at the reference. For example, MIDI pitch 69 starts near (-133, 0), and X=10
 moves it to (-123, 0). With Spiral center
 (-64, the origin) selected, the coordinates are absolute. The reference's own
@@ -288,12 +285,6 @@ before, and never clears previous-sample modulator routing history. Seam
 detection compares consecutive sounding X/Y samples (not mode-entry samples,
 not note-on/retrigger samples, and not held pitches on resolution failure).
 
-Host X/Y knob positions and automation use a per-sample 10 ms linear ramp for
-sounding `result_pitch` and X/Y blend. The ramp affects only the host knob path:
-knob-only `base_pitch` and operator references use raw host targets, while X/Y
-envelope and operator-route modulation amounts remain unsmoothed. The one-sample
-operator-route delay and routing history are unchanged.
-
 Each operator has a linear host parameter `octave_up` in 0..=1, default 0.
 The per-voice `octave_up` used below is the host value plus envelope and
 operator contributions, clamped once to 0..=1.
@@ -314,9 +305,10 @@ rate. This lower limit intentionally changes high-pitch behavior even when
 
 - [ ] Evaluate smoothing changes to the `octave_up` control; the current control
   is unsmoothed.
-- [X] Smooth host X/Y positions per sample with a 10 ms linear ramp for sounding
-  `result_pitch` and X/Y blend. Knob-only `base_pitch` and operator references
-  use raw host targets; X/Y modulation sums remain unsmoothed.
+- [ ] Evaluate smoothing changes to host X/Y positions or X/Y-derived blend;
+  host X/Y changes are still unsmoothed at block boundaries, so large or fast
+  block steps can still step crossfade blend weight away from spire crossings
+  (the phase-continuous seam handoff only removes the octave-handoff phase jump).
 - [ ] Investigate anti-aliasing; the 0.245-times-sample-rate lower-frequency cap
   is an initial safeguard, not a complete anti-aliasing system.
 - [ ] Consider a visual cue when pitch is clamped, such as a small LED that lights
