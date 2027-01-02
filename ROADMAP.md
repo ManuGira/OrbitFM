@@ -1317,9 +1317,9 @@ Validation on clean code commit `da3e3ab`:
   inside a turn.
 - A/B benchmark: not run; approval is still pending the user's card.
 
-### 16. Zero-smoothing X/Y baseline and proposed micro-crossfade study (proposal not implemented)
+### 16. Zero-smoothing X/Y baseline and micro-crossfade study (historical; adopted in Increment 15)
 
-#### Current baseline and validation (this branch, zero smoothing)
+#### Baseline before Increment 15 and validation (X/Y controls remain unsmoothed)
 
 All eight `xy_x_*` / `xy_y_*` host parameters have no smoothing attribute
 (`SmoothingStyle::None`); their IDs, ranges (-266..=266), defaults, `st` units,
@@ -1329,7 +1329,8 @@ operator references all resolve from raw, unsmoothed X/Y targets. Spiral-seam
 phase handoff still rescales phase with `fract(phase * 2^turn_delta)`. X/Y
 envelope and route modulation sums remain unsmoothed, with the intentional
 one-sample operator-route delay. Host parameter values are never overwritten by
-derived or modulated values. `src/` is bit-identical to `5305d8c`.
+derived or modulated values. At this study baseline, `src/` was bit-identical
+to `5305d8c`.
 
 Validation ran on the clean Commit 1 tree, `18427e25d47ab1bec02051e9772d1ffced17097a`
 (commit time 2027-01-01 16:52:03 +01:00):
@@ -1367,11 +1368,11 @@ For listening, run the optimized `target/release/orbit-fm-standalone.exe`
 directly (~10.9 MB), or run `cargo truce run -- --buffer 512` in a VS developer
 shell without `--debug`. `target/bundles/OrbitFM.standalone.exe` may still be
 stale debug staging from an earlier `--debug` run. DAWs will see the CLAP/VST3
-only if those bundles are installed in the host's plugin folders. Expected
-behavior: sawtooth LFO/automation pitch breaks are sharp and instantaneous and
-the spiral marker never lags the knob; block-quantized X/Y moves can still
-click from octave-blend (`b`) jumps. That is the known trade-off while
-interpolation is being studied.
+only if those bundles are installed in the host's plugin folders. At this
+zero-smoothing baseline, sawtooth LFO/automation pitch breaks were sharp and
+instantaneous and the spiral marker never lagged the knob; block-quantized X/Y
+moves could still click from octave-blend (`b`) jumps. That was the trade-off
+during the study.
 
 No A/B benchmark was run for this zero-smoothing baseline: the user paused
 interpolation to study the math, and DSP is bit-identical to `5305d8c`, whose
@@ -1483,10 +1484,11 @@ upper harmonic stays below 7 kHz are the cleaner click comparison:
 | Saw 8 Hz X per-sample LFO MIDI65 (X=-25..25) | -83.7 dBFS | -107.4 dBFS | -109.3 dBFS | -109.3 dBFS |
 | Lissajous gentle MIDI60 (blk64, rx=20 ry=15) | -82.8 dBFS | -126.3 dBFS | -108.0 dBFS | -117.1 dBFS |
 
-#### Proposed solution (NOT implemented): micro-crossfade on abrupt b jumps
+#### Adopted solution: micro-crossfade on abrupt b jumps
 
-**PROPOSAL ONLY — intentionally NOT implemented on this branch. Current code is
-pure zero smoothing.**
+**Status:** This historical proposal was adopted and implemented in Increment
+15; see §17 for the shipped contract and validation. The study and its original
+simulation tables below are retained as research history.
 
 Never smooth X/Y position, `result_pitch`, `base_pitch`, or host parameters.
 Keep phase handoff. De-click only discontinuous changes of sounding blend `b`
@@ -1540,13 +1542,10 @@ allocation, locks, `Box`, or dynamic dispatch; extra CPU is limited to the
 roughly 0.7 ms crossfade window (one extra LUT lookup and blend). Tune/Octave
 and static X/Y remain bit-identical to raw phase handoff.
 
-If adopted later, expected golden impact is limited to audio: eight non-X/Y
-scenarios and the 205-parameter fingerprint stay bit-identical; scenario 3
-(and possibly scenario 4 when mode/reference switches change X/Y blend at block
-boundaries) may change only `audio_fnv64`, while `pitch_fnv64` and frame/metadata
-fields remain identical. That would require a new versioned fixture such as
-`xy_declick_inc15.txt` under the existing Inc 13/14 policy; never edit
-`baseline_c8e1fec.txt`, `reference_knob_inc13.txt`, or `xy_spire_inc14.txt`.
+Increment 15 confirmed the audio-only impact for scenario 3 in
+`xy_declick_inc15.txt`; scenario 4 and all other scenarios remain unchanged.
+`pitch_fnv64` and frame/metadata fields match the prior fixture. The three
+historical fixtures remain frozen.
 
 #### Why 32 samples (0.73 ms at 44.1 kHz) — and why not shorter or longer
 
@@ -1605,15 +1604,13 @@ The sweep's lessons:
    a mid-crossfade dip for uncorrelated signals but have non-zero end slopes
    here; correlated octave sines behave differently, so equal-power remains a
    listening-study alternative, not a measured dBFS result.
-5. 32 is a sample count, so duration scales as `1/sr`: 0.726 ms at 44.1 kHz,
-   0.667 ms at 48 kHz, and 0.333 ms at 96 kHz (the last is about 15 samples at
-   44.1 kHz in time, so suppression would be weaker). A production design
-   should specify a duration `T` in milliseconds (for example `T≈0.7 ms`) and
-   calculate `N=max(1, round(sr*T/1000))` on reset/sample-rate changes. Clear
-   or snap crossfade state on voice start, steal/retire, and reset so old state
-   cannot leak into a new note.
+5. Increment 15 uses a fixed duration `T=32/44,100` seconds and computes
+   `N=round(sr*T)` on engine initialization/reset, clamped to 1..=255: 32, 35,
+   and 70 samples at 44.1, 48, and 96 kHz, respectively. Voice start, steal,
+   retirement, and reset clear active fade countdowns so old state cannot leak
+   into a new note. See §17 for the implemented values and state policy.
 
-#### Open design questions for the user's interpolation study
+#### Historical design alternatives considered before implementation
 
 - **Trigger metric:** compare fixed per-sample `|db|` against waveform-step-aware
   `|db*g(theta)| = |db*(sin(2θ)-sin(θ))| > eps`, estimated from pre-sample
@@ -1648,3 +1645,122 @@ The sweep's lessons:
   pitch/phase and be partially decorrelated. Listen-test linear, Hann, and
   square-root equal-power curves; equal-power avoids a dip for uncorrelated
   signals but the behavior of these related harmonics needs evaluation.
+
+### 17. Increment 15: X/Y abrupt-blend micro-crossfade
+
+#### Scope and observable contract
+
+Increment 15 de-clicks abrupt octave-blend (`b`, `octave_up`) changes without
+smoothing any control or pitch. Raw X/Y host positions, `base_pitch`,
+`result_pitch`, the per-sample target `octave_up`, pitch snapshots, and spiral
+markers remain immediate and exact. Only sounding-to-sounding X/Y samples
+(`is_xy && was_xy`) whose `|delta_b| > 0.002` crossfade the audio `raw_signal`;
+Tune/Octave audio remains bit-identical, including a Tune/Octave switch during
+an active X/Y fade. The existing seam detector and phase remap are unchanged.
+No host parameter, ID, range, default, unit, or 205-parameter fingerprint
+changed.
+
+#### Reusable DSP mechanism and per-sample algorithm
+
+`src/dsp/crossfade.rs` separates waveform-agnostic mechanics (threshold,
+duration, sample-count calculation, and Hann weight) from X/Y policy in
+`src/engine/mod.rs`. It contains no engine, pitch, or spiral types.
+`Generator::next_blended_sample` and `Generator::remap_phase_for_turns` use
+static enum dispatch. Each voice stores a whole `Generator` copy per operator,
+the old blend, and a bounded countdown. A whole-generator copy automatically
+captures any future shape/duty/fold state added inside a generator; a sine →
+square → saw shape knob can therefore reuse this mechanism without changing the
+X/Y pitch/blend policy. Shape changes do not change `b` through `point_to_pitch`
+and will not trigger the X/Y blend fade; a separate future shape-morph policy
+can reuse the same generic length and Hann helpers.
+
+The fixed duration is `T=32/44,100` seconds (~0.726 ms). The engine computes
+`N=round(sample_rate_hz*T)`, clamped to 1..=255, once on default initialization
+or reset: 32 samples at 44.1 kHz, 35 at 48 kHz, 70 at 96 kHz, and 6 at 8 kHz.
+`SynthEngine` passes this cached count through stack-allocated `VoiceSettings`;
+it is never rounded inside the operator/sample loop.
+
+For each operator sample, the engine snapshots the complete main `Generator`
+before frequency drive or the existing seam phase remap. It then drives the
+main generator at exact `result_pitch`, applies the unchanged seam handoff, and
+advances the main generator once at the exact target blend to produce `y_new`.
+For an eligible X/Y jump with no active fade, that pre-drive copy becomes the
+outgoing generator and the previous target blend becomes `old_b`. For
+`k=N-xf_remaining+1`, `t=k/N`,
+`w=0.5*(1-cos(pi*t))` (with exactly `w=1` at `k=N`), and
+`raw_signal=(1-w)*y_old+w*y_new`. The outgoing copy advances with its
+pre-sample frequency/phase and `old_b`; the main phase always advances at the
+immediate target. An overlapping jump does not restart the timer or replace the
+outgoing state. Tune/Octave cancels an active countdown on its first sample;
+mode entry never starts a fade. Note start/retrigger/steal, voice retirement,
+and reset clear countdowns. The crossfade does not touch routing history or
+pitch state.
+
+#### Size, regression, and click-band results
+
+Measured x86_64 MSVC sizes and retained budgets:
+
+| Structure | Before (debug/release) | Increment 15 (debug/release) | Budget |
+| --- | ---: | ---: | ---: |
+| `Voice` | 384 / 384 B | 484 / 484 B | 512 B |
+| `SynthEngine` | 7,624 / 7,600 B | 9,232 / 9,208 B | 9,984 B |
+
+The `Voice` budget leaves 28 B; the engine budget leaves about 8.2% headroom
+over the debug instance. Exact-size and budget tests remain active.
+
+Golden fixture impact is limited to `scenario_3` in
+`tests/fixtures/xy_declick_inc15.txt`: audio hash changes from
+`46aa596021cafa9e` (Increment 14) to `413d517becc0209b`. Both fixtures report
+24,000 frames and output samples, `pitch_fnv64=2442ae0e4ea0c889`, and
+`displayed_voice=Some(0)`. Historical baseline/Increment 13/Increment 14
+fixtures, `tests/xy_unsmoothed.rs`, and the host-parameter fingerprint are
+unchanged.
+
+The integration click-band meter runs six cascaded one-pole high-pass sections
+at 7 kHz (`y[n]=alpha*(y[n-1]+x[n]-x[n-1])`, `alpha=exp(-2*pi*7000/sr)`),
+measures RMS after 100 ms settling, and compares BlockRunner audio against an
+offline phase-handoff-only oscillator driven from the published per-block
+pitch/blend trace. Measured values on the same deterministic paths:
+
+| Path | Sample rate | Phase handoff only | Hann micro-crossfade | Second-difference peak, phase-only → Hann |
+| --- | ---: | ---: | ---: | ---: |
+| Circle MIDI 60, 0.3 s, block 128, `rx=30`, `ry=20` | 44.1 kHz | -84.36 dBFS | -137.09 dBFS | 0.180230 → 0.016113 |
+| Circle MIDI 60, 0.3 s, block 128, `rx=30`, `ry=20` | 48 kHz | -82.37 dBFS | -127.19 dBFS | 0.165307 → 0.016120 |
+| Saw 4 Hz X automation, MIDI 64, block 64, X=-20..20 | 44.1 kHz | -81.80 dBFS | -132.79 dBFS | 1.673949 → 0.025918 |
+
+The declick regression asserts at most -122 dBFS and at least 40 dB improvement,
+leaving about 5 dB margin against the least favorable measured path.
+
+#### Clean Commit 1 validation and release artifacts
+
+Commit 1: `7add42a4366433c1ff0b3c8cda20b21a0512eb7a`, created
+2027-01-02 15:46:56 +01:00 (14:46:56 UTC). The full validation ran against
+that clean tree with `CARGO_TARGET_DIR` unset:
+
+- `cargo fmt --all -- --check`: exit 0.
+- `cargo check --locked`: exit 0.
+- `cargo clippy --locked`: exit 0, no warnings.
+- `cargo clippy --locked --all-targets`: exit 0. The only three warnings are
+  pre-existing (`src/dsp/envelope.rs`, `src/dsp/operator_pitch.rs`, and
+  `src/gui/operator_panel.rs`); Increment 15 adds none.
+- `cargo test --locked`: exit 0; 11 result groups, 329 passed, 0 failed,
+  2 ignored.
+- `cargo test --locked --features rt-paranoid`: exit 0; 11 result groups,
+  328 passed, 0 failed, 2 ignored. The realtime-clean X/Y automation test
+  passed with zero callback allocations.
+- `cargo truce doctor`: exit 0.
+- `cargo truce build --clap --vst3`: exit 0.
+- `cargo build --release --locked --bin orbit-fm-standalone`: exit 0.
+
+All three optimized artifacts were freshly written after Commit 1:
+
+| Artifact | Exact path | Bytes | LastWriteTimeUtc |
+| --- | --- | ---: | --- |
+| Standalone | `C:\Users\User\dev\OrbitFM-Worktrees\OrbitFM-A\target\release\orbit-fm-standalone.exe` | 10,880,000 | 2027-01-02 14:47:58.740 UTC |
+| CLAP | `C:\Users\User\dev\OrbitFM-Worktrees\OrbitFM-A\target\bundles\OrbitFM.clap` | 10,571,776 | 2027-01-02 14:47:48.366 UTC |
+| VST3 | `C:\Users\User\dev\OrbitFM-Worktrees\OrbitFM-A\target\bundles\OrbitFM.vst3\Contents\x86_64-win\OrbitFM.vst3` | 10,581,504 | 2027-01-02 14:47:52.475 UTC |
+
+**A/B benchmark not run yet:** deferred at the user's request until the user
+confirms heavy software is closed and the PC is plugged into power. No
+performance comparison numbers are claimed; benchmark scripts and
+`src/bin/perf_bench` were not modified.
