@@ -1,6 +1,7 @@
 use truce::prelude::{AudioConfig, EventBody};
 
 use crate::dsp::{
+    crossfade::{XY_BLEND_XF_THRESHOLD, crossfade_length_samples, hann_weight},
     destination::DestinationId,
     envelope::{EnvParamError, EnvelopeState},
     envelope_config::{ENVELOPE_COUNT, EnvelopeConfig},
@@ -50,6 +51,9 @@ struct Voice {
     xy_sounding_mask: u8,
     // X/Y operators whose block-boundary pitch config still needs resolving.
     xy_pitch_pending_mask: u8,
+    xf_remaining: [u8; OPERATOR_COUNT],
+    xf_outgoing: [Generator; OPERATOR_COUNT],
+    xf_old_b: [f32; OPERATOR_COUNT],
     previous_modulator_signals: [f32; OPERATOR_COUNT],
     raw_signals: [f32; OPERATOR_COUNT],
     note: Option<Note>,
@@ -71,6 +75,7 @@ struct VoiceSettings<'a> {
     pitch_config: &'a OperatorPitchConfig,
     reference_order: &'a [usize; OPERATOR_COUNT],
     has_tune_assignments: bool,
+    xf_total: u32,
 }
 
 impl Voice {
@@ -99,6 +104,7 @@ impl Voice {
         self.pitch_flags = 0;
         self.xy_sounding_mask = 0;
         self.xy_pitch_pending_mask = 0;
+        self.xf_remaining = [0; OPERATOR_COUNT];
         self.fade_gain = if self.note.is_some() { 0.0 } else { 1.0 };
         self.note = Some(note);
         self.held = true;
@@ -177,6 +183,7 @@ impl Voice {
             self.previous_modulator_signals = [0.0; OPERATOR_COUNT];
             self.xy_sounding_mask = 0;
             self.xy_pitch_pending_mask = 0;
+            self.xf_remaining = [0; OPERATOR_COUNT];
         }
     }
 
@@ -272,11 +279,20 @@ impl Voice {
         let mut current_modulator_signals = [0.0; OPERATOR_COUNT];
         for index in 0..OPERATOR_COUNT {
             let mode = settings.pitch_config.operators[index].coordinate_mode;
-            let raw_signal = match &mut self.generators[index] {
-                Generator::Sine(sine) => {
+            // This whole-generator snapshot is the old waveform at the exact
+            // pre-sample phase/frequency; it must precede drive and seam remap.
+            let pre_drive_generator = self.generators[index];
+            let raw_signal = match self.generators[index] {
+                Generator::Sine(_) => {
                     let result_pitch = self.operator_pitches[index].result_pitch;
                     self.coordinate_modulations[index] = modulations[index];
-                    drive_pitched(sine, &mut self.operator_pitches[index], result_pitch);
+                    match &mut self.generators[index] {
+                        Generator::Sine(sine) => {
+                            drive_pitched(sine, &mut self.operator_pitches[index], result_pitch)
+                        }
+                        #[cfg(test)]
+                        Generator::Pulse(_) => unreachable!(),
+                    }
                     let octave_up = match mode {
                         CoordinateMode::TuneOctave => DestinationId::Octave
                             .metadata()
@@ -293,18 +309,50 @@ impl Voice {
                         if delta_pitch.abs() > 6.0 && delta_pitch * delta_blend < 0.0 {
                             let turn_delta = (delta_pitch / 12.0).round() as i32;
                             if turn_delta != 0 {
-                                sine.remap_phase_for_turns(turn_delta);
+                                self.generators[index].remap_phase_for_turns(turn_delta);
                             }
                         }
                     }
-                    sine.next_blended_sample(octave_up)
+                    let y_new = self.generators[index].next_blended_sample(octave_up);
+                    let was_xy = (prev_xy_mask & (1u8 << index)) != 0;
+                    if mode != CoordinateMode::Xy || !was_xy {
+                        self.xf_remaining[index] = 0;
+                        y_new
+                    } else {
+                        let delta_blend = octave_up - prev_octave_ups[index];
+                        if self.xf_remaining[index] == 0
+                            && delta_blend.abs() > XY_BLEND_XF_THRESHOLD
+                        {
+                            self.xf_outgoing[index] = pre_drive_generator;
+                            self.xf_old_b[index] = prev_octave_ups[index];
+                            self.xf_remaining[index] = settings.xf_total as u8;
+                        }
+                        if self.xf_remaining[index] > 0 {
+                            let step = settings.xf_total - u32::from(self.xf_remaining[index]) + 1;
+                            let weight = hann_weight(step, settings.xf_total);
+                            // The outgoing copy advances from the old state and
+                            // old blend; the main oscillator always advances at
+                            // the immediate target pitch/blend. Later jumps do
+                            // not restart or replace an active outgoing fade.
+                            let y_old =
+                                self.xf_outgoing[index].next_blended_sample(self.xf_old_b[index]);
+                            let mixed = (1.0 - weight) * y_old + weight * y_new;
+                            self.xf_remaining[index] -= 1;
+                            mixed
+                        } else {
+                            y_new
+                        }
+                    }
                 }
                 #[cfg(test)]
-                Generator::Pulse(pulse) => {
+                Generator::Pulse(_) => {
                     let result_pitch = self.operator_pitches[index].result_pitch;
                     self.coordinate_modulations[index] = modulations[index];
-                    drive_pitched(pulse, &mut self.operator_pitches[index], result_pitch);
+                    if let Generator::Pulse(pulse) = &mut self.generators[index] {
+                        drive_pitched(pulse, &mut self.operator_pitches[index], result_pitch);
+                    }
                     self.effective_octave_ups[index] = 0.0;
+                    self.xf_remaining[index] = 0;
                     let pulse_width_sum = source_modulation_sum(
                         settings.routing_matrix,
                         settings.envelope_config,
@@ -317,8 +365,11 @@ impl Voice {
                         .metadata()
                         .processing
                         .apply_scalar(None, pulse_width_sum);
-                    pulse.set_duty(duty);
-                    pulse.next_sample()
+                    match &mut self.generators[index] {
+                        Generator::Pulse(pulse) => pulse.set_duty(duty),
+                        Generator::Sine(_) => unreachable!(),
+                    }
+                    self.generators[index].next_sample()
                 }
             };
             self.raw_signals[index] = raw_signal;
@@ -431,6 +482,7 @@ pub struct SynthEngine {
     note_generation: u64,
     sample_rate_hz: f32,
     fade_step: f32,
+    xf_total: u32,
     #[cfg(debug_assertions)]
     debug_sequencer: debug_sequencer::DebugSequencer,
 }
@@ -457,6 +509,7 @@ impl Default for SynthEngine {
             note_generation: 0,
             sample_rate_hz: 44_100.0,
             fade_step: 1.0 / (44_100.0 * NOTE_FADE_SECONDS),
+            xf_total: crossfade_length_samples(44_100.0),
             #[cfg(debug_assertions)]
             debug_sequencer: debug_sequencer::DebugSequencer::default(),
         }
@@ -549,6 +602,7 @@ impl SynthEngine {
 
     pub fn reset(&mut self, config: &AudioConfig) {
         self.sample_rate_hz = (config.sample_rate as f32).max(1.0);
+        self.xf_total = crossfade_length_samples(self.sample_rate_hz);
         self.voices = [Voice::default(); VOICE_CAPACITY];
         self.pitch_config = OperatorPitchConfig::default();
         self.pitch_controls = OperatorPitchConfig::default();
@@ -684,6 +738,7 @@ impl SynthEngine {
             pitch_config: &self.pitch_config,
             reference_order: &self.reference_order,
             has_tune_assignments: self.has_tune_assignments || self.has_tune_routes,
+            xf_total: self.xf_total,
         };
         self.voices
             .iter_mut()
@@ -843,17 +898,27 @@ mod tests {
         AudioConfig, ENVELOPE_COUNT, EnvelopeConfig, EventBody, ModulatorAmplitudeError, Note,
         OPERATOR_COUNT, OctaveUpError, OperatorPitchConfig, OperatorPitchState,
         OperatorRoutingError, OperatorRoutingMatrix, PitchConfigError, SynthEngine, VOICE_CAPACITY,
-        apply_pitched_graph_states,
+        Voice, VoiceSettings, apply_pitched_graph_states,
     };
+    use crate::dsp::crossfade::XY_BLEND_XF_THRESHOLD;
+    use crate::dsp::crossfade::{crossfade_length_samples, hann_weight};
     use crate::dsp::destination::DestinationId;
     use crate::dsp::envelope::EnvParam;
-    use crate::dsp::generator::{Generator, PulseGenerator};
+    use crate::dsp::generator::{Generator, PitchedOperatorGenerator, PulseGenerator};
     use crate::dsp::operator_kind::OperatorKind;
     use crate::dsp::operator_pitch::PitchReference;
     use crate::dsp::oscillator::SineOscillator;
     use crate::dsp::pitch::pitch_to_frequency;
     use crate::operator_coordinates::CoordinateMode;
     use crate::visualization::{PitchSnapshot, PitchSnapshotFrame};
+
+    fn set_generator_pitch(generator: &mut Generator, frequency_hz: f32) {
+        match generator {
+            Generator::Sine(sine) => sine.set_frequency(frequency_hz),
+            #[cfg(test)]
+            Generator::Pulse(pulse) => pulse.set_frequency(frequency_hz),
+        }
+    }
 
     #[test]
     fn non_pitch_kinds_do_not_receive_graph_pitch_states() {
@@ -2861,20 +2926,62 @@ mod tests {
             compare_next_sample(&mut engine, &mut reference);
             assert_eq!(engine.voices[0].effective_octave_ups[0], 1.0);
             assert!((engine.voices[0].operator_pitches[0].result_pitch - 81.0).abs() < 1e-4);
+            assert_eq!(engine.voices[0].xf_remaining[0], 0);
+        }
+
+        let mut routing = OperatorRoutingMatrix::default();
+        routing.set_amount(0, 0, DestinationId::Octave, 0.5);
+        engine.set_routing_matrix(routing).unwrap();
+        engine
+            .set_modulator_amplitudes([1.0, 0.0, 0.0, 0.0])
+            .unwrap();
+        engine.set_octave_ups([0.25, 0.0, 0.0, 0.0]).unwrap();
+        for _ in 0..64 {
+            compare_next_sample(&mut engine, &mut reference);
+            assert_eq!(engine.voices[0].xf_remaining[0], 0);
         }
     }
 
     #[test]
     fn non_crossing_xy_motion_matches_shared_phase_reference() {
-        fn compare_next_sample(engine: &mut SynthEngine, reference: &mut SineOscillator) {
+        fn compare_next_sample(
+            engine: &mut SynthEngine,
+            reference: &mut SineOscillator,
+            previous_pitch: &mut f32,
+            previous_blend: &mut f32,
+            was_xy: &mut bool,
+        ) -> f32 {
             let actual = engine.next_sample();
             let voice = &engine.voices[0];
+            let result_pitch = voice.operator_pitches[0].result_pitch;
+            let octave_up = voice.effective_octave_ups[0];
+            let delta_pitch = result_pitch - *previous_pitch;
+            let delta_blend = octave_up - *previous_blend;
+            let bit_exact = delta_blend.abs() <= XY_BLEND_XF_THRESHOLD;
             reference.set_frequency(pitch_to_frequency(voice.operator_pitches[0].result_pitch));
-            let expected = reference.next_sample(voice.effective_octave_ups[0]);
-            assert!(
-                (actual - expected).abs() < 1e-6,
-                "actual {actual} != reference {expected}"
-            );
+            if *was_xy && delta_pitch.abs() > 6.0 && delta_pitch * delta_blend < 0.0 {
+                let turn_delta = (delta_pitch / 12.0).round() as i32;
+                if turn_delta != 0 {
+                    reference.remap_phase_for_turns(turn_delta);
+                }
+            }
+            let expected = reference.next_sample(octave_up);
+            if voice.xf_remaining[0] == 0 {
+                if bit_exact {
+                    assert_eq!(actual, expected);
+                } else {
+                    assert!(
+                        (actual - expected).abs() < 1e-6,
+                        "actual {actual} != uninterrupted main reference {expected}"
+                    );
+                }
+            } else {
+                assert!(actual.is_finite());
+            }
+            *previous_pitch = result_pitch;
+            *previous_blend = octave_up;
+            *was_xy = voice.xy_sounding_mask & 1 != 0;
+            actual
         }
 
         let mut engine = audible_engine(0.005);
@@ -2884,14 +2991,86 @@ mod tests {
         engine.handle_event(&note_on(0, 0, 69, 127));
         let mut reference = SineOscillator::default();
         reference.reset(engine.sample_rate_hz);
+        let mut previous_pitch = 69.0;
+        let mut previous_blend = 0.0;
+        let mut was_xy = false;
         for _ in 0..64 {
-            compare_next_sample(&mut engine, &mut reference);
+            compare_next_sample(
+                &mut engine,
+                &mut reference,
+                &mut previous_pitch,
+                &mut previous_blend,
+                &mut was_xy,
+            );
         }
+        // A sufficiently small X/Y move stays below the trigger and remains
+        // sample-for-sample identical to the shared-phase reference.
+        let current_x = -150.0;
+        let small_target = current_x + 0.001;
+        engine
+            .set_pitch_config(xy_center_config(current_x, 0.0))
+            .unwrap();
+        for _ in 0..8 {
+            compare_next_sample(
+                &mut engine,
+                &mut reference,
+                &mut previous_pitch,
+                &mut previous_blend,
+                &mut was_xy,
+            );
+        }
+        let before_small = engine.voices[0].operator_pitches[0].octave_up;
+        engine
+            .set_pitch_config(xy_center_config(small_target, 0.0))
+            .unwrap();
+        let expected_small = engine.pitch_config.resolve(69.0).unwrap()[0];
+        assert!((expected_small.octave_up - before_small).abs() <= XY_BLEND_XF_THRESHOLD);
+        for _ in 0..32 {
+            compare_next_sample(
+                &mut engine,
+                &mut reference,
+                &mut previous_pitch,
+                &mut previous_blend,
+                &mut was_xy,
+            );
+            assert_eq!(engine.voices[0].xf_remaining[0], 0);
+        }
+
         for x in [-152.0, -148.0, -155.0, -146.0, -156.0] {
             engine.set_pitch_config(xy_center_config(x, 0.0)).unwrap();
-            for _ in 0..32 {
-                compare_next_sample(&mut engine, &mut reference);
-                assert!((engine.voices[0].operator_pitches[0].result_pitch - 81.0).abs() < 1e-3);
+            let target = engine.pitch_config.resolve(69.0).unwrap()[0];
+            let mut samples = Vec::with_capacity(64);
+            for sample_index in 0..64 {
+                samples.push(compare_next_sample(
+                    &mut engine,
+                    &mut reference,
+                    &mut previous_pitch,
+                    &mut previous_blend,
+                    &mut was_xy,
+                ));
+                let actual = engine.voices[0].operator_pitches[0];
+                assert_eq!(actual.result_pitch, target.result_pitch);
+                assert_eq!(actual.octave_up, target.octave_up);
+                assert_eq!(engine.voices[0].effective_octave_ups[0], target.octave_up);
+                assert!(samples[sample_index].is_finite());
+            }
+            assert!(
+                engine.voices[0].xf_remaining[0] == 0,
+                "fade must finish within the 64-sample target block"
+            );
+            let peak = max_second_difference(&samples);
+            assert!(
+                peak < XY_SPIRE_SECOND_DIFF_BOUND,
+                "crossfaded X/Y block second-difference peak {peak}"
+            );
+            for _ in 0..8 {
+                compare_next_sample(
+                    &mut engine,
+                    &mut reference,
+                    &mut previous_pitch,
+                    &mut previous_blend,
+                    &mut was_xy,
+                );
             }
         }
     }
@@ -2968,6 +3147,11 @@ mod tests {
             engine.reset(&AudioConfig::new(sample_rate, 64));
             assert_eq!(engine.voices[0].xy_sounding_mask, 0);
             assert_eq!(engine.voices[0].xy_pitch_pending_mask, 0);
+            assert_eq!(engine.voices[0].xf_remaining, [0; OPERATOR_COUNT]);
+            assert_eq!(
+                engine.xf_total,
+                crossfade_length_samples(sample_rate as f32)
+            );
             assert_eq!(engine.voices[0].phase(0), 0.0);
             assert!(engine.voices[0].note.is_none());
         }
@@ -2986,22 +3170,315 @@ mod tests {
         assert_eq!(engine.voices[0].xy_pitch_pending_mask, 0);
         assert_eq!(engine.voices[0].phase(0), 0.0);
     }
+
+    #[test]
+    fn abrupt_xy_blend_fade_preserves_exact_target_state_and_snapshot_origin() {
+        let mut engine = audible_engine(0.005);
+        engine.reset(&AudioConfig::new(44_100.0, 64));
+        engine
+            .set_pitch_config(xy_center_config(-144.0, 0.0))
+            .unwrap();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+        for _ in 0..64 {
+            engine.next_sample();
+        }
+
+        let previous = engine.voices[0].operator_pitches[0];
+        let pre_drive = engine.voices[0].generators[0];
+        engine
+            .set_pitch_config(xy_center_config(-146.1, 0.0))
+            .unwrap();
+        let target = engine.pitch_config.resolve(69.0).unwrap()[0];
+        let delta_pitch = target.result_pitch - previous.result_pitch;
+        let delta_blend = target.octave_up - previous.octave_up;
+        assert!(delta_blend.abs() > 0.2);
+        assert!(delta_pitch.abs() > 6.0 && delta_pitch * delta_blend < 0.0);
+
+        let mut outgoing = pre_drive;
+        let old_blend = previous.octave_up;
+        let mut main = pre_drive;
+        set_generator_pitch(&mut main, pitch_to_frequency(target.result_pitch));
+        let turn_delta = (delta_pitch / 12.0).round() as i32;
+        assert_ne!(turn_delta, 0);
+        main.remap_phase_for_turns(turn_delta);
+        for step in 1..=engine.xf_total {
+            engine.next_sample();
+            let voice = &engine.voices[0];
+            assert_eq!(voice.operator_pitches[0].result_pitch, target.result_pitch);
+            assert_eq!(voice.operator_pitches[0].octave_up, target.octave_up);
+            assert_eq!(voice.effective_octave_ups[0], target.octave_up);
+            let y_old = outgoing.next_blended_sample(old_blend);
+            let y_new = main.next_blended_sample(target.octave_up);
+            let weight = hann_weight(step, engine.xf_total);
+            let expected = (1.0 - weight) * y_old + weight * y_new;
+            let actual = voice.raw_signals[0];
+            assert!(
+                (actual - expected).abs() < 1e-6,
+                "step {step}: {actual} != {expected}"
+            );
+            assert_eq!(voice.xf_remaining[0], (engine.xf_total - step) as u8);
+        }
+        assert_eq!(engine.voices[0].xf_remaining[0], 0);
+
+        // A non-seam abrupt blend move follows the same mechanism, with no
+        // phase remap; this independently checks the snapshot-before-drive path.
+        let mut non_seam = audible_engine(0.005);
+        non_seam
+            .set_pitch_config(xy_center_config(-144.0, 0.0))
+            .unwrap();
+        non_seam.handle_event(&note_on(0, 0, 69, 127));
+        for _ in 0..32 {
+            non_seam.next_sample();
+        }
+        let prior = non_seam.voices[0].operator_pitches[0];
+        let pre = non_seam.voices[0].generators[0];
+        non_seam
+            .set_pitch_config(xy_center_config(-144.0, 8.0))
+            .unwrap();
+        let next = non_seam.pitch_config.resolve(69.0).unwrap()[0];
+        let dp = next.result_pitch - prior.result_pitch;
+        let db = next.octave_up - prior.octave_up;
+        assert!(db.abs() > XY_BLEND_XF_THRESHOLD);
+        assert!(
+            !(dp.abs() > 6.0 && dp * db < 0.0),
+            "expected non-seam move, dp={dp}, db={db}"
+        );
+        let mut old = pre;
+        let mut current = pre;
+        set_generator_pitch(&mut current, pitch_to_frequency(next.result_pitch));
+        for step in 1..=non_seam.xf_total {
+            non_seam.next_sample();
+            let y_old = old.next_blended_sample(prior.octave_up);
+            let y_new = current.next_blended_sample(next.octave_up);
+            let expected = (1.0 - hann_weight(step, non_seam.xf_total)) * y_old
+                + hann_weight(step, non_seam.xf_total) * y_new;
+            assert!((non_seam.voices[0].raw_signals[0] - expected).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn active_xy_fade_holds_its_countdown_and_cleans_up_on_mode_and_voice_lifecycle() {
+        fn advance_main_reference(
+            engine: &mut SynthEngine,
+            main: &mut Generator,
+            previous_pitch: &mut f32,
+            previous_blend: &mut f32,
+        ) -> (f32, f32) {
+            engine.next_sample();
+            let voice = &engine.voices[0];
+            let pitch = voice.operator_pitches[0].result_pitch;
+            let blend = voice.effective_octave_ups[0];
+            set_generator_pitch(main, pitch_to_frequency(pitch));
+            let delta_pitch = pitch - *previous_pitch;
+            let delta_blend = blend - *previous_blend;
+            if delta_pitch.abs() > 6.0 && delta_pitch * delta_blend < 0.0 {
+                let turns = (delta_pitch / 12.0).round() as i32;
+                if turns != 0 {
+                    main.remap_phase_for_turns(turns);
+                }
+            }
+            let expected_main = main.next_blended_sample(blend);
+            *previous_pitch = pitch;
+            *previous_blend = blend;
+            (voice.raw_signals[0], expected_main)
+        }
+
+        let mut engine = audible_engine(0.005);
+        engine
+            .set_pitch_config(xy_center_config(-144.0, 0.0))
+            .unwrap();
+        engine.handle_event(&note_on(0, 0, 69, 127));
+        for _ in 0..48 {
+            engine.next_sample();
+        }
+
+        let mut previous_pitch = engine.voices[0].operator_pitches[0].result_pitch;
+        let mut previous_blend = engine.voices[0].operator_pitches[0].octave_up;
+        let mut main = engine.voices[0].generators[0];
+        engine
+            .set_pitch_config(xy_center_config(-130.0, 40.0))
+            .unwrap();
+        advance_main_reference(
+            &mut engine,
+            &mut main,
+            &mut previous_pitch,
+            &mut previous_blend,
+        );
+        for _ in 0..5 {
+            advance_main_reference(
+                &mut engine,
+                &mut main,
+                &mut previous_pitch,
+                &mut previous_blend,
+            );
+        }
+        let remaining = engine.voices[0].xf_remaining[0];
+        assert!(remaining > 0);
+        let held_old_blend = engine.voices[0].xf_old_b[0];
+        let held_outgoing_phase = engine.voices[0].xf_outgoing[0].phase();
+        engine
+            .set_pitch_config(xy_center_config(-114.0, -35.0))
+            .unwrap();
+        let target = engine.pitch_config.resolve(69.0).unwrap()[0];
+        advance_main_reference(
+            &mut engine,
+            &mut main,
+            &mut previous_pitch,
+            &mut previous_blend,
+        );
+        assert_eq!(engine.voices[0].xf_remaining[0], remaining - 1);
+        assert_eq!(engine.voices[0].xf_old_b[0], held_old_blend);
+        assert_ne!(
+            engine.voices[0].xf_outgoing[0].phase(),
+            held_outgoing_phase,
+            "outgoing oscillator advances through the held fade"
+        );
+        assert_eq!(
+            engine.voices[0].operator_pitches[0].result_pitch,
+            target.result_pitch
+        );
+        while engine.voices[0].xf_remaining[0] > 0 {
+            let (actual, expected_main) = advance_main_reference(
+                &mut engine,
+                &mut main,
+                &mut previous_pitch,
+                &mut previous_blend,
+            );
+            assert!(actual.is_finite());
+            if engine.voices[0].xf_remaining[0] == 0 {
+                assert!((actual - expected_main).abs() < 1e-6);
+                assert_eq!(
+                    engine.voices[0].phase(0),
+                    main.phase(),
+                    "the uninterrupted main phase must survive the fade"
+                );
+            }
+        }
+
+        // A mode exit cancels the tail before emitting the Tune/Octave sample.
+        engine
+            .set_pitch_config(OperatorPitchConfig::default())
+            .unwrap();
+        let tune = engine.pitch_config.resolve(69.0).unwrap()[0];
+        let mut tune_reference = engine.voices[0].generators[0];
+        set_generator_pitch(&mut tune_reference, pitch_to_frequency(tune.result_pitch));
+        let expected = tune_reference.next_blended_sample(engine.octave_ups[0]);
+        engine.next_sample();
+        assert_eq!(engine.voices[0].xf_remaining[0], 0);
+        assert_eq!(engine.voices[0].raw_signals[0], expected);
+
+        // Entering X/Y from Tune/Octave is not a sounding-to-sounding fade.
+        engine
+            .set_pitch_config(xy_center_config(-146.1, 0.0))
+            .unwrap();
+        engine.next_sample();
+        assert_eq!(engine.voices[0].xf_remaining[0], 0);
+
+        // Retriggering an occupied voice resets fade state on start.
+        engine
+            .set_pitch_config(xy_center_config(-144.0, 0.0))
+            .unwrap();
+        engine.next_sample();
+        engine
+            .set_pitch_config(xy_center_config(-146.1, 0.0))
+            .unwrap();
+        engine.next_sample();
+        assert!(engine.voices[0].xf_remaining[0] > 0);
+        let retrigger_pitch = engine.pitch_config.resolve(60.0).unwrap();
+        engine.voices[0].start(
+            Note {
+                group: 0,
+                channel: 0,
+                pitch: 60,
+            },
+            127,
+            engine.sample_rate_hz,
+            retrigger_pitch,
+            engine.octave_ups,
+        );
+        assert_eq!(engine.voices[0].xf_remaining, [0; OPERATOR_COUNT]);
+        assert!(
+            engine.voices[0]
+                .next_sample(&VoiceSettings {
+                    fade_step: engine.fade_step,
+                    sample_rate_hz: engine.sample_rate_hz,
+                    modulator_amplitudes: engine.modulator_amplitudes,
+                    octave_ups: engine.octave_ups,
+                    routing_matrix: &engine.routing_matrix,
+                    envelope_config: &engine.envelope_config,
+                    used_envelopes: engine.used_envelopes,
+                    pitch_config: &engine.pitch_config,
+                    reference_order: &engine.reference_order,
+                    has_tune_assignments: engine.has_tune_assignments || engine.has_tune_routes,
+                    xf_total: engine.xf_total,
+                })
+                .is_finite()
+        );
+
+        engine
+            .set_pitch_config(xy_center_config(-144.0, 0.0))
+            .unwrap();
+        engine.next_sample();
+        engine
+            .set_pitch_config(xy_center_config(-146.1, 0.0))
+            .unwrap();
+        engine.next_sample();
+        assert!(engine.voices[0].xf_remaining[0] > 0);
+        engine.reset(&AudioConfig::new(96_000.0, 64));
+        assert_eq!(engine.xf_total, 70);
+        assert_eq!(engine.voices[0].xf_remaining, [0; OPERATOR_COUNT]);
+
+        let mut retiring = Voice {
+            note: Some(Note {
+                group: 0,
+                channel: 0,
+                pitch: 60,
+            }),
+            xf_remaining: [7; OPERATOR_COUNT],
+            ..Voice::default()
+        };
+        retiring.retire_if_finished(&[false; ENVELOPE_COUNT]);
+        assert!(retiring.note.is_none());
+        assert_eq!(retiring.xf_remaining, [0; OPERATOR_COUNT]);
+
+        let mut stealing = audible_engine(0.005);
+        stealing
+            .set_pitch_config(xy_center_config(-144.0, 0.0))
+            .unwrap();
+        for pitch in 48..48 + VOICE_CAPACITY as u8 {
+            stealing.handle_event(&note_on(0, 0, pitch, 127));
+        }
+        stealing.next_sample();
+        let stolen_index = stealing.order[0];
+        stealing
+            .set_pitch_config(xy_center_config(-146.1, 0.0))
+            .unwrap();
+        stealing.next_sample();
+        assert!(stealing.voices[stolen_index].xf_remaining[0] > 0);
+        stealing.handle_event(&note_on(0, 0, 80, 127));
+        assert_eq!(stealing.last_started_voice, Some(stolen_index));
+        assert_eq!(
+            stealing.voices[stolen_index].xf_remaining,
+            [0; OPERATOR_COUNT]
+        );
+        assert!(stealing.next_sample().is_finite());
+    }
 }
 
 #[cfg(test)]
 mod size_budget_tests {
     use super::{SynthEngine, Voice};
 
-    // Budgets leave ~23-27% headroom for small fields while rejecting large per-voice arrays
-    // that would multiply across 16 voices and N plugin instances.
-    const VOICE_SIZE_BUDGET_BYTES: usize = 448;
-    const SYNTH_ENGINE_SIZE_BUDGET_BYTES: usize = 8_448;
-    // Measured on x86_64 MSVC (Dec 2026): Voice = 384 B, SynthEngine = 7,624 B (debug) / 7,600 B (release).
-    const BASELINE_VOICE_SIZE_BYTES: usize = 384;
+    // Increment 15 adds whole-generator snapshots and a bounded fade countdown;
+    // budgets leave modest room while preserving the 16-voice memory bound.
+    const VOICE_SIZE_BUDGET_BYTES: usize = 512;
+    const SYNTH_ENGINE_SIZE_BUDGET_BYTES: usize = 9_984;
+    // Measured on x86_64 MSVC (Jan 2027): Voice = 484 B, SynthEngine = 9,232 B (debug).
+    const BASELINE_VOICE_SIZE_BYTES: usize = 484;
     #[cfg(debug_assertions)]
-    const BASELINE_SYNTH_ENGINE_SIZE_BYTES: usize = 7_624;
+    const BASELINE_SYNTH_ENGINE_SIZE_BYTES: usize = 9_232;
     #[cfg(not(debug_assertions))]
-    const BASELINE_SYNTH_ENGINE_SIZE_BYTES: usize = 7_600;
+    const BASELINE_SYNTH_ENGINE_SIZE_BYTES: usize = 9_208;
 
     #[test]
     fn voice_and_engine_struct_sizes_do_not_grow() {

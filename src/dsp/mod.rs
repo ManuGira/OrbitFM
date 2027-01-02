@@ -1,3 +1,4 @@
+pub(crate) mod crossfade;
 pub mod destination;
 pub mod envelope;
 pub mod envelope_config;
