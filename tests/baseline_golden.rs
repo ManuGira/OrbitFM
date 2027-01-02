@@ -327,9 +327,6 @@ const EXPECTED_INC13_CHANGED_CASES: [usize; 2] = [3, 5];
 /// change in its own versioned fixture so historical fixtures remain frozen.
 const EXPECTED_INC14_CHANGED_CASES: [usize; 1] = [3];
 
-/// Increment 15 changes only the audible blend splice for scenario 3.
-const EXPECTED_INC15_CHANGED_CASES: [usize; 1] = [3];
-
 fn c8e1fec_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
@@ -349,13 +346,6 @@ fn inc14_fixture_path() -> PathBuf {
         .join("tests")
         .join("fixtures")
         .join("xy_spire_inc14.txt")
-}
-
-fn inc15_fixture_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("fixtures")
-        .join("xy_declick_inc15.txt")
 }
 
 fn parse_fixture_lines(text: &str) -> BTreeMap<String, String> {
@@ -391,9 +381,6 @@ fn sine_renders_match_versioned_baselines() {
     );
     let inc14 = parse_fixture_lines(
         &fs::read_to_string(inc14_fixture_path()).expect("read inc14 versioned fixture"),
-    );
-    let inc15 = parse_fixture_lines(
-        &fs::read_to_string(inc15_fixture_path()).expect("read inc15 versioned fixture"),
     );
 
     let mut inc13_cases: Vec<usize> = inc13
@@ -432,48 +419,12 @@ fn sine_renders_match_versioned_baselines() {
         "versioned inc14 fixture scope is pinned to the X/Y spire phase-handoff case"
     );
 
-    let mut inc15_cases: Vec<usize> = inc15
-        .keys()
-        .map(|key| {
-            assert!(
-                key.starts_with("scenario_"),
-                "unexpected key in inc15 fixture: {key}"
-            );
-            key["scenario_".len()..]
-                .parse::<usize>()
-                .expect("numeric scenario index")
-        })
-        .collect();
-    inc15_cases.sort_unstable();
-    assert_eq!(
-        inc15_cases, EXPECTED_INC15_CHANGED_CASES,
-        "versioned inc15 fixture scope is pinned to abrupt X/Y blend crossfade audio"
-    );
-
     for case in 0..10_usize {
         let key = scenario_key(case);
         let actual = render_scenario(case);
         let actual_line = actual.trim_end();
         let old_line = c8.get(&key).expect("c8e1fec fixture has scenario");
-        if let Some(new_line) = inc15.get(&key) {
-            let previous_line = inc14
-                .get(&key)
-                .or_else(|| inc13.get(&key))
-                .unwrap_or(old_line);
-            assert_eq!(
-                actual_line, new_line,
-                "scenario {case} must match its versioned Increment 15 fixture"
-            );
-            assert_ne!(
-                new_line, previous_line,
-                "scenario {case} is listed in inc15 fixture but did not change"
-            );
-            assert_eq!(
-                fixture_without_audio_hash(new_line),
-                fixture_without_audio_hash(previous_line),
-                "scenario {case} Increment 15 may change only audio; frame count, output samples, pitch hash, and displayed voice must match its prior fixture"
-            );
-        } else if let Some(new_line) = inc14.get(&key) {
+        if let Some(new_line) = inc14.get(&key) {
             let previous_line = inc13.get(&key).unwrap_or(old_line);
             assert_eq!(
                 actual_line, new_line,

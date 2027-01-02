@@ -293,12 +293,6 @@ Calculate
 their respective sine output and intermediate values are a linear crossfade.
 The same blended raw signal feeds both carrier and modulator paths.
 
-X/Y host positions, `base_pitch`, `result_pitch`, the target `octave_up`, and
-spiral markers remain unsmoothed and update immediately. Between consecutive
-sounding X/Y samples, an absolute target-blend change greater than 0.002
-crossfades only `raw_signal` with a Hann window over about 0.726 ms; Tune/Octave
-audio is unchanged.
-
 Preserve the uncapped `result_pitch`. Convert using
 `frequency_pitch = min(result_pitch, 123)` and
 `frequency_hz = 440 * 2^((frequency_pitch - 69) / 12)`, then limit the shared

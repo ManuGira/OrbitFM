@@ -121,10 +121,6 @@ carrier_signal = base_signal * carrier_amplitude
 final_signal = sum(operator.carrier_signal)
 ```
 
-For consecutive sounding X/Y samples, abrupt blend-target jumps over 0.002 use
-a ~0.726 ms Hann output micro-crossfade; it never alters pitches, `octave_up`
-target state, host parameters, or routing history.
-
 An operator's `modulator_signal` is interpreted in semitones when it modulates
 another operator's pitch. `routing_amount` is a finite float in the range
 -1..=1. Any operator may route to any operator, including itself.

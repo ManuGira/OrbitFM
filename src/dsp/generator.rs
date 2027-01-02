@@ -163,24 +163,6 @@ impl OperatorGenerator for Generator {
 
 impl Generator {
     #[inline]
-    pub(crate) fn next_blended_sample(&mut self, octave_up: f32) -> f32 {
-        match self {
-            Self::Sine(sine) => sine.next_blended_sample(octave_up),
-            #[cfg(test)]
-            Self::Pulse(pulse) => pulse.next_sample(),
-        }
-    }
-
-    #[inline]
-    pub(crate) fn remap_phase_for_turns(&mut self, turn_delta: i32) {
-        match self {
-            Self::Sine(sine) => sine.remap_phase_for_turns(turn_delta),
-            #[cfg(test)]
-            Self::Pulse(_) => {}
-        }
-    }
-
-    #[inline]
     pub(crate) fn kind(&self) -> OperatorKind {
         match self {
             Self::Sine(_) => OperatorKind::Sine,
@@ -200,9 +182,7 @@ impl Generator {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Generator, OperatorGenerator, PitchedOperatorGenerator, PulseGenerator, SineGenerator,
-    };
+    use super::{OperatorGenerator, PitchedOperatorGenerator, PulseGenerator, SineGenerator};
     use crate::dsp::oscillator::SineOscillator;
 
     #[test]
@@ -238,39 +218,6 @@ mod tests {
                 "trait sample {sample}"
             );
             assert!(trait_sample.is_finite());
-        }
-    }
-
-    #[test]
-    fn generator_dispatch_matches_sine_generator_for_samples_and_phase_remaps() {
-        let mut dispatched = Generator::Sine(SineGenerator::default());
-        let mut direct = SineGenerator::default();
-        dispatched.reset(48_000.0);
-        direct.reset(48_000.0);
-        for sample in 0..512 {
-            if sample == 0 || sample == 127 || sample == 300 {
-                let frequency = [440.0, 733.0, 211.0]
-                    [usize::from(sample == 127) + 2 * usize::from(sample == 300)];
-                match &mut dispatched {
-                    Generator::Sine(generator) => generator.set_frequency(frequency),
-                    #[cfg(test)]
-                    Generator::Pulse(_) => unreachable!(),
-                }
-                direct.set_frequency(frequency);
-            }
-            if sample == 201 {
-                dispatched.remap_phase_for_turns(1);
-                direct.remap_phase_for_turns(1);
-            }
-            if sample == 390 {
-                dispatched.remap_phase_for_turns(-1);
-                direct.remap_phase_for_turns(-1);
-            }
-            let blend = (sample % 101) as f32 / 100.0;
-            assert_eq!(
-                dispatched.next_blended_sample(blend),
-                direct.next_blended_sample(blend)
-            );
         }
     }
 

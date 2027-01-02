@@ -1,5 +1,0 @@
-# OrbitFM Increment 15 versioned fixture: X/Y abrupt-blend micro-crossfade.
-# Only scenario_3 audio changes; pitch and all render metadata match Increment 14.
-# Unchanged scenarios continue to use earlier versioned fixtures or baseline_c8e1fec.txt.
-# Same FNV-1a 64-bit hash definition as baseline_c8e1fec.txt.
-scenario_3: frames=24000 output_samples=24000 audio_fnv64=413d517becc0209b pitch_fnv64=2442ae0e4ea0c889 displayed_voice=Some(0)
