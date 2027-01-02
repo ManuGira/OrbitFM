@@ -1317,9 +1317,9 @@ Validation on clean code commit `da3e3ab`:
   inside a turn.
 - A/B benchmark: not run; approval is still pending the user's card.
 
-### 16. Zero-smoothing X/Y baseline and proposed micro-crossfade study (proposal not implemented)
+### 16. Zero-smoothing X/Y baseline and micro-crossfade study (historical; attempted and reverted in Increment 15)
 
-#### Current baseline and validation (this branch, zero smoothing)
+#### Baseline before Increment 15 and validation (X/Y controls remain unsmoothed)
 
 All eight `xy_x_*` / `xy_y_*` host parameters have no smoothing attribute
 (`SmoothingStyle::None`); their IDs, ranges (-266..=266), defaults, `st` units,
@@ -1329,7 +1329,8 @@ operator references all resolve from raw, unsmoothed X/Y targets. Spiral-seam
 phase handoff still rescales phase with `fract(phase * 2^turn_delta)`. X/Y
 envelope and route modulation sums remain unsmoothed, with the intentional
 one-sample operator-route delay. Host parameter values are never overwritten by
-derived or modulated values. `src/` is bit-identical to `5305d8c`.
+derived or modulated values. At this study baseline, `src/` was bit-identical
+to `5305d8c`.
 
 Validation ran on the clean Commit 1 tree, `18427e25d47ab1bec02051e9772d1ffced17097a`
 (commit time 2027-01-01 16:52:03 +01:00):
@@ -1367,11 +1368,11 @@ For listening, run the optimized `target/release/orbit-fm-standalone.exe`
 directly (~10.9 MB), or run `cargo truce run -- --buffer 512` in a VS developer
 shell without `--debug`. `target/bundles/OrbitFM.standalone.exe` may still be
 stale debug staging from an earlier `--debug` run. DAWs will see the CLAP/VST3
-only if those bundles are installed in the host's plugin folders. Expected
-behavior: sawtooth LFO/automation pitch breaks are sharp and instantaneous and
-the spiral marker never lags the knob; block-quantized X/Y moves can still
-click from octave-blend (`b`) jumps. That is the known trade-off while
-interpolation is being studied.
+only if those bundles are installed in the host's plugin folders. At this
+zero-smoothing baseline, sawtooth LFO/automation pitch breaks were sharp and
+instantaneous and the spiral marker never lagged the knob; block-quantized X/Y
+moves could still click from octave-blend (`b`) jumps. That was the trade-off
+during the study.
 
 No A/B benchmark was run for this zero-smoothing baseline: the user paused
 interpolation to study the math, and DSP is bit-identical to `5305d8c`, whose
@@ -1483,10 +1484,12 @@ upper harmonic stays below 7 kHz are the cleaner click comparison:
 | Saw 8 Hz X per-sample LFO MIDI65 (X=-25..25) | -83.7 dBFS | -107.4 dBFS | -109.3 dBFS | -109.3 dBFS |
 | Lissajous gentle MIDI60 (blk64, rx=20 ry=15) | -82.8 dBFS | -126.3 dBFS | -108.0 dBFS | -117.1 dBFS |
 
-#### Proposed solution (NOT implemented): micro-crossfade on abrupt b jumps
+#### Candidate solution studied: micro-crossfade on abrupt b jumps (reverted)
 
-**PROPOSAL ONLY — intentionally NOT implemented on this branch. Current code is
-pure zero smoothing.**
+**Status:** This proposal was implemented briefly in Increment 15, then reverted
+after user listening found no audible improvement. See §17 for the outcome. The
+design notes and simulation tables below are retained as research history, not
+as current behavior.
 
 Never smooth X/Y position, `result_pitch`, `base_pitch`, or host parameters.
 Keep phase handoff. De-click only discontinuous changes of sounding blend `b`
@@ -1540,13 +1543,10 @@ allocation, locks, `Box`, or dynamic dispatch; extra CPU is limited to the
 roughly 0.7 ms crossfade window (one extra LUT lookup and blend). Tune/Octave
 and static X/Y remain bit-identical to raw phase handoff.
 
-If adopted later, expected golden impact is limited to audio: eight non-X/Y
-scenarios and the 205-parameter fingerprint stay bit-identical; scenario 3
-(and possibly scenario 4 when mode/reference switches change X/Y blend at block
-boundaries) may change only `audio_fnv64`, while `pitch_fnv64` and frame/metadata
-fields remain identical. That would require a new versioned fixture such as
-`xy_declick_inc15.txt` under the existing Inc 13/14 policy; never edit
-`baseline_c8e1fec.txt`, `reference_knob_inc13.txt`, or `xy_spire_inc14.txt`.
+The Increment 15 candidate changed only scenario 3 audio in the now-removed
+`xy_declick_inc15.txt`; scenario 4 and all other scenarios remained unchanged.
+`pitch_fnv64` and frame/metadata fields matched the prior fixture. The three
+historical fixtures remain frozen.
 
 #### Why 32 samples (0.73 ms at 44.1 kHz) — and why not shorter or longer
 
@@ -1605,15 +1605,14 @@ The sweep's lessons:
    a mid-crossfade dip for uncorrelated signals but have non-zero end slopes
    here; correlated octave sines behave differently, so equal-power remains a
    listening-study alternative, not a measured dBFS result.
-5. 32 is a sample count, so duration scales as `1/sr`: 0.726 ms at 44.1 kHz,
-   0.667 ms at 48 kHz, and 0.333 ms at 96 kHz (the last is about 15 samples at
-   44.1 kHz in time, so suppression would be weaker). A production design
-   should specify a duration `T` in milliseconds (for example `T≈0.7 ms`) and
-   calculate `N=max(1, round(sr*T/1000))` on reset/sample-rate changes. Clear
-   or snap crossfade state on voice start, steal/retire, and reset so old state
-   cannot leak into a new note.
+5. The attempted Increment 15 implementation used a fixed duration
+   `T=32/44,100` seconds and computed
+   `N=round(sr*T)` on engine initialization/reset, clamped to 1..=255: 32, 35,
+   and 70 samples at 44.1, 48, and 96 kHz, respectively. Voice start, steal,
+   retirement, and reset clear active fade countdowns so old state cannot leak
+   into a new note. These implementation details are historical; see §17.
 
-#### Open design questions for the user's interpolation study
+#### Historical design alternatives considered before implementation
 
 - **Trigger metric:** compare fixed per-sample `|db|` against waveform-step-aware
   `|db*g(theta)| = |db*(sin(2θ)-sin(θ))| > eps`, estimated from pre-sample
@@ -1648,3 +1647,30 @@ The sweep's lessons:
   pitch/phase and be partially decorrelated. Listen-test linear, Hann, and
   square-root equal-power curves; equal-power avoids a dip for uncorrelated
   signals but the behavior of these related harmonics needs evaluation.
+
+### 17. Increment 15 attempt: X/Y abrupt-blend micro-crossfade — tried, no audible improvement, reverted
+
+Increment 15 tried an audio-only Hann micro-crossfade on `raw_signal` for
+sounding X/Y samples when `|Δb| > 0.002` between consecutive sounding X/Y
+samples. The attempted duration was `T=32/44,100` seconds (about 0.726 ms),
+with sample-rate-scaled lengths of 32/35/70 samples at 44.1/48/96 kHz. A fade
+held its outgoing state until completion (no overlap restart), using a
+whole-`Generator` copy for the outgoing snapshot. Existing phase handoff was
+preserved; input and pitch smoothing were not introduced. The implementation
+was committed as `7add42a`, then documented in `a586a2f`.
+
+Synthetic >7 kHz high-pass click-band measurements on block-quantized X/Y paths
+improved strongly: approximately -82 to -84 dBFS phase-handoff-only versus
+-127 to -137 dBFS with the micro-crossfade. However, in listening tests of
+operator-panel X/Y knob changes with notes around MIDI 60–69, comparing the
+candidate build against develop, the user heard no audible difference and
+reported that clicks persisted. **The micro-crossfade did not solve the
+audible clicks.** The cause of the remaining audible clicks is unresolved.
+
+Commit R1 (`fff4a67`) reverted all implementation, test, fixture, size-budget,
+and guidance-file changes. `src/` and `tests/` are byte-identical to develop
+commit `56f77c4`; `AGENTS.md` and `FEATURE_REQUESTS.md` also match it. The
+historical fixtures `baseline_c8e1fec.txt`, `reference_knob_inc13.txt`, and
+`xy_spire_inc14.txt`, `tests/xy_unsmoothed.rs`, and the 205-parameter
+fingerprint are unchanged. By user decision, work on eliminating X/Y clicks is
+paused for now so development can focus on other features.
