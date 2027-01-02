@@ -105,6 +105,12 @@ Each operator has two related oscillator outputs separated by one octave.
 `octave_up` ranges from 0 to 1 and blends between the lower and upper octave
 outputs.
 
+In X/Y mode, crossing a spiral turn seam wraps `result_pitch` by ±12 semitones and
+`octave_up` between 1 and 0. On consecutive sounding X/Y samples with that seam
+wrap, rescale the shared phase by `fract(phase * 2^turn_delta)` (`fract(2*phase)`
+outward, `0.5*phase` inward) so the sounding sine phase stays continuous without
+resetting phase or clearing routing history. Host X/Y controls remain unsmoothed.
+
 The signal stages are:
 
 ```text

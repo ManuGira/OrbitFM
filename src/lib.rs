@@ -1913,4 +1913,132 @@ mod tests {
             DestinationId::Octave
         ));
     }
+
+    fn xy_spire_params(x: f64) -> OrbitFmParams {
+        let params = OrbitFmParams::default();
+        params.master_volume.set_value(1.0);
+        params.env0_attack.set_value(0.0);
+        params.env0_decay.set_value(0.0);
+        params.env0_sustain.set_value(1.0);
+        params.env0_op0_carrier.set_value(1.0);
+        params
+            .coordinate_mode_0
+            .set_value(OperatorCoordinateMode::Xy);
+        params
+            .pitch_reference_0
+            .set_value(OperatorPitchReference::Center);
+        params.xy_x_0.set_value(x);
+        params.xy_y_0.set_value(0.0);
+        params
+    }
+
+    fn max_second_difference(samples: &[f32]) -> f32 {
+        samples
+            .windows(3)
+            .map(|window| (window[2] - 2.0 * window[1] + window[0]).abs())
+            .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn plugin_xy_spire_crossings_at_block_boundaries_are_click_free() {
+        let params = xy_spire_params(-144.0);
+        let mut runner = BlockRunner::<OrbitFm>::new(&params).sample_rate(48_000.0);
+        let mut samples = Vec::new();
+        let input = [0.0_f32; 64];
+        let empty = EventList::with_capacity(0);
+        let mut note = EventList::with_capacity(1);
+        note.push(Event::new(
+            0,
+            EventBody::NoteOn {
+                group: 0,
+                channel: 0,
+                note: 69,
+                velocity: 127,
+            },
+        ));
+
+        for block in 0..3 {
+            let output = runner.run(&params, &[&input], if block == 0 { &note } else { &empty });
+            samples.extend_from_slice(&output.audio[0]);
+        }
+        let before = params.pitch_snapshot.read_latest().unwrap();
+        assert!(
+            (before.result_pitches[0][0] - 69.0).abs() < 1e-3,
+            "{before:?}"
+        );
+        assert!(
+            (before.octave_ups[0] - 11.0 / 12.0).abs() < 1e-3,
+            "{before:?}"
+        );
+
+        params.xy_x_0.set_value(-146.0);
+        for _ in 0..3 {
+            let output = runner.run(&params, &[&input], &empty);
+            samples.extend_from_slice(&output.audio[0]);
+        }
+        let after_outward = params.pitch_snapshot.read_latest().unwrap();
+        assert!(
+            (after_outward.result_pitches[0][0] - 81.0).abs() < 1e-3,
+            "{after_outward:?}"
+        );
+        assert!(
+            (after_outward.octave_ups[0] - 1.0 / 12.0).abs() < 1e-3,
+            "{after_outward:?}"
+        );
+
+        params.xy_x_0.set_value(-144.0);
+        for _ in 0..3 {
+            let output = runner.run(&params, &[&input], &empty);
+            samples.extend_from_slice(&output.audio[0]);
+        }
+        let after_inward = params.pitch_snapshot.read_latest().unwrap();
+        assert!(
+            (after_inward.result_pitches[0][0] - 69.0).abs() < 1e-3,
+            "{after_inward:?}"
+        );
+        assert!(
+            (after_inward.octave_ups[0] - 11.0 / 12.0).abs() < 1e-3,
+            "{after_inward:?}"
+        );
+        assert!(samples.iter().all(|sample| sample.is_finite()));
+        let peak = max_second_difference(&samples);
+        assert!(
+            peak < 0.35,
+            "plugin X/Y spire crossing second-difference peak {peak}"
+        );
+    }
+
+    #[test]
+    fn polyphonic_xy_spire_automation_is_realtime_clean() {
+        truce_test::assert_realtime_clean(|| {
+            let params = xy_spire_params(-144.0);
+            let mut runner = BlockRunner::<OrbitFm>::new(&params).sample_rate(48_000.0);
+            let input = [0.0_f32; 64];
+            let empty = EventList::with_capacity(0);
+            let mut notes = EventList::with_capacity(4);
+            for (offset, note) in [69u8, 72, 76, 60].into_iter().enumerate() {
+                notes.push(Event::new(
+                    (offset * 4) as u32,
+                    EventBody::NoteOn {
+                        group: 0,
+                        channel: 0,
+                        note,
+                        velocity: 96,
+                    },
+                ));
+            }
+            let first = runner.run(&params, &[&input], &notes);
+            assert!(first.audio[0].iter().all(|sample| sample.is_finite()));
+            let mut nonzero = first.audio[0].iter().any(|sample| *sample != 0.0);
+            for step in 0..64 {
+                params
+                    .xy_x_0
+                    .set_value(if step % 2 == 0 { -146.0 } else { -144.0 });
+                let output = runner.run(&params, &[&input], &empty);
+                assert!(output.audio[0].iter().all(|sample| sample.is_finite()));
+                nonzero |= output.audio[0].iter().any(|sample| *sample != 0.0);
+            }
+            assert!(nonzero);
+        });
+    }
 }

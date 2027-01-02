@@ -36,6 +36,11 @@ impl SineGenerator {
         self.oscillator.next_sample(octave_up)
     }
 
+    #[inline]
+    pub(crate) fn remap_phase_for_turns(&mut self, turn_delta: i32) {
+        self.oscillator.remap_phase_for_turns(turn_delta);
+    }
+
     #[cfg(test)]
     pub(crate) fn phase(&self) -> f32 {
         self.oscillator.phase()
